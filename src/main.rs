@@ -448,6 +448,8 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, t
                     .child(el().w(120.0).h(72.0).radius(6.0).fill(t.control_track))
                     .child(
                         col()
+                            .grow(1.0)
+                            .min_w(0.0)
                             .gap(1.0)
                             .child(text("Image").font(type_::BODY).color(t.text))
                             .child(text(url.clone()).font(type_::BODY).color(t.text_secondary).truncate()),
@@ -459,13 +461,23 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, t
         None
     } else {
         Some(row().gap(6.0).children(message.reactions.iter().map(|r| {
+            let label = match r.key.as_str() {
+                "like" => format!("\u{1f44d} {}", r.count),
+                "heart" => format!("\u{2764}\u{fe0f} {}", r.count),
+                "laugh" => format!("\u{1f602} {}", r.count),
+                "surprised" => format!("\u{1f62e} {}", r.count),
+                "angry" => format!("\u{1f620} {}", r.count),
+                "sad" => format!("\u{1f622} {}", r.count),
+                "fire" => format!("\u{1f525} {}", r.count),
+                _ => format!("{} {}", r.key, r.count),
+            };
             el()
                 .key(format!("rx-{}-{}", message.id, r.key))
                 .radius(10.0)
                 .fill(t.control_track)
                 .px(8.0)
                 .py(2.0)
-                .child(text(format!("{} {}", r.key, r.count)).font(type_::BODY).color(t.text))
+                .child(text(label).font(type_::BODY).color(t.text))
         })))
     };
     let id = message.id.clone();
@@ -590,7 +602,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .closable(false)
                 .avatar(avatar_el(&c.title, 16.0, k));
             if !c.preview.is_empty() {
-                item = item.subtitle(c.preview.clone());
+                item = item.subtitle(html::one_line(&c.preview));
             }
             let detail_parts: Vec<String> = [
                 if c.unread_count > 0 {
@@ -699,6 +711,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     sidebar_body
                 }),
         )
+        .child(if s.status.is_empty() {
+            el()
+        } else {
+            text(s.status.clone()).font(type_::BODY).color(t.text_secondary).truncate()
+        })
         .child(text(s.account_label.clone()).font(type_::BODY).color(t.text_secondary).truncate());
     let selected_chat = s.selected.as_ref().and_then(|id| s.chats.iter().find(|c| &c.id == id));
     let selected_messages: Vec<Message> = selected_chat
@@ -742,9 +759,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 body = if chat.members.is_empty() {
                     body.child(text("No member list loaded for this chat.").font(type_::BODY).color(t.text_secondary))
                 } else {
-                    body.children(chat.members.iter().map(|p| {
-                        text(p.name.clone()).font(type_::BODY).color(t.text).truncate()
-                    }))
+                    let mut seen_names = HashSet::new();
+                    body.children(
+                        chat.members
+                            .iter()
+                            .filter(|p| seen_names.insert(p.name.clone()))
+                            .map(|p| text(p.name.clone()).font(type_::BODY).color(t.text).truncate()),
+                    )
                 };
             }
             InspectorTab::Search => {
@@ -771,7 +792,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             .gap(1.0)
                             .child(text(m.sender_name.clone()).font(type_::BODY).color(t.text).truncate())
                             .child(
-                                text(html::plain_text(&m.html))
+                                text(html::one_line(&html::plain_text(&m.html)))
                                     .font(type_::BODY)
                                     .color(t.text_secondary)
                                     .truncate(),
@@ -1175,10 +1196,10 @@ fn run_fetch(
                             }
                             msg
                         }
-                        Err(_) => FetchMsg::Failed(e),
+                        Err(e2) => FetchMsg::Failed(format!("{e}; retry: {e2}")),
                     }
                 }
-                Err(_) => FetchMsg::Failed(e),
+                Err(re) => FetchMsg::Failed(format!("{e}; renewal: {re}")),
             }
         }
         Err(e) => FetchMsg::Failed(e),
@@ -1268,6 +1289,8 @@ fn poll(s: &mut State, _dt: f64, _tx: &mut rune::Tx) -> bool {
                 }
                 if marked.is_some() {
                     s.status = "Marked read.".to_string();
+                } else {
+                    s.status.clear();
                 }
                 s.fetching = false;
                 s.fetch_failed = false;

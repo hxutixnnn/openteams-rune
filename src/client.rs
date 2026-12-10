@@ -3,6 +3,8 @@
 //! Swift client measured in its TeamsCore models and services. Live field
 //! behaviour is unverified until a real sign-in pass on this Mac.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::domain::{Chat, Folder, Message, Person, Reaction, Session};
@@ -41,13 +43,17 @@ fn s(v: &Value, key: &str) -> Option<String> {
 }
 
 fn parse_person(v: &Value) -> Person {
+    let id = s(v, "mri").or_else(|| s(v, "objectId")).unwrap_or_default();
     let name = s(v, "displayName")
         .or_else(|| s(v, "friendlyName"))
         .unwrap_or_default();
-    Person {
-        id: s(v, "mri").or_else(|| s(v, "objectId")).unwrap_or_default(),
-        name,
-    }
+    let name = match name.strip_prefix("Bot-") {
+        Some(rest) if rest.len() == 36 && rest.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') => {
+            "Bot".to_string()
+        }
+        _ => name,
+    };
+    Person { id, name }
 }
 
 fn parse_reactions(props: &Value) -> Vec<Reaction> {
@@ -168,7 +174,12 @@ impl HttpTeamsRead {
         if let Some(t) = message_token {
             req = req.header("x-ms-messageToken", t);
         }
-        let mut resp = req.call().map_err(|e| e.to_string())?;
+        let mut resp = req
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::StatusCode(code) => format!("Teams HTTP {code}"),
+                other => other.to_string(),
+            })?;
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
             return Err(format!("Teams HTTP {status}"));
@@ -180,17 +191,21 @@ impl HttpTeamsRead {
 
     fn parse_chat(&self, v: &Value) -> Option<Chat> {
         let id = s(v, "id")?;
-        let members: Vec<Person> = v
+        let mut members: Vec<Person> = v
             .get("members")
             .and_then(|m| m.as_array())
             .map(|arr| arr.iter().map(parse_person).collect())
             .unwrap_or_default();
+        let mut seen_ids = HashSet::new();
+        members.retain(|p| p.id.is_empty() || seen_ids.insert(p.id.clone()));
         let title = s(v, "title").filter(|t| !t.trim().is_empty()).or_else(|| {
-            let names: Vec<&str> = members
+            let mut names: Vec<&str> = members
                 .iter()
                 .map(|p| p.name.as_str())
                 .filter(|n| !n.is_empty())
                 .collect();
+            let mut seen_names = HashSet::new();
+            names.retain(|n| seen_names.insert(*n));
             if names.is_empty() {
                 None
             } else {
@@ -201,7 +216,7 @@ impl HttpTeamsRead {
             Some(lm) if lm.get("id").and_then(|i| i.as_str()).is_some_and(|i| !i.is_empty()) => (
                 lm.get("content")
                     .and_then(|c| c.as_str())
-                    .map(crate::html::plain_text)
+                    .map(|c| crate::html::one_line(&crate::html::plain_text(c)))
                     .unwrap_or_default(),
                 s(lm, "originalArrivalTime").unwrap_or_default(),
             ),
@@ -382,7 +397,10 @@ fn exchange_refresh(
         .header("Content-Type", "application/x-www-form-urlencoded")
         .header("Origin", "https://teams.cloud.microsoft")
         .send(body)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(code) => format!("refresh HTTP {code}"),
+            other => other.to_string(),
+        })?;
     let status = resp.status().as_u16();
     let v: Value = resp.body_mut().read_json().map_err(|e| e.to_string())?;
     if status != 200 {

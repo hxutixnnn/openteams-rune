@@ -147,6 +147,10 @@ pub fn plain_text(html: &str) -> String {
     decode_entities(&blocks.join("\n"))
 }
 
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Parse message HTML into display blocks.
 pub fn blocks(html: &str) -> Vec<Block> {
     #[derive(PartialEq, Clone, Copy)]
