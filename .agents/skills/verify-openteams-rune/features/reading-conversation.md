@@ -1,0 +1,40 @@
+# Reading a conversation
+
+Reading a conversation lets a user open the selected chat and see grouped messages, sender names, times, reactions, and the people in the chat, with their own messages shown as bubbles on the right.
+
+## Sub-features
+
+- `reading-open` renders the selected seeded chat as the active conversation.
+- `reading-group` groups consecutive messages from one sender under one header and indents continuations.
+- `reading-own` shows the signed-in user's own messages as right-aligned bubbles.
+- `reading-react` shows reaction chips with an emoji glyph and a count.
+- `reading-people` lists chat members in the inspector People tab.
+- `reading-jump` offers a jump-to-latest pill when the timeline is scrolled away from the tail.
+
+## How to get to it (user POV)
+
+- Launch the app signed in and choose a chat in the sidebar.
+- The first loaded chat opens automatically on a fresh start.
+
+## Driving it with headless snapshots
+
+Preconditions:
+
+- `verify.sh doctor` exits 0.
+- The scratch cache holds the helper seed. `Verify Team Chat` is the first chat, so it is selected. Sam Sample sent `Quarterly plan is ready` with a like reaction. Alex Example, the fixture user, sent `Draft budget looks good`.
+
+- **Open and render the conversation.** Render the populated scene. Run `.agents/skills/verify-openteams-rune/verify.sh reading`. Exit code 0, and `target/verify-artifacts/reading/populated.png` shows the `Verify Team Chat` title in the toolbar.
+- **Other sender header and grouping.** Read the tree labels. Run `grep -F "Sam Sample" target/verify-artifacts/reading/populated.tree.json`. The tree contains Sam Sample and the body `Quarterly plan is ready`.
+- **Own bubble.** Read the tree labels. Run `grep -F "Draft budget looks good" target/verify-artifacts/reading/populated.tree.json`. The tree contains the fixture user's message body. In the PNG it sits in a right-aligned bubble, separate from Sam Sample's left-aligned rows.
+- **Date divider.** Read the PNG. The timeline shows a `Today` divider above the seeded messages, because their arrival stamps fall on the render day in the seed.
+- **People list.** Read the tree labels. Run `grep -F "Sam Sample" target/verify-artifacts/reading/populated.tree.json` and `grep -F "Alex Example" target/verify-artifacts/reading/populated.tree.json`. Both names appear as members as well as senders.
+- **Jump to latest.** No headless command scrolls the timeline. Report `reading-jump` as not verified in this run. The seeded conversation is short, so the pill would not show even in a GUI pass.
+
+## Gotchas
+
+- The fixture persona sets the own user to Alex Example with id `fixture-oid`. A seeded message only renders as an own bubble when its sender id matches that value.
+- The composer does not render in fixture scenes, because there is no session. That is expected headless behaviour, not a reading failure.
+- Sending, reacting, replying, editing, and deleting are write paths. They need a real account and a GUI typing pass, so this skill never verifies them.
+- Message actions on hover, including Copy, are gesture-only. They are not verified by a snapshot.
+- Tables flatten to text, mentions render plain, and custom emoji reactions show their text key instead of a glyph. A snapshot can prove the text is present. It cannot prove rich rendering that the app does not do.
+- Only the first 50 messages of a chat load. Older history has no load-more path in the current UI.

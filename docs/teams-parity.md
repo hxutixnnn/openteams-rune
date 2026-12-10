@@ -2,6 +2,8 @@
 
 Captured 2026-12-10 with cua-driver against the real Microsoft Teams app (new Teams, `com.microsoft.teams2`) and OpenTeams Rune at commit `1df200c`, signed into the same account with the same chat open in both. Screenshots were used as evidence only and are not included here (real account data).
 
+Historical snapshot. Composer, media, Shared, search, tabs, channels, and notifications shipped after this capture in `84a45a0`, so rows marked absent there may now exist. The maintained verification map is `.agents/skills/verify-openteams-rune/features/README.md`, proven headlessly against current code.
+
 Reading the tables: **✓** means the surface exists in that app, **—** means it does not (the Notes column says what the other app does instead, when anything). Rows marked "not captured" were not exercised during the drive-by; they are common Teams surfaces the capture did not visit.
 
 ## Window and navigation
