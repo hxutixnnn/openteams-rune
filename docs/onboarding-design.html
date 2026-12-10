@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>OpenTeams Rune — onboarding design preview</title><style>
+  body{margin:0;background:#0e0e0e;font-family:-apple-system,"Segoe UI",sans-serif;color:#e6e6e6;padding:20px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;max-width:1180px;margin:0 auto}
+  .cap{font-size:12px;letter-spacing:.04em;color:#8f8f8f;text-transform:uppercase;margin:0 0 8px 2px}
+  .win{background:#161616;border:1px solid #2b2b2b;border-radius:10px;overflow:hidden;height:340px;display:flex;flex-direction:column}
+  .bar{display:flex;align-items:center;gap:6px;padding:9px 12px;border-bottom:1px solid #242424}
+  .dot{width:11px;height:11px;border-radius:50%}
+  .ttl{flex:1;text-align:center;font-size:12.5px;color:#cfcfcf;font-weight:600}
+  .body{flex:1;display:flex;min-height:0}
+  .side{width:150px;border-right:1px solid #242424;padding:10px 8px;font-size:12.5px;color:#bdbdbd;flex:none}
+  .row{padding:6px 9px;border-radius:6px;margin-bottom:3px}
+  .row.on{background:#262626;color:#fff}
+  .search{border:1px solid #333;border-radius:6px;padding:6px 9px;color:#777;margin:8px 2px}
+  .foot{margin-top:auto;color:#8a8a8a;font-size:12px;padding:6px 9px}
+  .main{flex:1;padding:18px 20px;min-width:0;display:flex;flex-direction:column}
+  .h1{font-size:17px;font-weight:700;color:#fff}
+  .sub{font-size:12.5px;color:#9a9a9a;margin-top:4px}
+  .btn{display:inline-block;background:#2c2c2c;border:1px solid #3d3d3d;color:#fff;font-size:13px;font-weight:600;border-radius:7px;padding:8px 16px;margin-top:16px}
+  .btn.ghost{background:transparent;color:#cfcfcf;font-weight:500}
+  .center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+  .page{flex:1;border:1px solid #333;border-radius:8px;background:#202020;display:flex;align-items:center;justify-content:center;color:#8f8f8f;font-size:12.5px;margin-top:12px;min-height:0}
+  .status{font-size:12.5px;color:#9a9a9a;margin-top:12px}
+  .err{color:#f2f2f2}
+  .actions{display:flex;gap:8px;margin-top:10px}
+  .actions .btn{margin-top:0}
+  .note{font-size:12.5px;color:#9a9a9a;margin-top:10px;line-height:1.45}
+  .spin{display:inline-block;width:9px;height:9px;border-radius:50%;background:#6db3f2;margin-right:8px}
+</style></head><body>
+<p style="max-width:1180px;margin:0 auto 16px;color:#9a9a9a;font-size:12.5px">Saved 2026-12-10. Design settled by grilling, implementation deferred. Spec: docs/onboarding-design.md. Frames: 1 Welcome, 2 waiting on Microsoft page, 3 confirmation loading, 4 confirmation load failed, 5 Settings signed in.</p>
+<div class="grid">
+
+  <div><p class="cap">1 · Welcome, signed out at launch</p>
+    <div class="win"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="ttl">Welcome</span></div>
+      <div class="body"><div class="side">
+        <div class="row on">Sign in</div><div class="row">Settings</div>
+        <div class="search">Search chats</div>
+        <div class="foot">Not signed in</div>
+      </div>
+      <div class="main"><div class="center">
+        <div class="h1">OpenTeams Rune</div>
+        <span class="btn">Sign in with Microsoft</span>
+      </div></div></div>
+    </div></div>
+
+  <div><p class="cap">2 · Sign-in step, waiting on the page</p>
+    <div class="win"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="ttl">Sign in to Teams</span></div>
+      <div class="body"><div class="side">
+        <div class="row on">Sign in</div><div class="row">Settings</div>
+        <div class="search">Search chats</div>
+        <div class="foot">Not signed in</div>
+      </div>
+      <div class="main">
+        <div class="h1">Sign in to Microsoft</div>
+        <div class="sub">Step 2 of 2</div>
+        <div class="page">Embedded Microsoft sign-in page</div>
+        <div class="status"><span class="spin"></span>Waiting for Microsoft sign-in in the page below. Finish signing in there and this screen continues on its own.</div>
+        <div class="actions"><span class="btn ghost">Cancel</span></div>
+      </div></div>
+    </div></div>
+
+  <div><p class="cap">3 · Confirmation, first load running</p>
+    <div class="win"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="ttl">Sign in to Teams</span></div>
+      <div class="body"><div class="side">
+        <div class="row">Settings</div>
+        <div class="search">Search chats</div>
+        <div class="foot">Alex Example</div>
+      </div>
+      <div class="main">
+        <div class="h1">Sign in to Microsoft</div>
+        <div class="sub">Step 2 of 2</div>
+        <div class="h1" style="font-size:15px;margin-top:14px">Signed in as Alex Example</div>
+        <div class="status"><span class="spin"></span>Loading your chats…</div>
+        <div class="actions"><span class="btn ghost">Cancel</span><span class="btn ghost">Continue to chats</span></div>
+      </div></div>
+    </div></div>
+
+  <div><p class="cap">4 · Confirmation, first load failed</p>
+    <div class="win"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="ttl">Sign in to Teams</span></div>
+      <div class="body"><div class="side">
+        <div class="row">Settings</div>
+        <div class="search">Search chats</div>
+        <div class="foot">Alex Example</div>
+      </div>
+      <div class="main">
+        <div class="h1">Sign in to Microsoft</div>
+        <div class="sub">Step 2 of 2</div>
+        <div class="h1" style="font-size:15px;margin-top:14px">Signed in as Alex Example</div>
+        <div class="status err">Refresh failed: network unreachable</div>
+        <div class="actions"><span class="btn">Retry loading chats</span><span class="btn ghost">Cancel</span></div>
+      </div></div>
+    </div></div>
+
+  <div><p class="cap">5 · Settings, signed in (no Sign in row in sidebar)</p>
+    <div class="win"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot" style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><span class="ttl">Settings</span></div>
+      <div class="body"><div class="side">
+        <div class="row on">Settings</div>
+        <div class="search">Search chats</div>
+        <div class="foot">Alex Example</div>
+      </div>
+      <div class="main">
+        <div style="font-size:13.5px">Account: Alex Example</div>
+        <div class="sub" style="margin-top:6px">Session expiry: Dec 10, 2026, 9:41 PM</div>
+        <div class="note">Your session is stored in this app's item in your Mac Keychain.<br>Unofficial client: it uses the private Teams web APIs, which can change without notice.</div>
+        <div class="actions" style="margin-top:16px"><span class="btn ghost">Notifications: Off</span></div>
+        <div class="actions"><span class="btn ghost">Back to chats</span><span class="btn ghost">Disconnect</span></div>
+      </div></div>
+    </div></div>
+
+</div>
+</body></html>
