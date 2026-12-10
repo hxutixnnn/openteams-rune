@@ -45,6 +45,19 @@ const SESSION_SCRIPT: &str = r#"(() => {
           break;
         } catch (_) {}
       }
+      let searchDir = {};
+      for (const extraKey of Object.keys(localStorage)) {
+        if (!extraKey.startsWith('msal.2|') || !extraKey.includes('|accesstoken|')) continue;
+        try {
+          const candidate = JSON.parse(localStorage.getItem(extraKey));
+          if (candidate.clientId !== token.clientId || candidate.homeAccountId !== token.homeAccountId || Number(candidate.expiresOn) * 1000 <= Date.now() + 30000) continue;
+          const identity = decode(candidate.secret);
+          if (identity.oid !== claims.oid || identity.tid !== claims.tid) continue;
+          const aud = identity.aud.replace(/\/$/, '');
+          if (aud === 'https://outlook.office.com' && !searchDir.search) searchDir.search = {accessToken: candidate.secret, expiresAt: Number(candidate.expiresOn)};
+          if (aud === 'https://api.spaces.skype.com' && !searchDir.directory) searchDir.directory = {accessToken: candidate.secret, expiresAt: Number(candidate.expiresOn)};
+        } catch (_) {}
+      }
       let refreshToken;
       for (const refreshKey of Object.keys(localStorage)) {
         if (!refreshKey.startsWith('msal.2|') || !refreshKey.includes('|refreshtoken|')) continue;
@@ -55,7 +68,7 @@ const SESSION_SCRIPT: &str = r#"(() => {
           }
         } catch (_) {}
       }
-      return JSON.stringify({csaBaseURL: route.chatSvcAggAfd, accessToken: token.secret, expiresAt: Number(token.expiresOn), messaging, refreshToken, oid: claims.oid, tid: claims.tid, name: claims.name || ''});
+      return JSON.stringify({csaBaseURL: route.chatSvcAggAfd, accessToken: token.secret, expiresAt: Number(token.expiresOn), messaging, search: searchDir.search, directory: searchDir.directory, refreshToken, oid: claims.oid, tid: claims.tid, name: claims.name || ''});
     } catch (_) {}
   }
   return '';
@@ -72,6 +85,15 @@ pub fn session_from_json(text: &str) -> Option<Session> {
         ),
         None => (String::new(), String::new()),
     };
+    let extra = |k: &str| match v.get(k) {
+        Some(m) => (
+            m.get("accessToken").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+            m.get("expiresAt").and_then(|x| x.as_f64()).map(|n| n.to_string()),
+        ),
+        None => (String::new(), None),
+    };
+    let (search_token, search_expiry) = extra("search");
+    let (directory_token, directory_expiry) = extra("directory");
     let session = Session {
         account_id: g("oid"),
         tenant_id: g("tid"),
@@ -81,6 +103,12 @@ pub fn session_from_json(text: &str) -> Option<Session> {
         csa_expiry: expiry,
         messaging_base,
         messaging_token,
+        search_token,
+        search_expiry,
+        directory_token,
+        directory_expiry,
+        graph_token: String::new(),
+        graph_expiry: None,
         refresh_token: g("refreshToken"),
         client_id: "5e3ce6c0-2b1f-4285-8d4b-75ee78787346".to_string(),
     };

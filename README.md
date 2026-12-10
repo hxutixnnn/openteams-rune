@@ -22,12 +22,17 @@ Live chat reading with mark-read, a collapsible SplitView sidebar, and rich mess
 ## Features
 
 - **Live Teams read** — chats and messages poll every 15 seconds; opening a chat marks it read (retries on the next poll if the server rejects it)
+- **Send and react** — composer with send (`Enter`), quoted replies, 👍 reactions, and edit/delete on your own messages
+- **Fetched images** — inline pictures download with the Skype media token, cache on disk, and expand on click
 - **opencode-rune shell** — inset panel frame, vertical chat tabs with folder sections, initials avatars, preview subtitles, and unread status dots
+- **Tabs done right** — pin favourites with a double-click, close and reopen tabs, drag to reorder, tear a chat out into its own window; layout persists between launches
+- **Chat list** — folders, teams and channels, Recent, muted rows, and Quick views for Mentions and Saved
 - **SplitView frame** — sidebar collapse (`⇧⌘B`), drag resize, and peek-on-hover from rune-kit's `SplitView`; pane widths and open states persist between launches
-- **Inspector pane** — People, Search over downloaded messages, and Shared links from loaded messages; resizable, toggled with `⌘⌥B`
+- **Inspector pane** — People, Search (this chat, or **Everywhere** via server search), and Shared files, links, and media; resizable, toggled with `⌘⌥B`
 - **Rich messages** — Teams HTML rendered through kit Markdown: bold, italic, inline code, syntax-highlighted code blocks, clickable links, quotes, lists, and reactions; grouped senders, own-message bubbles, date dividers, and jump-to-latest
 - **Secure session** — sign-in runs in an embedded WKWebView and the session lands in this app's own macOS Keychain item (`OpenTeamsRune`); **Disconnect** in Settings removes it
-- **Offline cache** — versioned JSON cache under Application Support with atomic writes, so chats are there on the next launch
+- **Offline cache** — versioned JSON cache under Application Support (chats, messages, and images) with atomic writes, so chats are there on the next launch
+- **Notifications (opt-in)** — toggle in Settings for new-message alerts, plus a dock badge counting unread chats (muted chats excluded)
 - **Dark and light themes** following the opencode theme tokens
 
 ## Quick start
@@ -73,6 +78,10 @@ cargo build --jobs 4
 | `⌘⌥B` (also `⌘⇧R`) | Toggle inspector pane |
 | `Esc` | End sidebar peek |
 | Hover screen-left edge | Peek the collapsed sidebar |
+| Double-click a chat tab | Pin / unpin it (favourites stay on top) |
+| Middle-click a chat tab | Close the tab (reopen it from the Closed section) |
+| Drag a tab sideways | Tear the chat out into its own window |
+| `Enter` in the composer | Send the message |
 
 ## How it works
 
@@ -81,10 +90,11 @@ One pinned Rune revision (`a78d36c…`) drives every dependency, following the p
 | Module | Role |
 | :--- | :--- |
 | `domain.rs` | `Chat`, `Folder`, `Message`, `Session`, `Person`, `Reaction`, `Link` |
-| `client.rs` | Teams read boundary behind the `TeamsRead` trait, plus token renewal |
-| `cache.rs` | Versioned JSON envelopes, atomic writes, 0600 files; also pane `prefs.json` |
+| `client.rs` | Teams boundary behind the `TeamsRead` trait: chats, messages, folders, media, search, shared items, teams/channels, writes, plus token renewal |
+| `cache.rs` | Versioned JSON envelopes, atomic writes, 0600 files; also pane `prefs.json` and the image disk cache |
 | `html.rs` | Teams HTML to display blocks (links and previews extracted for the inspector) |
 | `keychain.rs` | Keychain session storage (macOS) |
+| `notify.rs` | macOS new-message notifications and dock badge |
 | `signin.rs` | Embedded `WKWebView` sign-in slot (macOS), empty off-macOS |
 | `main.rs` | State, SplitView shell, tab strip, timeline, poll-driven fetching |
 
@@ -116,19 +126,22 @@ Scenes: `signed-out`, `populated`, `collapsed`, `no-panel`, `settings`, `signin`
 
 Planned, not yet shipped:
 
-- [ ] Message sending — gated on a spike proving the Teams write endpoints, then a composer
-- [ ] Tab pinning, close/reopen, drag-reorder, and tear-out into independent windows
-- [ ] Real image fetching (images currently render as labelled rows)
-- [ ] System notifications and dock badge for new messages
+- [ ] File attachments and previews in the composer (sending is text-only today)
+- [ ] Presence dots (no measured presence endpoint yet)
+- [ ] Notes, Recap, and pinned-message header tabs
+- [ ] Photo avatars for people and group chats
 - [ ] Older-message and chat pagination beyond the first page
 
 ## Known limits
 
 - First page only: 50 chats and 50 messages per chat load
-- Images render as labelled rows, not fetched pictures — media uses a separate token
-- A chat tab's unread count and time detail appear in its hover tooltip; the tabs strip has no badge slot
-- Chat tabs select, but do not pin, close, reorder, or tear out yet
-- Endpoints, headers, and parsers mirror the original Swift client's measured models; live field shapes are unverified until a real sign-in pass on the target machine
+- Custom emoji reactions show their text name instead of a glyph
+- Presence is not shown; there is no measured presence endpoint yet
+- Notifications are opt-in (Settings) and clicking one does not navigate to the chat
+- The composer is plain text: no attachments, formatting toolbar, or @mention autocomplete; editing flattens line breaks
+- Mentions and Saved quick views only cover chats whose messages have loaded since those filters shipped
+- Server search opens the chat at its latest messages; jumping to the exact hit is not wired yet
+- Endpoints, headers, and parsers mirror the original Swift client's measured models; the private APIs can change without notice
 
 ## Contributing
 

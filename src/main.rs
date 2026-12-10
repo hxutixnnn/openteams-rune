@@ -19,15 +19,17 @@ mod client;
 mod domain;
 mod html;
 mod keychain;
+mod notify;
 mod signin;
 
-use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex, mpsc::{Receiver, Sender, TryRecvError, channel}};
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
-use rune::{AppSpec, Chrome, Color, Cx, El, Key, KeyEvent, NativeView, ScrollSpec, Shadow, Spring, TextEdit, TextStyle, Tx, col, el, oklch, row, text};
-use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabItem, TabItemStatus, TabOrientation, TabStrip, Toolbar};
+use rune::{AppSpec, Chrome, Color, Cx, El, Key, KeyEvent, NativeView, Pixels, ScrollSpec, Shadow, Spring, SurfaceFit, TextEdit, TextStyle, Tx, WindowSpec, col, el, oklch, row, text};
+use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabReorder, TabStrip, TabTearOut, TearOutSpec, Toolbar};
+use rune_theme_opencode::icons as ic;
 use rune_kit::{Button, ControlSize, CopyButton, IconButton, IconButtonVariant, Kit, Markdown, ScrollBar, ScrollBarStyle, Spinner, TextInput};
 
 use client::TeamsRead;
@@ -57,6 +59,36 @@ enum InspectorTab {
     People,
     Search,
     Shared,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SharedTab {
+    All,
+    Files,
+    Links,
+    Media,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuickView {
+    Mentions,
+    Saved,
+}
+
+fn toggle_mentions(s: &mut State) {
+    s.quick_view = if s.quick_view == Some(QuickView::Mentions) {
+        None
+    } else {
+        Some(QuickView::Mentions)
+    };
+}
+
+fn toggle_saved(s: &mut State) {
+    s.quick_view = if s.quick_view == Some(QuickView::Saved) {
+        None
+    } else {
+        Some(QuickView::Saved)
+    };
 }
 
 struct State {
@@ -89,6 +121,52 @@ struct State {
     hover_msg: Option<String>,
     own_id: String,
     own_name: String,
+    images: HashMap<String, Pixels>,
+    image_failed: HashSet<String>,
+    image_pending: HashSet<String>,
+    image_queue: VecDeque<String>,
+    image_inflight: u32,
+    expanded_images: HashSet<String>,
+    media_tx: Sender<MediaMsg>,
+    media_rx: Receiver<MediaMsg>,
+    skype_cred: Arc<Mutex<Option<client::SkypeCred>>>,
+    shared: HashMap<String, Vec<domain::SharedItem>>,
+    shared_failed: HashSet<String>,
+    shared_loading: HashSet<String>,
+    shared_tab: SharedTab,
+    shared_edit: TextEdit,
+    shared_tx: Sender<SharedMsg>,
+    shared_rx: Receiver<SharedMsg>,
+    teams: Vec<domain::TeamSection>,
+    hierarchy_started: bool,
+    hierarchy_tx: Sender<HierarchyMsg>,
+    hierarchy_rx: Receiver<HierarchyMsg>,
+    quick_view: Option<QuickView>,
+    search_server: bool,
+    server_hits: Vec<domain::SearchHit>,
+    server_loading: bool,
+    server_error: String,
+    server_query_done: String,
+    search_last_text: String,
+    search_changed_at: Instant,
+    search_tx: Sender<SearchMsg>,
+    search_rx: Receiver<SearchMsg>,
+    pinned_chats: HashSet<String>,
+    closed_chats: HashSet<String>,
+    chat_order: Vec<String>,
+    tab_drag: TabDragState,
+    notif_seen: HashMap<String, (String, i64)>,
+    notif_seeded: bool,
+    notif_seeded_at_ms: i64,
+    notifications_enabled: bool,
+    secondary: bool,
+    badge_value: Option<String>,
+    composer_edit: TextEdit,
+    editing_id: Option<String>,
+    replying_to: Option<Message>,
+    write_inflight: bool,
+    write_tx: Sender<WriteMsg>,
+    write_rx: Receiver<WriteMsg>,
 }
 
 fn load_cache_into(cache: &cache::Cache, chats: &mut Vec<Chat>, folders: &mut Vec<Folder>, messages: &mut HashMap<String, Vec<Message>>) {
@@ -136,6 +214,10 @@ fn init() -> State {
         sidebar_open: sidebar.is_open(),
         inspector_width: inspector.width(),
         inspector_open: inspector.is_open(),
+        pinned_chats: prefs.pinned_chats.clone(),
+        closed_chats: prefs.closed_chats.clone(),
+        chat_order: prefs.chat_order.clone(),
+        notifications_enabled: prefs.notifications_enabled,
     };
     let selected = chats.first().map(|c| c.id.clone());
     let signed_in = session.is_some();
@@ -150,6 +232,11 @@ fn init() -> State {
         .unwrap_or_else(|| "none".to_string());
     let own_id = session.as_ref().map(|s| s.account_id.clone()).unwrap_or_default();
     let own_name = session.as_ref().map(|s| s.display_name.clone()).unwrap_or_default();
+    let (media_tx, media_rx) = channel();
+    let (shared_tx, shared_rx) = channel();
+    let (hierarchy_tx, hierarchy_rx) = channel();
+    let (search_tx, search_rx) = channel();
+    let (write_tx, write_rx) = channel();
     State {
         screen: Screen::Main,
         tab: InspectorTab::People,
@@ -180,6 +267,52 @@ fn init() -> State {
         hover_msg: None,
         own_id,
         own_name,
+        images: HashMap::new(),
+        image_failed: HashSet::new(),
+        image_pending: HashSet::new(),
+        image_queue: VecDeque::new(),
+        image_inflight: 0,
+        expanded_images: HashSet::new(),
+        media_tx,
+        media_rx,
+        skype_cred: Arc::new(Mutex::new(None)),
+        shared: HashMap::new(),
+        shared_failed: HashSet::new(),
+        shared_loading: HashSet::new(),
+        shared_tab: SharedTab::All,
+        shared_edit: TextEdit::new(""),
+        shared_tx,
+        shared_rx,
+        teams: Vec::new(),
+        hierarchy_started: false,
+        hierarchy_tx,
+        hierarchy_rx,
+        quick_view: None,
+        search_server: false,
+        server_hits: Vec::new(),
+        server_loading: false,
+        server_error: String::new(),
+        server_query_done: String::new(),
+        search_last_text: String::new(),
+        search_changed_at: Instant::now(),
+        search_tx,
+        search_rx,
+        pinned_chats: prefs.pinned_chats.iter().cloned().collect(),
+        closed_chats: prefs.closed_chats.iter().cloned().collect(),
+        chat_order: prefs.chat_order.clone(),
+        tab_drag: TabDragState::new(),
+        notif_seen: HashMap::new(),
+        notif_seeded: false,
+        notif_seeded_at_ms: 0,
+        notifications_enabled: prefs.notifications_enabled,
+        secondary: false,
+        badge_value: None,
+        composer_edit: TextEdit::new(""),
+        editing_id: None,
+        replying_to: None,
+        write_inflight: false,
+        write_tx,
+        write_rx,
     }
 }
 
@@ -193,6 +326,16 @@ fn disconnect(s: &mut State) {
     s.chats.clear();
     s.folders.clear();
     s.messages.clear();
+    s.teams.clear();
+    s.hierarchy_started = false;
+    s.quick_view = None;
+    s.pinned_chats.clear();
+    s.closed_chats.clear();
+    s.chat_order.clear();
+    s.notif_seen.clear();
+    s.notif_seeded = false;
+    notify::set_badge(None);
+    s.badge_value = None;
     s.selected = None;
     s.needs_fetch = false;
     s.screen = Screen::Main;
@@ -234,6 +377,27 @@ fn small_button(label: &str, dark: bool, f: fn(&mut State)) -> El {
 }
 
 /// Display time: HH:MM out of an ISO arrival string, anything else as-is.
+fn fmt_epoch(raw: &str) -> String {
+    let Ok(secs) = raw.trim().parse::<f64>() else { return raw.to_string() };
+    if !secs.is_finite() || secs <= 0.0 {
+        return raw.to_string();
+    }
+    let total = secs as i64;
+    let days = total.div_euclid(86_400);
+    let rem = total.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, (rem % 3600) / 60)
+}
+
 fn fmt_ts(raw: &str) -> String {
     if raw.len() >= 16 && raw.as_bytes().get(10) == Some(&b'T') {
         raw[11..16].to_string()
@@ -330,17 +494,38 @@ fn is_own(s: &State, message: &Message) -> bool {
 }
 
 fn current_prefs(s: &State) -> cache::PanePrefs {
+    let mut pinned_chats: Vec<String> = s.pinned_chats.iter().cloned().collect();
+    pinned_chats.sort();
+    let mut closed_chats: Vec<String> = s.closed_chats.iter().cloned().collect();
+    closed_chats.sort();
     cache::PanePrefs {
         sidebar_width: s.sidebar.width(),
         sidebar_open: s.sidebar.is_open(),
         inspector_width: s.inspector.width(),
         inspector_open: s.inspector.is_open(),
+        pinned_chats,
+        closed_chats,
+        chat_order: s.chat_order.clone(),
+        notifications_enabled: s.notifications_enabled,
     }
 }
 
-fn chat_matches(chat: &Chat, query: &str, unread_only: bool) -> bool {
+fn chat_matches(chat: &Chat, query: &str, unread_only: bool, quick: Option<QuickView>, messages: &HashMap<String, Vec<Message>>) -> bool {
     if unread_only && !chat.unread {
         return false;
+    }
+    match quick {
+        Some(QuickView::Mentions) => {
+            if messages.get(&chat.id).map(|ms| ms.iter().any(|m| m.mentions_me)) != Some(true) {
+                return false;
+            }
+        }
+        Some(QuickView::Saved) => {
+            if messages.get(&chat.id).map(|ms| ms.iter().any(|m| m.pinned)) != Some(true) {
+                return false;
+            }
+        }
+        None => {}
     }
     let q = query.trim().to_lowercase();
     q.is_empty()
@@ -422,6 +607,58 @@ fn markdown_el(src: String, key: String, k: &Kit) -> El {
         .w_full()
 }
 
+fn msg_action_button(label: &str, k: &Kit, f: impl Fn(&mut State) + 'static) -> El {
+    Button::new(label.to_string())
+        .control_size(ControlSize::Small)
+        .build(k)
+        .on_press(move |st: &mut State| f(st))
+}
+
+fn msg_actions(message: &Message, own: bool, k: &Kit) -> El {
+    let chat_id = message.chat_id.clone();
+    let message_id = message.id.clone();
+    let for_reply = message.clone();
+    let for_edit = message.clone();
+    let mut r = row().key(format!("msg-actions-{}", message.id)).gap(4.0).center_y();
+    let cid = chat_id.clone();
+    let mid = message_id.clone();
+    r = r.child(msg_action_button("👍", k, move |st: &mut State| {
+        spawn_write(
+            st,
+            WriteAction::React {
+                chat_id: cid.clone(),
+                message_id: mid.clone(),
+                key: "like".to_string(),
+            },
+        );
+    }));
+    r = r.child(msg_action_button("Reply", k, move |st: &mut State| {
+        st.replying_to = Some(for_reply.clone());
+        st.editing_id = None;
+    }));
+    r = r.child(copy_button(message, k));
+    if own {
+        let mid_edit = message_id.clone();
+        r = r.child(msg_action_button("Edit", k, move |st: &mut State| {
+            st.editing_id = Some(mid_edit.clone());
+            st.composer_edit = TextEdit::new(html::one_line(&html::plain_text(&for_edit.html)));
+            st.replying_to = None;
+        }));
+        let cid_del = chat_id.clone();
+        let mid_del = message_id.clone();
+        r = r.child(msg_action_button("Delete", k, move |st: &mut State| {
+            spawn_write(
+                st,
+                WriteAction::Delete {
+                    chat_id: cid_del.clone(),
+                    message_id: mid_del.clone(),
+                },
+            );
+        }));
+    }
+    r
+}
+
 fn copy_button(message: &Message, k: &Kit) -> El {
     CopyButton::new(html::plain_text(&message.html))
         .control_size(ControlSize::Small)
@@ -429,7 +666,7 @@ fn copy_button(message: &Message, k: &Kit) -> El {
         .key(format!("copy-{}", message.id))
 }
 
-fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, t: &tok::Theme, k: &Kit) -> El {
+fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, images: &HashMap<String, Pixels>, expanded: &HashSet<String>, t: &tok::Theme, k: &Kit) -> El {
     let name = if message.sender_name.is_empty() {
         "Unknown".to_string()
     } else {
@@ -440,21 +677,42 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, t
     for (i, chunk) in body_chunks(message).iter().enumerate() {
         match chunk {
             Chunk::Md(src) => chunks.push(markdown_el(src.clone(), format!("md-{}-{i}", message.id), k)),
-            Chunk::Image(url) => chunks.push(
-                row()
-                    .key(format!("img-{}-{i}", message.id))
-                    .gap(8.0)
-                    .center_y()
-                    .child(el().w(120.0).h(72.0).radius(6.0).fill(t.control_track))
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(1.0)
-                            .child(text("Image").font(type_::BODY).color(t.text))
-                            .child(text(url.clone()).font(type_::BODY).color(t.text_secondary).truncate()),
-                    ),
-            ),
+            Chunk::Image(url) => {
+                if let Some(px) = images.get(url) {
+                    let url_key = url.clone();
+                    let img_el = if expanded.contains(url) {
+                        el().pixels(px).w(560.0)
+                    } else {
+                        el().pixels_fit(px, SurfaceFit::Fit).w(440.0).h(300.0)
+                    };
+                    chunks.push(
+                        img_el
+                            .key(format!("img-{}-{i}", message.id))
+                            .radius(8.0)
+                            .on_press(move |st: &mut State| {
+                                if !st.expanded_images.remove(&url_key) {
+                                    st.expanded_images.insert(url_key.clone());
+                                }
+                            }),
+                    );
+                } else {
+                    chunks.push(
+                        row()
+                            .key(format!("img-{}-{i}", message.id))
+                            .gap(8.0)
+                            .center_y()
+                            .child(el().w(120.0).h(72.0).radius(6.0).fill(t.control_track))
+                            .child(
+                                col()
+                                    .grow(1.0)
+                                    .min_w(0.0)
+                                    .gap(1.0)
+                                    .child(text("Image").font(type_::BODY).color(t.text))
+                                    .child(text(url.clone()).font(type_::BODY).color(t.text_secondary).truncate()),
+                            ),
+                    );
+                }
+            }
         }
     }
     let reactions = if message.reactions.is_empty() {
@@ -486,7 +744,7 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, t
         if show_header {
             let mut head = row().gap(8.0).center_y().justify_end().w_full().child(text(time).font(type_::BODY).color(t.text_secondary));
             if hovered {
-                head = head.child(copy_button(message, k));
+                head = head.child(msg_actions(message, own, k));
             }
             bubble = bubble.child(head);
         }
@@ -502,7 +760,7 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, t
                 .child(text(name.clone()).font(type_::BODY).color(t.text))
                 .child(text(time).font(type_::BODY).color(t.text_secondary).truncate());
             if hovered {
-                head = head.child(copy_button(message, k));
+                head = head.child(msg_actions(message, own, k));
             }
             body = body.child(head);
         }
@@ -526,6 +784,17 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, t
             tx.live_only();
         }
     })
+}
+
+fn filter_pill(label: &str, active: bool, t: &tok::Theme, f: impl Fn(&mut State) + 'static) -> El {
+    el()
+        .key(format!("pill-{label}"))
+        .radius(10.0)
+        .px(8.0)
+        .py(2.0)
+        .fill(if active { t.text } else { t.control_track })
+        .child(text(label.to_string()).font(type_::BODY).color(if active { t.bg } else { t.text }))
+        .on_press(move |st: &mut State| f(st))
 }
 
 fn action_row(label: &str, pressed: bool, t: &tok::Theme, f: fn(&mut State)) -> El {
@@ -552,44 +821,178 @@ fn action_row(label: &str, pressed: bool, t: &tok::Theme, f: fn(&mut State)) -> 
     if pressed { r.fill(t.press) } else { r }
 }
 
-fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let dark = cx.system_dark();
-    let t = tok::theme(dark);
-    let accent = tok::accent(0, dark);
-    let k = kit(dark);
+fn sidebar_sections(s: &State) -> Vec<(String, Vec<String>)> {
     let query = s.search_edit.text.clone();
-
     let in_folders: HashSet<&str> = s
         .folders
         .iter()
         .flat_map(|f| f.chat_ids.iter().map(|id| id.as_str()))
         .collect();
-    let mut visible: Vec<&Chat> = Vec::new();
-    let mut breaks: Vec<TabBreak> = Vec::new();
-    for folder in &s.folders {
-        let section: Vec<&Chat> = folder
-            .chat_ids
-            .iter()
-            .filter_map(|id| s.chats.iter().find(|c| &c.id == id))
-            .filter(|c| chat_matches(c, &query, s.unread_only))
-            .collect();
-        if !section.is_empty() {
-            let name = if folder.name.is_empty() { "Folder".to_string() } else { folder.name.clone() };
-            breaks.push(TabBreak::new(format!("folder-{}", folder.id), visible.len(), section_header(&name, &t), 28.0));
-            visible.extend(section);
-        }
-    }
-    let recent: Vec<&Chat> = s
+    let known_teams: HashSet<&str> = s.teams.iter().map(|t| t.name.as_str()).collect();
+    let matches = |c: &Chat| chat_matches(c, &query, s.unread_only, s.quick_view, &s.messages);
+    let sort_ids = |ids: &mut Vec<String>| {
+        let server_pos: HashMap<&str, usize> = s.chats.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
+        ids.sort_by_key(|id| {
+            let rank = s
+                .chat_order
+                .iter()
+                .position(|x| x == id)
+                .map(|i| i as u64)
+                .unwrap_or(1_000_000u64.saturating_add(server_pos.get(id.as_str()).copied().unwrap_or(usize::MAX) as u64));
+            (rank, server_pos.get(id.as_str()).copied().unwrap_or(usize::MAX))
+        });
+    };
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut pinned: Vec<String> = s
         .chats
         .iter()
-        .filter(|c| !in_folders.contains(c.id.as_str()))
-        .filter(|c| chat_matches(c, &query, s.unread_only))
+        .filter(|c| s.pinned_chats.contains(&c.id) && !s.closed_chats.contains(&c.id) && matches(c))
+        .map(|c| c.id.clone())
+        .collect();
+    if !pinned.is_empty() {
+        sort_ids(&mut pinned);
+        out.push(("Pinned".to_string(), pinned));
+    }
+    for folder in &s.folders {
+        let mut ids: Vec<String> = folder
+            .chat_ids
+            .iter()
+            .filter(|id| {
+                s.chats
+                    .iter()
+                    .find(|c| &c.id == *id)
+                    .map(|c| !s.pinned_chats.contains(&c.id) && !s.closed_chats.contains(&c.id) && matches(c))
+                    == Some(true)
+            })
+            .cloned()
+            .collect();
+        if !ids.is_empty() {
+            sort_ids(&mut ids);
+            let name = if folder.name.is_empty() { "Folder".to_string() } else { folder.name.clone() };
+            out.push((name, ids));
+        }
+    }
+    let mut recent: Vec<String> = s
+        .chats
+        .iter()
+        .filter(|c| {
+            !in_folders.contains(c.id.as_str())
+                && !s.pinned_chats.contains(&c.id)
+                && !s.closed_chats.contains(&c.id)
+                && (c.team_name.is_empty() || !known_teams.contains(c.team_name.as_str()))
+                && matches(c)
+        })
+        .map(|c| c.id.clone())
         .collect();
     if !recent.is_empty() {
-        if !s.folders.is_empty() {
-            breaks.push(TabBreak::new("recent", visible.len(), section_header("Recent", &t), 28.0));
+        sort_ids(&mut recent);
+        out.push(("Recent".to_string(), recent));
+    }
+    for team in &s.teams {
+        let mut ids: Vec<String> = s
+            .chats
+            .iter()
+            .filter(|c| c.team_name == team.name && !in_folders.contains(c.id.as_str()) && !s.pinned_chats.contains(&c.id) && !s.closed_chats.contains(&c.id) && matches(c))
+            .map(|c| c.id.clone())
+            .collect();
+        if !ids.is_empty() {
+            sort_ids(&mut ids);
+            out.push((team.name.clone(), ids));
         }
-        visible.extend(recent);
+    }
+    let mut closed: Vec<String> = s
+        .chats
+        .iter()
+        .filter(|c| s.closed_chats.contains(&c.id) && matches(c))
+        .map(|c| c.id.clone())
+        .collect();
+    if !closed.is_empty() {
+        sort_ids(&mut closed);
+        out.push(("Closed".to_string(), closed));
+    }
+    out
+}
+
+fn close_chat_tab(s: &mut State, id: &str, _tx: &mut Tx) {
+    s.closed_chats.insert(id.to_string());
+    if s.selected.as_deref() == Some(id) {
+        s.selected = sidebar_sections(s).into_iter().flat_map(|(_, ids)| ids).next();
+        s.needs_fetch = true;
+    }
+}
+
+fn toggle_pin_chat(s: &mut State, id: &str, _tx: &mut Tx) {
+    if !s.pinned_chats.remove(id) {
+        s.pinned_chats.insert(id.to_string());
+    }
+}
+
+fn reorder_chat_tab(s: &mut State, r: TabReorder, _tx: &mut Tx) {
+    let mut flat: Vec<String> = sidebar_sections(s).into_iter().flat_map(|(_, ids)| ids).collect();
+    if r.from >= flat.len() || r.to >= flat.len() || flat.get(r.from).map(|x| x != &r.id) == Some(true) {
+        return;
+    }
+    let moved = flat.remove(r.from);
+    flat.insert(r.to, moved);
+    let rest: Vec<String> = s.chat_order.iter().filter(|id| !flat.contains(id)).cloned().collect();
+    s.chat_order = flat.into_iter().chain(rest).collect();
+}
+
+thread_local! {
+    static TORN_CHAT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn init_torn() -> State {
+    let mut st = init();
+    if let Some(id) = TORN_CHAT.with(|c| c.borrow_mut().take()) {
+        st.selected = Some(id);
+        st.sidebar.set_open(false);
+        st.secondary = true;
+        st.needs_fetch = true;
+    }
+    st
+}
+
+fn tear_out_chat(s: &mut State, t: TabTearOut, _tx: &mut Tx) {
+    let Some(chat) = s.chats.iter().find(|c| c.id == t.id).cloned() else { return };
+    TORN_CHAT.with(|c| *c.borrow_mut() = Some(chat.id.clone()));
+    let spec = WindowSpec::new(
+        format!("chat-{}", chat.id),
+        AppSpec {
+            fonts: rune_theme_opencode::FONTS,
+            families: rune_theme_opencode::FAMILIES,
+            on_key: Some(on_key),
+            scenes: SCENES,
+            poll: Some(poll),
+            ..AppSpec::new("OpenTeams", (900.0, 700.0), init_torn, view)
+        },
+    );
+    let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
+    let _ = rune::open_window(spec.chrome(chrome));
+}
+
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let dark = cx.system_dark();
+    let t = tok::theme(dark);
+    let accent = tok::accent(0, dark);
+    let k = kit(dark);
+    let mention_chats = s.messages.values().filter(|ms| ms.iter().any(|m| m.mentions_me)).count();
+    let saved_chats = s.messages.values().filter(|ms| ms.iter().any(|m| m.pinned)).count();
+    let mentions_label = format!("Mentions ({mention_chats})");
+    let saved_label = format!("Saved ({saved_chats})");
+
+    let sections = sidebar_sections(s);
+    let mut visible: Vec<&Chat> = Vec::new();
+    let mut breaks: Vec<TabBreak> = Vec::new();
+    for (idx, (name, ids)) in sections.iter().enumerate() {
+        if !(idx == 0 && name == "Recent") {
+            breaks.push(TabBreak::new(format!("section-{idx}-{name}"), visible.len(), section_header(name, &t), 28.0));
+        }
+        for id in ids {
+            if let Some(c) = s.chats.iter().find(|c| &c.id == id) {
+                visible.push(c);
+            }
+        }
     }
     let sidebar_body = TabStrip::new("chat-tabs", TabOrientation::Vertical)
         .label("Chats")
@@ -599,7 +1002,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .tabs(visible.iter().map(|c| {
             let is_sel = s.selected.as_deref() == Some(c.id.as_str());
             let mut item = TabItem::new(c.id.clone(), c.title.clone())
-                .closable(false)
+                .closable(!s.closed_chats.contains(&c.id))
+                .pinned(s.pinned_chats.contains(&c.id))
                 .avatar(avatar_el(&c.title, 16.0, k));
             if !c.preview.is_empty() {
                 item = item.subtitle(html::one_line(&c.preview));
@@ -613,6 +1017,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     String::new()
                 },
                 fmt_detail(&c.ts),
+                if c.muted { "Muted".to_string() } else { String::new() },
             ]
             .into_iter()
             .filter(|p| !p.is_empty())
@@ -627,7 +1032,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 Some(TabItemStatus::Failed)
             } else if s.fetching && is_sel {
                 Some(TabItemStatus::Busy)
-            } else if c.unread {
+            } else if c.unread && !c.muted {
                 Some(TabItemStatus::Unread)
             } else {
                 None
@@ -637,7 +1042,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
             item
         }))
+        .drag_state(&s.tab_drag, |s: &mut State| &mut s.tab_drag)
+        .tear_out(Some(TearOutSpec { detach_distance: 48.0, reattach_distance: 24.0, lone: false }))
+        .close_icon(&ic::XMARK_SMALL)
         .on_select(|st: &mut State, id, _tx| {
+            st.closed_chats.remove(id);
             st.screen = Screen::Main;
             st.selected = Some(id.to_string());
             st.status.clear();
@@ -645,6 +1054,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             st.hover_msg = None;
             st.needs_fetch = true;
         })
+        .on_close(close_chat_tab)
+        .on_reorder(reorder_chat_tab)
+        .on_tear_out(tear_out_chat)
+        .on_double_click(toggle_pin_chat)
         .build(k)
         .key("chat-list")
         .w_full()
@@ -694,6 +1107,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .role("button")
                 .label("Unread only")
                 .on_press(|st: &mut State| st.unread_only = !st.unread_only),
+        )
+        .child(
+            col()
+                .key("quick-views")
+                .w_full()
+                .mt(10.0)
+                .child(section_header("Quick views", &t))
+                .child(action_row(&mentions_label, s.quick_view == Some(QuickView::Mentions), &t, toggle_mentions))
+                .child(action_row(&saved_label, s.quick_view == Some(QuickView::Saved), &t, toggle_saved)),
         )
         .child(
             col()
@@ -770,23 +1192,74 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
             InspectorTab::Search => {
                 let q = s.inspect_edit.text.trim().to_lowercase();
-                let hits: Vec<&Message> = selected_messages
-                    .iter()
-                    .filter(|m| {
-                        q.is_empty()
-                            || html::plain_text(&m.html).to_lowercase().contains(&q)
-                            || m.sender_name.to_lowercase().contains(&q)
-                    })
-                    .collect();
                 search_field = Some(
                     TextInput::new(&s.inspect_edit)
-                        .placeholder("Search downloads")
+                        .placeholder(if s.search_server { "Search all chats" } else { "Search downloads" })
                         .on_edit(|st: &mut State| &mut st.inspect_edit)
                         .build(k)
                         .key("inspect-search")
                         .w_full(),
                 );
-                body = body.children(hits.iter().map(|m| {
+                let mut mode_row = row().key("search-mode").gap(6.0).w_full();
+                mode_row = mode_row.child(filter_pill("This chat", !s.search_server, &t, |st: &mut State| {
+                    st.search_server = false;
+                }));
+                mode_row = mode_row.child(filter_pill("Everywhere", s.search_server, &t, |st: &mut State| {
+                    st.search_server = true;
+                    st.server_query_done.clear();
+                    st.server_hits.clear();
+                    st.server_error.clear();
+                }));
+                body = body.child(mode_row);
+                if s.search_server {
+                    if s.server_loading {
+                        body = body.child(
+                            row()
+                                .gap(8.0)
+                                .center_y()
+                                .child(Spinner::new().build(k))
+                                .child(text("Searching…").font(type_::BODY).color(t.text_secondary)),
+                        );
+                    } else if !s.server_error.is_empty() {
+                        body = body.child(text(s.server_error.clone()).font(type_::BODY).color(t.text_secondary));
+                    } else if s.server_hits.is_empty() {
+                        body = body.child(text("No results on the server.").font(type_::BODY).color(t.text_secondary));
+                    } else {
+                        body = body.children(s.server_hits.iter().map(|h| {
+                            let title = s
+                                .chats
+                                .iter()
+                                .find(|c| c.id == h.chat_id)
+                                .map(|c| c.title.clone())
+                                .filter(|x| !x.is_empty())
+                                .unwrap_or_else(|| if h.chat_title.is_empty() { "Chat".to_string() } else { h.chat_title.clone() });
+                            let sub = format!("{} · {}", h.sender_name, fmt_ts(&h.sent_at));
+                            let target = h.chat_id.clone();
+                            col()
+                                .key(format!("sh-{}", h.id))
+                                .gap(1.0)
+                                .child(text(title).font(type_::BODY).color(t.text).truncate())
+                                .child(text(sub).font(type_::BODY).color(t.text_secondary).truncate())
+                                .child(text(html::one_line(&h.snippet)).font(type_::BODY).color(t.text_secondary).truncate())
+                                .on_press(move |st: &mut State| {
+                                    if !target.is_empty() {
+                                        st.selected = Some(target.clone());
+                                        st.screen = Screen::Main;
+                                        st.needs_fetch = true;
+                                    }
+                                })
+                        }));
+                    }
+                } else {
+                    let hits: Vec<&Message> = selected_messages
+                        .iter()
+                        .filter(|m| {
+                            q.is_empty()
+                                || html::plain_text(&m.html).to_lowercase().contains(&q)
+                                || m.sender_name.to_lowercase().contains(&q)
+                        })
+                        .collect();
+                    body = body.children(hits.iter().map(|m| {
                         col()
                             .key(format!("hit-{}", m.id))
                             .gap(1.0)
@@ -798,28 +1271,141 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                                     .truncate(),
                             )
                     }));
+                }
             }
             InspectorTab::Shared => {
-                let mut seen = HashSet::new();
-                let mut links: Vec<&domain::Link> = Vec::new();
-                for m in &selected_messages {
-                    for link in &m.links {
-                        if seen.insert(link.url.clone()) {
-                            links.push(link);
+                let pills: Vec<(&str, SharedTab)> = vec![
+                    ("All", SharedTab::All),
+                    ("Files", SharedTab::Files),
+                    ("Links", SharedTab::Links),
+                    ("Media", SharedTab::Media),
+                ];
+                let mut head = row().key("shared-filters").gap(6.0).w_full();
+                for (label, tab) in pills {
+                    let active = s.shared_tab == tab;
+                    head = head.child(filter_pill(label, active, &t, move |st: &mut State| st.shared_tab = tab));
+                }
+                body = body
+                    .child(head)
+                    .child(
+                        TextInput::new(&s.shared_edit)
+                            .placeholder("Filter shared")
+                            .on_edit(|st: &mut State| &mut st.shared_edit)
+                            .build(k)
+                            .key("shared-filter")
+                            .w_full(),
+                    );
+                let q = s.shared_edit.text.trim().to_lowercase();
+                if s.shared_tab == SharedTab::Media {
+                    let mut seen = HashSet::new();
+                    let mut rows: Vec<El> = Vec::new();
+                    for m in &selected_messages {
+                        let name = if m.sender_name.is_empty() { "Unknown".to_string() } else { m.sender_name.clone() };
+                        for chunk in body_chunks(m) {
+                            if let Chunk::Image(url) = chunk {
+                                if !seen.insert(url.clone()) {
+                                    continue;
+                                }
+                                if !q.is_empty() && !name.to_lowercase().contains(&q) && !url.to_lowercase().contains(&q) {
+                                    continue;
+                                }
+                                let sub = format!("{name} · {}", fmt_ts(&m.arrival));
+                                let url_key = url.clone();
+                                let thumb = if let Some(px) = s.images.get(&url) {
+                                    el().key(format!("media-thumb-{}", m.id)).pixels_fit(px, SurfaceFit::Fit).w(56.0).h(40.0).radius(4.0)
+                                } else {
+                                    el().key(format!("media-thumb-{}", m.id)).w(56.0).h(40.0).radius(4.0).fill(t.control_track)
+                                };
+                                rows.push(
+                                    row()
+                                        .key(format!("media-{}", m.id))
+                                        .gap(8.0)
+                                        .center_y()
+                                        .child(thumb)
+                                        .child(text(sub).font(type_::BODY).color(t.text_secondary).truncate())
+                                        .on_press(move |_st: &mut State, tx: &mut Tx| {
+                                            let _ = tx.open_url(&client::fullsize_image_url(&url_key));
+                                        }),
+                                );
+                            }
                         }
                     }
-                }
-                body = if links.is_empty() {
-                    body.child(text("No links in loaded messages.").font(type_::BODY).color(t.text_secondary))
+                    body = if rows.is_empty() {
+                        body.child(text("No media in loaded messages.").font(type_::BODY).color(t.text_secondary))
+                    } else {
+                        body.children(rows)
+                    };
+                } else if let Some(items) = s.shared.get(&chat.id) {
+                    let hits: Vec<&domain::SharedItem> = items
+                        .iter()
+                        .filter(|it| {
+                            (s.shared_tab == SharedTab::All
+                                || (s.shared_tab == SharedTab::Files && it.kind == "file")
+                                || (s.shared_tab == SharedTab::Links && it.kind == "link"))
+                                && (q.is_empty()
+                                    || it.title.to_lowercase().contains(&q)
+                                    || it.url.to_lowercase().contains(&q)
+                                    || it.shared_by.to_lowercase().contains(&q))
+                        })
+                        .collect();
+                    body = if hits.is_empty() {
+                        body.child(text("No shared items found.").font(type_::BODY).color(t.text_secondary))
+                    } else {
+                        body.children(hits.iter().map(|it| {
+                            let when = format!("{} {}", fmt_day(&it.shared_date), fmt_ts(&it.shared_date));
+                            let sub = [it.shared_by.clone(), when]
+                                .into_iter()
+                                .filter(|x| !x.trim().is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                            let url_key = it.url.clone();
+                            let kind_label = if it.kind == "file" { "File" } else { "Link" };
+                            col()
+                                .key(format!("shared-{}", it.url))
+                                .gap(1.0)
+                                .child(text(format!("{kind_label} · {}", it.title)).font(type_::BODY).color(t.text).truncate())
+                                .child(text(sub).font(type_::BODY).color(t.text_secondary).truncate())
+                                .on_press(move |_st: &mut State, tx: &mut Tx| {
+                                    let _ = tx.open_url(&url_key);
+                                })
+                        }))
+                    };
+                } else if s.shared_loading.contains(&chat.id) {
+                    body = body.child(
+                        row()
+                            .gap(8.0)
+                            .center_y()
+                            .child(Spinner::new().build(k))
+                            .child(text("Loading shared items").font(type_::BODY).color(t.text_secondary)),
+                    );
                 } else {
-                    body.children(links.iter().map(|l| {
-                        col()
-                            .key(format!("link-{}", l.url))
-                            .gap(1.0)
-                            .child(text(l.text.clone()).font(type_::BODY).color(t.text).truncate())
-                            .child(text(l.url.clone()).font(type_::BODY).color(t.text_secondary).truncate())
-                    }))
-                };
+                    let mut seen = HashSet::new();
+                    let mut links: Vec<&domain::Link> = Vec::new();
+                    for m in &selected_messages {
+                        for link in &m.links {
+                            if seen.insert(link.url.clone()) {
+                                links.push(link);
+                            }
+                        }
+                    }
+                    body = if s.shared_tab == SharedTab::Files {
+                        body.child(text("No files in loaded messages.").font(type_::BODY).color(t.text_secondary))
+                    } else if links.is_empty() {
+                        body.child(text("No links in loaded messages.").font(type_::BODY).color(t.text_secondary))
+                    } else {
+                        body.children(links.iter().map(|l| {
+                            let url_key = l.url.clone();
+                            col()
+                                .key(format!("link-{}", l.url))
+                                .gap(1.0)
+                                .child(text(l.text.clone()).font(type_::BODY).color(t.text).truncate())
+                                .child(text(l.url.clone()).font(type_::BODY).color(t.text_secondary).truncate())
+                                .on_press(move |_st: &mut State, tx: &mut Tx| {
+                                    let _ = tx.open_url(&url_key);
+                                })
+                        }))
+                    };
+                }
             }
         }
         Some(
@@ -859,12 +1445,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .py(24.0)
             .child(text(format!("Account: {}", s.account_label)).font(type_::BODY).color(t.text))
             .child(
-                text(format!("Session expiry: {}", s.session_expiry))
+                text(format!("Session expiry: {}", fmt_epoch(&s.session_expiry)))
                     .font(type_::BODY)
                     .color(t.text_secondary),
             )
+            .child(small_button(
+                if s.notifications_enabled { "Notifications: On" } else { "Notifications: Off" },
+                dark,
+                toggle_notifications,
+            ))
             .child(
-                text("Live mode is read plus mark-read. Sending is not in version 1.")
+                text("Live mode: read, mark-read, send, react, reply, edit, and delete.")
                     .font(type_::BODY)
                     .color(t.text_secondary),
             )
@@ -966,7 +1557,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             !same_sender || is_own(s, p) != own || day_key(&p.arrival) != day
                         }
                     };
-                    rows.push(message_row(m, show_header, own, s.hover_msg.as_deref() == Some(m.id.as_str()), &t, k));
+                    rows.push(message_row(m, show_header, own, s.hover_msg.as_deref() == Some(m.id.as_str()), &s.images, &s.expanded_images, &t, k));
                 }
                 if selected_messages.is_empty() && s.fetching {
                     rows.push(
@@ -1020,6 +1611,40 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         );
                     }
                 }
+                let composer_el = if s.session.is_some() {
+                    let mut ccol = col().key("composer").w_full().gap(6.0);
+                    if let Some(rep) = &s.replying_to {
+                        let rtext = format!("Replying to {}: {}", rep.sender_name, html::one_line(&html::plain_text(&rep.html)));
+                        ccol = ccol.child(
+                            row()
+                                .key("reply-bar")
+                                .gap(8.0)
+                                .center_y()
+                                .w_full()
+                                .child(text(rtext).font(type_::BODY).color(t.text_secondary).truncate().grow(1.0))
+                                .child(small_button("×", dark, |st: &mut State| st.replying_to = None)),
+                        );
+                    }
+                    ccol.child(
+                        row()
+                            .key("composer-row")
+                            .gap(8.0)
+                            .center_y()
+                            .w_full()
+                            .child(
+                                TextInput::new(&s.composer_edit)
+                                    .placeholder(if s.editing_id.is_some() { "Edit message" } else { "Type a message" })
+                                    .on_edit(|st: &mut State| &mut st.composer_edit)
+                                    .on_submit(|st: &mut State, _tx: &mut Tx| submit_composer(st))
+                                    .build(k)
+                                    .key("composer-input")
+                                    .grow(1.0),
+                            )
+                            .child(small_button(if s.editing_id.is_some() { "Save" } else { "Send" }, dark, submit_composer)),
+                    )
+                } else {
+                    el()
+                };
                 col()
                     .key("conversation")
                     .grow(1.0)
@@ -1030,6 +1655,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .py(16.0)
                     .child(text(subtitle).font(type_::BODY).color(t.text_secondary).truncate())
                     .child(wrap)
+                    .child(composer_el)
             }
         },
     };
@@ -1129,6 +1755,93 @@ enum FetchMsg {
     Failed(String),
 }
 
+enum MediaMsg {
+    Ready {
+        url: String,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    },
+    Failed {
+        url: String,
+    },
+    Session(Box<Session>),
+}
+
+enum SharedMsg {
+    Loaded {
+        chat_id: String,
+        items: Vec<domain::SharedItem>,
+    },
+    Failed {
+        chat_id: String,
+    },
+    Session(Box<Session>),
+}
+
+enum HierarchyMsg {
+    Loaded(Vec<domain::TeamSection>),
+    Failed,
+    Session(Box<Session>),
+}
+
+enum SearchMsg {
+    Loaded {
+        query: String,
+        hits: Vec<domain::SearchHit>,
+    },
+    Failed {
+        query: String,
+        error: String,
+    },
+    Session(Box<Session>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum WriteTag {
+    Send,
+    Edit,
+    Other,
+}
+
+enum WriteAction {
+    Send {
+        chat_id: String,
+        text: String,
+        reply: Option<client::ReplyQuote>,
+    },
+    React {
+        chat_id: String,
+        message_id: String,
+        key: String,
+    },
+    Edit {
+        chat_id: String,
+        message: Message,
+        text: String,
+    },
+    Delete {
+        chat_id: String,
+        message_id: String,
+    },
+}
+
+impl WriteAction {
+    fn tag(&self) -> WriteTag {
+        match self {
+            WriteAction::Send { .. } => WriteTag::Send,
+            WriteAction::Edit { .. } => WriteTag::Edit,
+            _ => WriteTag::Other,
+        }
+    }
+}
+
+enum WriteMsg {
+    Done(WriteTag),
+    Failed(String),
+    Session(Box<Session>),
+}
+
 fn fetch_once(
     session: &Session,
     cache: &cache::Cache,
@@ -1220,6 +1933,10 @@ fn spawn_fetch(s: &mut State) {
 }
 
 fn apply_signin(s: &mut State, session: Session) {
+    s.notif_seen.clear();
+    s.notif_seeded = false;
+    notify::set_badge(None);
+    s.badge_value = None;
     match keychain::save_session(&session) {
         Ok(()) => s.status = "Signed in. Loading your chats.".to_string(),
         Err(e) => s.status = format!("Signed in, but Keychain save failed: {e}"),
@@ -1253,6 +1970,475 @@ fn apply_signin(s: &mut State, session: Session) {
 /// Poll hook: drives the sign-in scrape every 2 seconds while its panel is
 /// open, drains worker fetch results, and kicks a refresh every 15 seconds
 /// or on selection change. Returns true only when visible state changed.
+fn now_epoch_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn decode_image(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    let img = if img.width() > 1200 || img.height() > 1200 {
+        img.thumbnail(1200, 1200)
+    } else {
+        img
+    };
+    let rgba = img.to_rgba8();
+    let (w, h) = (rgba.width(), rgba.height());
+    Some((w, h, rgba.into_raw()))
+}
+
+fn media_credential(
+    cred: &Arc<Mutex<Option<client::SkypeCred>>>,
+    session: &Session,
+) -> Option<client::SkypeCred> {
+    if let Some(c) = cred.lock().ok().and_then(|g| g.clone()) {
+        if c.expires > now_epoch_secs() {
+            return Some(c);
+        }
+    }
+    let fresh = client::skype_credential(&session.directory_token).ok()?;
+    if let Ok(mut g) = cred.lock() {
+        *g = Some(fresh.clone());
+    }
+    Some(fresh)
+}
+
+fn media_send_ready(tx: &Sender<MediaMsg>, url: &str, bytes: &[u8]) {
+    match decode_image(bytes) {
+        Some((width, height, rgba)) => {
+            let _ = tx.send(MediaMsg::Ready {
+                url: url.to_string(),
+                width,
+                height,
+                rgba,
+            });
+        }
+        None => {
+            let _ = tx.send(MediaMsg::Failed { url: url.to_string() });
+        }
+    }
+}
+
+fn renew_if_stale(sess: &Session) -> Result<Session, String> {
+    let fresh = |s: &Session| {
+        !s.search_token.is_empty()
+            && !client::token_stale(&s.search_expiry)
+            && !s.directory_token.is_empty()
+            && !client::token_stale(&s.directory_expiry)
+            && !s.graph_token.is_empty()
+            && !client::token_stale(&s.graph_expiry)
+    };
+    if fresh(sess) {
+        return Ok(sess.clone());
+    }
+    static RENEW_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = RENEW_LOCK.lock();
+    if let Some(loaded) = keychain::load_session().filter(|s| s.is_signed_in()).filter(|s| fresh(s)) {
+        return Ok(loaded);
+    }
+    let renewed = client::renew_session(sess)?;
+    let _ = keychain::save_session(&renewed);
+    Ok(renewed)
+}
+
+fn shared_worker(chat_id: String, session: Option<Session>, tx: Sender<SharedMsg>) {
+    let fail = |tx: &Sender<SharedMsg>| {
+        let _ = tx.send(SharedMsg::Failed { chat_id: chat_id.clone() });
+    };
+    let Some(sess0) = session else {
+        fail(&tx);
+        return;
+    };
+    let Ok(mut sess) = renew_if_stale(&sess0) else {
+        fail(&tx);
+        return;
+    };
+    if sess.search_token != sess0.search_token {
+        let _ = tx.send(SharedMsg::Session(Box::new(sess.clone())));
+    }
+    match client::shared_items(&sess, &chat_id) {
+        Ok(items) => {
+            let _ = tx.send(SharedMsg::Loaded { chat_id, items });
+        }
+        Err(e) if e.contains("401") || e.contains("403") => {
+            match client::renew_session(&sess) {
+                Ok(r) => {
+                    let _ = keychain::save_session(&r);
+                    let _ = tx.send(SharedMsg::Session(Box::new(r.clone())));
+                    sess = r;
+                    match client::shared_items(&sess, &chat_id) {
+                        Ok(items) => {
+                            let _ = tx.send(SharedMsg::Loaded { chat_id, items });
+                        }
+                        Err(_) => fail(&tx),
+                    }
+                }
+                Err(_) => fail(&tx),
+            }
+        }
+        Err(_) => fail(&tx),
+    }
+}
+
+fn search_worker(query: String, session: Option<Session>, tx: Sender<SearchMsg>) {
+    let fail = |tx: &Sender<SearchMsg>, error: String| {
+        let _ = tx.send(SearchMsg::Failed { query: query.clone(), error });
+    };
+    let Some(sess0) = session else {
+        fail(&tx, "Not signed in".to_string());
+        return;
+    };
+    let Ok(mut sess) = renew_if_stale(&sess0) else {
+        fail(&tx, "Session renewal failed".to_string());
+        return;
+    };
+    if sess.search_token != sess0.search_token {
+        let _ = tx.send(SearchMsg::Session(Box::new(sess.clone())));
+    }
+    match client::search_messages(&sess, &query) {
+        Ok(hits) => {
+            let _ = tx.send(SearchMsg::Loaded { query, hits });
+        }
+        Err(e) if e.contains("401") || e.contains("403") => {
+            match client::renew_session(&sess) {
+                Ok(r) => {
+                    let _ = keychain::save_session(&r);
+                    let _ = tx.send(SearchMsg::Session(Box::new(r.clone())));
+                    sess = r;
+                    match client::search_messages(&sess, &query) {
+                        Ok(hits) => {
+                            let _ = tx.send(SearchMsg::Loaded { query, hits });
+                        }
+                        Err(e2) => fail(&tx, e2),
+                    }
+                }
+                Err(re) => fail(&tx, format!("{e}; renewal: {re}")),
+            }
+        }
+        Err(e) => fail(&tx, e),
+    }
+}
+
+fn hierarchy_worker(session: Option<Session>, tx: Sender<HierarchyMsg>) {
+    let Some(sess0) = session else {
+        let _ = tx.send(HierarchyMsg::Failed);
+        return;
+    };
+    let Ok(mut sess) = renew_if_stale(&sess0) else {
+        let _ = tx.send(HierarchyMsg::Failed);
+        return;
+    };
+    if sess.graph_token != sess0.graph_token {
+        let _ = tx.send(HierarchyMsg::Session(Box::new(sess.clone())));
+    }
+    match client::teams_channels(&sess) {
+        Ok(teams) => {
+            let _ = tx.send(HierarchyMsg::Loaded(teams));
+        }
+        Err(e) if e.contains("401") || e.contains("403") => {
+            match client::renew_session(&sess) {
+                Ok(r) => {
+                    let _ = keychain::save_session(&r);
+                    let _ = tx.send(HierarchyMsg::Session(Box::new(r.clone())));
+                    sess = r;
+                    match client::teams_channels(&sess) {
+                        Ok(teams) => {
+                            let _ = tx.send(HierarchyMsg::Loaded(teams));
+                        }
+                        Err(_) => {
+                            let _ = tx.send(HierarchyMsg::Failed);
+                        }
+                    }
+                }
+                Err(_) => {
+                    let _ = tx.send(HierarchyMsg::Failed);
+                }
+            }
+        }
+        Err(_) => {
+            let _ = tx.send(HierarchyMsg::Failed);
+        }
+    }
+}
+
+fn merge_teams(s: &mut State) {
+    for team in s.teams.clone() {
+        for ch in &team.channels {
+            if let Some(existing) = s.chats.iter_mut().find(|c| c.id == ch.id) {
+                if existing.team_name != team.name {
+                    existing.team_name = team.name.clone();
+                }
+            } else {
+                s.chats.push(Chat {
+                    id: ch.id.clone(),
+                    title: ch.name.clone(),
+                    thread_type: "channel".to_string(),
+                    team_name: team.name.clone(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+}
+
+fn media_worker(
+    url: String,
+    cache: cache::Cache,
+    cred: Arc<Mutex<Option<client::SkypeCred>>>,
+    session: Option<Session>,
+    tx: Sender<MediaMsg>,
+) {
+    let fail = |tx: &Sender<MediaMsg>| {
+        let _ = tx.send(MediaMsg::Failed { url: url.clone() });
+    };
+    if let Some(bytes) = cache.load_image(&url) {
+        media_send_ready(&tx, &url, &bytes);
+        return;
+    }
+    let Some(mut sess) = session else {
+        fail(&tx);
+        return;
+    };
+    match renew_if_stale(&sess) {
+        Ok(r) => {
+            if r.directory_token != sess.directory_token {
+                let _ = tx.send(MediaMsg::Session(Box::new(r.clone())));
+            }
+            sess = r;
+        }
+        Err(_) => {
+            fail(&tx);
+            return;
+        }
+    }
+    let Some(cred1) = media_credential(&cred, &sess) else {
+        fail(&tx);
+        return;
+    };
+    match client::fetch_image(&url, &cred1) {
+        Ok(bytes) => {
+            let _ = cache.save_image(&url, &bytes);
+            media_send_ready(&tx, &url, &bytes);
+        }
+        Err(e) if e.contains("401") => {
+            if let Ok(mut g) = cred.lock() {
+                *g = None;
+            }
+            if let Ok(r) = client::renew_session(&sess) {
+                let _ = keychain::save_session(&r);
+                let _ = tx.send(MediaMsg::Session(Box::new(r.clone())));
+                sess = r;
+            }
+            let Some(cred2) = media_credential(&cred, &sess) else {
+                fail(&tx);
+                return;
+            };
+            match client::fetch_image(&url, &cred2) {
+                Ok(bytes) => {
+                    let _ = cache.save_image(&url, &bytes);
+                    media_send_ready(&tx, &url, &bytes);
+                }
+                Err(_) => fail(&tx),
+            }
+        }
+        Err(_) => fail(&tx),
+    }
+}
+
+fn spawn_image_workers(s: &mut State) {
+    while s.image_inflight < 4 {
+        let Some(url) = s.image_queue.pop_front() else { break };
+        s.image_inflight += 1;
+        let tx = s.media_tx.clone();
+        let cache = s.cache.clone();
+        let cred = s.skype_cred.clone();
+        let session = s.session.clone();
+        std::thread::spawn(move || media_worker(url, cache, cred, session, tx));
+    }
+}
+
+fn toggle_notifications(s: &mut State) {
+    s.notifications_enabled = !s.notifications_enabled;
+    if s.notifications_enabled {
+        notify::request_authorization();
+    }
+}
+
+fn update_notifications(s: &mut State) {
+    if s.secondary {
+        return;
+    }
+    let total: u32 = s.chats.iter().filter(|c| !c.muted).map(|c| c.unread_count).sum();
+    let label = if total == 0 { None } else { Some(total.to_string()) };
+    if s.badge_value != label {
+        notify::set_badge(label.as_deref());
+        s.badge_value = label;
+    }
+    let was_seeded = s.notif_seeded;
+    let mut posts: Vec<(String, String, String)> = Vec::new();
+    for chat in s.chats.clone() {
+        if chat.last_id.is_empty() {
+            continue;
+        }
+        let known = s.notif_seen.contains_key(&chat.id);
+        let entry = s.notif_seen.entry(chat.id.clone()).or_insert_with(|| (String::new(), 0));
+        let arrival = client::arrival_ms(&chat.ts).unwrap_or(0) as i64;
+        let is_new = if !chat.last_id.is_empty() && chat.last_id.bytes().all(|b| b.is_ascii_digit()) {
+            let id = chat.last_id.trim_start_matches('0');
+            let id = if id.is_empty() { "0" } else { id };
+            if !entry.0.is_empty() && (id.len() < entry.0.len() || (id.len() == entry.0.len() && id <= entry.0.as_str())) {
+                false
+            } else if entry.1 > 0 && arrival > 0 && arrival < entry.1 {
+                false
+            } else {
+                entry.0 = id.to_string();
+                if arrival > 0 {
+                    entry.1 = arrival;
+                }
+                true
+            }
+        } else if entry.0 == chat.last_id {
+            false
+        } else if entry.1 > 0 && arrival > 0 && arrival < entry.1 {
+            false
+        } else {
+            entry.0 = chat.last_id.clone();
+            if arrival > 0 {
+                entry.1 = arrival;
+            }
+            true
+        };
+        if !is_new {
+            continue;
+        }
+        let own = chat.last_sender.eq_ignore_ascii_case(&s.own_id)
+            || chat.last_sender.eq_ignore_ascii_case(&format!("8:orgid:{}", s.own_id))
+            || chat.last_sender.to_lowercase().ends_with(&format!("/8:orgid:{}", s.own_id.to_lowercase()));
+        let fresh = known || arrival > s.notif_seeded_at_ms;
+        if was_seeded && fresh && chat.unread && !chat.muted && !own && !chat.last_sender.is_empty() {
+            posts.push((chat.id.clone(), chat.title.clone(), chat.last_id.clone()));
+        }
+    }
+    if !was_seeded {
+        s.notif_seeded_at_ms = now_epoch_secs() * 1000;
+        s.notif_seeded = true;
+    }
+    if s.notifications_enabled {
+        let scope = s
+            .session
+            .as_ref()
+            .map(|x| format!("{}:{}", x.tenant_id, x.account_id))
+            .unwrap_or_default();
+        let mut iter = posts.iter();
+        for (chat_id, title, msg_id) in iter.by_ref().take(5) {
+            let ident = cache::digest_of(&[&scope, chat_id, msg_id]);
+            notify::post(title, "New message in Teams", chat_id, &ident);
+        }
+        let rest = iter.count();
+        if rest > 0 {
+            let ident = cache::digest_of(&[&scope, "summary", &s.notif_seeded_at_ms.to_string()]);
+            notify::post("Teams", &format!("{rest} more new messages"), "", &ident);
+        }
+    }
+}
+
+fn write_worker(action: WriteAction, session: Session, tx: Sender<WriteMsg>) {
+    let tag = action.tag();
+    let fail = |tx: &Sender<WriteMsg>, e: String| {
+        let _ = tx.send(WriteMsg::Failed(e));
+    };
+    let run = |sess: &Session, action: &WriteAction| -> Result<(), String> {
+        match action {
+            WriteAction::Send { chat_id, text, reply } => client::send_message(sess, chat_id, text, reply.as_ref()).map(|_| ()),
+            WriteAction::React { chat_id, message_id, key } => client::set_reaction(sess, chat_id, message_id, key),
+            WriteAction::Edit { chat_id, message, text } => client::edit_message(sess, chat_id, message, text),
+            WriteAction::Delete { chat_id, message_id } => client::delete_message(sess, chat_id, message_id),
+        }
+    };
+    let Ok(mut sess) = renew_if_stale(&session) else {
+        fail(&tx, "Session renewal failed".to_string());
+        return;
+    };
+    if sess.messaging_token != session.messaging_token {
+        let _ = tx.send(WriteMsg::Session(Box::new(sess.clone())));
+    }
+    match run(&sess, &action) {
+        Ok(()) => {
+            let _ = tx.send(WriteMsg::Done(tag));
+        }
+        Err(e) if e.contains("401") || e.contains("403") => {
+            match client::renew_session(&sess) {
+                Ok(r) => {
+                    let _ = keychain::save_session(&r);
+                    let _ = tx.send(WriteMsg::Session(Box::new(r.clone())));
+                    sess = r;
+                    match run(&sess, &action) {
+                        Ok(()) => {
+                            let _ = tx.send(WriteMsg::Done(tag));
+                        }
+                        Err(e2) => fail(&tx, format!("{e}; retry: {e2}")),
+                    }
+                }
+                Err(re) => fail(&tx, format!("{e}; renewal: {re}")),
+            }
+        }
+        Err(e) => fail(&tx, e),
+    }
+}
+
+fn spawn_write(s: &mut State, action: WriteAction) {
+    if s.write_inflight {
+        return;
+    }
+    let Some(session) = s.session.clone() else {
+        s.status = "Not signed in.".to_string();
+        return;
+    };
+    s.write_inflight = true;
+    let tx = s.write_tx.clone();
+    std::thread::spawn(move || write_worker(action, session, tx));
+}
+
+fn submit_composer(s: &mut State) {
+    if s.write_inflight {
+        return;
+    }
+    let text = s.composer_edit.text.trim().to_string();
+    if text.is_empty() {
+        return;
+    }
+    if text.len() > 28_000 {
+        s.status = "Message too long.".to_string();
+        return;
+    }
+    let Some(chat_id) = s.selected.clone() else { return };
+    if let Some(mid) = s.editing_id.clone() {
+        let Some(msg) = s
+            .messages
+            .get(&chat_id)
+            .and_then(|ms| ms.iter().find(|m| m.id == mid).cloned())
+        else {
+            return;
+        };
+        spawn_write(s, WriteAction::Edit { chat_id, message: msg, text });
+    } else {
+        let reply = s.replying_to.as_ref().map(|m| client::ReplyQuote {
+            message_id: m.id.clone(),
+            sender_id: m.sender_id.clone(),
+            sender_name: m.sender_name.clone(),
+            arrival_ms: client::arrival_ms(&m.arrival).unwrap_or(0) as i64,
+            preview: html::one_line(&html::plain_text(&m.html)),
+        });
+        spawn_write(s, WriteAction::Send { chat_id, text, reply });
+    }
+}
+
 fn poll(s: &mut State, _dt: f64, _tx: &mut rune::Tx) -> bool {
     let mut changed = false;
 
@@ -1278,6 +2464,8 @@ fn poll(s: &mut State, _dt: f64, _tx: &mut rune::Tx) -> bool {
                 }
                 let was_unread: HashSet<String> = s.chats.iter().filter(|c| c.unread).map(|c| c.id.clone()).collect();
                 s.chats = chats;
+                merge_teams(s);
+                update_notifications(s);
                 for c in &s.chats {
                     if c.unread && !was_unread.contains(&c.id) && s.selected.as_deref() != Some(c.id.as_str()) {
                         *s.pulses.entry(c.id.clone()).or_insert(0) += 1;
@@ -1315,8 +2503,179 @@ fn poll(s: &mut State, _dt: f64, _tx: &mut rune::Tx) -> bool {
         }
     }
 
+    loop {
+        match s.media_rx.try_recv() {
+            Ok(MediaMsg::Ready { url, width, height, rgba }) => {
+                if s.images.len() >= 80 {
+                    s.images.clear();
+                }
+                let px = Pixels::new();
+                px.set(width, height, rgba);
+                s.images.insert(url.clone(), px);
+                s.image_pending.remove(&url);
+                s.image_inflight = s.image_inflight.saturating_sub(1);
+                changed = true;
+            }
+            Ok(MediaMsg::Failed { url }) => {
+                s.image_failed.insert(url.clone());
+                s.image_pending.remove(&url);
+                s.image_inflight = s.image_inflight.saturating_sub(1);
+                changed = true;
+            }
+            Ok(MediaMsg::Session(sess)) => {
+                if let Some(cur) = &mut s.session {
+                    *cur = *sess;
+                }
+            }
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+        }
+    }
+    if s.screen == Screen::Main {
+        if let Some(sel) = s.selected.clone() {
+            if let Some(msgs) = s.messages.get(&sel) {
+                for m in msgs {
+                    for chunk in body_chunks(m) {
+                        if let Chunk::Image(url) = chunk {
+                            if !s.images.contains_key(&url) && !s.image_pending.contains(&url) && !s.image_failed.contains(&url) {
+                                s.image_pending.insert(url.clone());
+                                s.image_queue.push_back(url);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        spawn_image_workers(s);
+    }
+    loop {
+        match s.shared_rx.try_recv() {
+            Ok(SharedMsg::Loaded { chat_id, items }) => {
+                s.shared.insert(chat_id.clone(), items);
+                s.shared_loading.remove(&chat_id);
+                changed = true;
+            }
+            Ok(SharedMsg::Failed { chat_id }) => {
+                s.shared_failed.insert(chat_id.clone());
+                s.shared_loading.remove(&chat_id);
+                changed = true;
+            }
+            Ok(SharedMsg::Session(sess)) => {
+                if let Some(cur) = &mut s.session {
+                    *cur = *sess;
+                }
+            }
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+        }
+    }
+    if s.screen == Screen::Main && s.session.is_some() {
+        if let Some(sel) = s.selected.clone() {
+            if !s.shared.contains_key(&sel) && !s.shared_loading.contains(&sel) && !s.shared_failed.contains(&sel) {
+                s.shared_loading.insert(sel.clone());
+                let tx = s.shared_tx.clone();
+                let session = s.session.clone();
+                std::thread::spawn(move || shared_worker(sel, session, tx));
+            }
+        }
+    }
+    loop {
+        match s.hierarchy_rx.try_recv() {
+            Ok(HierarchyMsg::Loaded(teams)) => {
+                s.teams = teams;
+                merge_teams(s);
+                changed = true;
+            }
+            Ok(HierarchyMsg::Failed) => {}
+            Ok(HierarchyMsg::Session(sess)) => {
+                if let Some(cur) = &mut s.session {
+                    *cur = *sess;
+                }
+            }
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+        }
+    }
+    if s.session.is_some() && !s.hierarchy_started {
+        s.hierarchy_started = true;
+        let tx = s.hierarchy_tx.clone();
+        let session = s.session.clone();
+        std::thread::spawn(move || hierarchy_worker(session, tx));
+    }
+
     if s.session.is_some() && !s.fetching && (s.needs_fetch || Instant::now() >= s.next_fetch_at) {
         spawn_fetch(s);
+    }
+
+    loop {
+        match s.write_rx.try_recv() {
+            Ok(WriteMsg::Done(tag)) => {
+                s.write_inflight = false;
+                if matches!(tag, WriteTag::Send | WriteTag::Edit) {
+                    s.composer_edit = TextEdit::new("");
+                    s.editing_id = None;
+                    s.replying_to = None;
+                    s.status = "Sent.".to_string();
+                }
+                s.needs_fetch = true;
+                changed = true;
+            }
+            Ok(WriteMsg::Failed(e)) => {
+                s.write_inflight = false;
+                s.status = e;
+                changed = true;
+            }
+            Ok(WriteMsg::Session(sess)) => {
+                if let Some(cur) = &mut s.session {
+                    *cur = *sess;
+                }
+            }
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+        }
+    }
+    loop {
+        match s.search_rx.try_recv() {
+            Ok(SearchMsg::Loaded { query, hits }) => {
+                if query == s.server_query_done {
+                    s.server_hits = hits;
+                    s.server_error.clear();
+                }
+                s.server_loading = false;
+                changed = true;
+            }
+            Ok(SearchMsg::Failed { query, error }) => {
+                if query == s.server_query_done {
+                    s.server_error = error;
+                }
+                s.server_loading = false;
+                changed = true;
+            }
+            Ok(SearchMsg::Session(sess)) => {
+                if let Some(cur) = &mut s.session {
+                    *cur = *sess;
+                }
+            }
+            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
+        }
+    }
+    {
+        let q = s.inspect_edit.text.trim().to_string();
+        if q != s.search_last_text {
+            s.search_last_text = q.clone();
+            s.search_changed_at = Instant::now();
+        }
+        if s.tab == InspectorTab::Search
+            && s.search_server
+            && q.chars().count() >= 3
+            && !s.server_loading
+            && q != s.server_query_done
+            && s.search_changed_at.elapsed() >= Duration::from_millis(700)
+        {
+            s.server_loading = true;
+            s.server_error.clear();
+            s.server_query_done = q.clone();
+            let tx = s.search_tx.clone();
+            let session = s.session.clone();
+            std::thread::spawn(move || search_worker(q, session, tx));
+            changed = true;
+        }
     }
 
     let cur_prefs = current_prefs(s);

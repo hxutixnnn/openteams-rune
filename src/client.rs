@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::domain::{Chat, Folder, Message, Person, Reaction, Session};
+use crate::domain::{ChannelRef, Chat, Folder, Message, Person, Reaction, SearchHit, Session, SharedItem, TeamSection};
 
 pub trait TeamsRead {
     fn chats(&self, continuation: Option<&str>) -> Result<(Vec<Chat>, Option<String>), String>;
@@ -212,15 +212,27 @@ impl HttpTeamsRead {
                 Some(names.join(", "))
             }
         });
-        let (preview, ts) = match v.get("lastMessage") {
-            Some(lm) if lm.get("id").and_then(|i| i.as_str()).is_some_and(|i| !i.is_empty()) => (
-                lm.get("content")
-                    .and_then(|c| c.as_str())
-                    .map(|c| crate::html::one_line(&crate::html::plain_text(c)))
-                    .unwrap_or_default(),
-                s(lm, "originalArrivalTime").unwrap_or_default(),
-            ),
-            _ => (String::new(), String::new()),
+        let (preview, ts, last_id, last_sender) = match v.get("lastMessage") {
+            Some(lm) if lm.get("id").and_then(|i| i.as_str()).is_some_and(|i| !i.is_empty()) => {
+                let sender = match lm.get("from") {
+                    Some(Value::String(x)) => x.clone(),
+                    Some(obj) => s(obj, "mri")
+                        .or_else(|| s(obj, "id"))
+                        .or_else(|| s(obj, "objectId"))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                (
+                    lm.get("content")
+                        .and_then(|c| c.as_str())
+                        .map(|c| crate::html::one_line(&crate::html::plain_text(c)))
+                        .unwrap_or_default(),
+                    s(lm, "originalArrivalTime").unwrap_or_default(),
+                    s(lm, "id").unwrap_or_default(),
+                    sender,
+                )
+            }
+            _ => (String::new(), String::new(), String::new(), String::new()),
         };
         let unread = v.get("isRead").and_then(|b| b.as_bool()) == Some(false);
         let unread_count = ["unreadMessageCount", "unreadCount", "unreadMessagesCount"]
@@ -238,6 +250,11 @@ impl HttpTeamsRead {
             ts,
             folder_id: None,
             members,
+            muted: v.get("isMuted").and_then(|b| b.as_bool()) == Some(true),
+            thread_type: s(v, "threadType").unwrap_or_default(),
+            team_name: String::new(),
+            last_id,
+            last_sender,
         })
     }
 
@@ -254,6 +271,30 @@ impl HttpTeamsRead {
         };
         let empty = Value::Object(Default::default());
         let props = v.get("properties").unwrap_or(&empty);
+        let own_mri = format!("8:orgid:{}", self.session.account_id);
+        let mentions_me = props
+            .get("mentions")
+            .and_then(|m| m.as_str())
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .and_then(|arr| arr.as_array().cloned())
+            .map(|entries| {
+                entries.iter().any(|e| {
+                    s(e, "mri").map(|mri| {
+                        mri.eq_ignore_ascii_case(&own_mri) || mri.eq_ignore_ascii_case(&self.session.account_id)
+                    }) == Some(true)
+                })
+            })
+            .unwrap_or(false);
+        let pinned = match props.get("pinned") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Number(n)) => n.as_f64().map(|x| x > 0.0) == Some(true),
+            Some(Value::String(text)) => serde_json::from_str::<Value>(text)
+                .ok()
+                .and_then(|p| p.get("pinnedTime").and_then(|t| t.as_f64()))
+                .map(|t| t > 0.0)
+                .unwrap_or(false),
+            _ => false,
+        };
         Some(Message {
             id,
             chat_id: chat_id.to_string(),
@@ -266,6 +307,13 @@ impl HttpTeamsRead {
             client_message_id: s(v, "clientMessageId").or_else(|| s(v, "clientmessageid")),
             reactions: parse_reactions(props),
             links: crate::html::links(&html),
+            mentions_me,
+            pinned,
+            compose_time: s(v, "composeTime").unwrap_or_default(),
+            properties: match props.as_object() {
+                Some(obj) if !obj.is_empty() => Some(props.to_string()),
+                _ => None,
+            },
         })
     }
 }
@@ -458,5 +506,675 @@ pub fn renew_session(session: &Session) -> Result<Session, String> {
             }
         }
     }
+    if let Ok((token, rt3, exp3)) = exchange_refresh(
+        &agent,
+        &session.tenant_id,
+        &out.refresh_token,
+        client_id,
+        "https://outlook.office.com/.default",
+    ) {
+        out.search_token = token;
+        if exp3.is_some() {
+            out.search_expiry = exp3;
+        }
+        if let Some(rt3) = rt3 {
+            out.refresh_token = rt3;
+        }
+    }
+    if let Ok((token, rt4, exp4)) = exchange_refresh(
+        &agent,
+        &session.tenant_id,
+        &out.refresh_token,
+        client_id,
+        "https://api.spaces.skype.com/.default",
+    ) {
+        out.directory_token = token;
+        if exp4.is_some() {
+            out.directory_expiry = exp4;
+        }
+        if let Some(rt4) = rt4 {
+            out.refresh_token = rt4;
+        }
+    }
+    if let Ok((token, rt5, exp5)) = exchange_refresh(
+        &agent,
+        &session.tenant_id,
+        &out.refresh_token,
+        client_id,
+        "https://graph.microsoft.com/.default",
+    ) {
+        out.graph_token = token;
+        if exp5.is_some() {
+            out.graph_expiry = exp5;
+        }
+        if let Some(rt5) = rt5 {
+            out.refresh_token = rt5;
+        }
+    }
     Ok(out)
+}
+
+pub fn token_stale(expiry: &Option<String>) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    match expiry {
+        None => true,
+        Some(s) => s.parse::<f64>().map(|exp| exp <= now + 60.0).unwrap_or(true),
+    }
+}
+
+#[derive(Clone)]
+pub struct SkypeCred {
+    pub token: String,
+    pub expires: i64,
+    pub hosts: Vec<String>,
+}
+
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://")?;
+    let host = rest.split('/').next()?.split(':').next()?.split('?').next()?;
+    if host.is_empty() || host.contains('@') {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
+pub fn skype_credential(directory_token: &str) -> Result<SkypeCred, String> {
+    if directory_token.is_empty() {
+        return Err("no directory token".to_string());
+    }
+    let agent = ureq::Agent::new_with_defaults();
+    let mut resp = agent
+        .post("https://teams.microsoft.com/api/authsvc/v1.0/authz")
+        .header("Authorization", format!("Bearer {directory_token}"))
+        .send_empty()
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(code) => format!("authsvc HTTP {code}"),
+            other => other.to_string(),
+        })?;
+    let v: Value = resp.body_mut().read_json().map_err(|e| e.to_string())?;
+    let token = s(&v, "skypeToken")
+        .or_else(|| v.get("tokens").and_then(|t| s(t, "skypeToken")))
+        .ok_or("authsvc response missing skype token")?;
+    let expires_in = v
+        .get("expiresIn")
+        .and_then(|n| n.as_f64())
+        .or_else(|| v.get("tokens").and_then(|t| t.get("expiresIn")).and_then(|n| n.as_f64()))
+        .unwrap_or(3600.0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut hosts = Vec::new();
+    if let Some(gtms) = v.get("regionGtms") {
+        for key in ["ams", "amsV2"] {
+            if let Some(host) = gtms.get(key).and_then(|u| u.as_str()).and_then(host_of) {
+                if host.ends_with(".asm.skype.com") && !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+            }
+        }
+    }
+    if hosts.is_empty() {
+        hosts.push("us-api.asm.skype.com".to_string());
+    }
+    Ok(SkypeCred {
+        token,
+        expires: now + expires_in as i64,
+        hosts,
+    })
+}
+
+pub fn fullsize_image_url(url: &str) -> String {
+    let (path, suffix) = match url.find('?') {
+        Some(i) => (&url[..i], &url[i..]),
+        None => (url, ""),
+    };
+    match path.rfind("/views/") {
+        Some(i) => {
+            let view = if path.ends_with("_anim") {
+                "imgpsh_fullsize_anim"
+            } else {
+                "imgpsh_fullsize"
+            };
+            format!("{}{}{}", &path[..i + 7], view, suffix)
+        }
+        None => url.to_string(),
+    }
+}
+
+pub fn fetch_image(url: &str, cred: &SkypeCred) -> Result<Vec<u8>, String> {
+    let target = fullsize_image_url(url);
+    let host = host_of(&target).ok_or("unsafe media URL")?;
+    let authed = cred.hosts.iter().any(|h| h == &host) || host.ends_with(".asm.skype.com");
+    let plain_cdn = host.ends_with(".teams.cdn.office.net");
+    if !authed && !plain_cdn {
+        return Err("media host not allowed".to_string());
+    }
+    let agent = ureq::Agent::new_with_defaults();
+    let mut req = agent.get(&target).header("Accept", "image/*");
+    if authed {
+        req = req.header("Authorization", format!("skype_token {}", cred.token));
+    }
+    let mut resp = req.call().map_err(|e| match e {
+        ureq::Error::StatusCode(code) => format!("media HTTP {code}"),
+        other => other.to_string(),
+    })?;
+    resp.body_mut()
+        .with_config()
+        .limit(8_000_000)
+        .read_to_vec()
+        .map_err(|e| e.to_string())
+}
+
+pub fn shared_items(session: &Session, chat_id: &str) -> Result<Vec<SharedItem>, String> {
+    if session.search_token.is_empty() {
+        return Err("no search token".to_string());
+    }
+    let anchor = format!("OID:{}@{}", session.account_id, session.tenant_id);
+    let url = format!(
+        "https://substrate.office.com/AllFiles/api/users('{anchor}')/AllShared?ThreadId={}&ItemTypes=File&ItemTypes=Link&PageSize=50",
+        esc(chat_id)
+    );
+    let agent = ureq::Agent::new_with_defaults();
+    let mut resp = agent
+        .get(&url)
+        .header("Authorization", format!("Bearer {}", session.search_token))
+        .header("Accept", "application/json")
+        .header("X-AnchorMailbox", &anchor)
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(code) => format!("shared HTTP {code}"),
+            other => other.to_string(),
+        })?;
+    let v: Value = resp
+        .body_mut()
+        .with_config()
+        .limit(5_000_000)
+        .read_json()
+        .map_err(|e| e.to_string())?;
+    let safe_url = |text: Option<&str>| -> String {
+        match text {
+            Some(t) if t.starts_with("https://") && t.len() <= 8192 => t.to_string(),
+            _ => String::new(),
+        }
+    };
+    let mut out = Vec::new();
+    if let Some(items) = v.get("Items").and_then(|i| i.as_array()) {
+        for item in items {
+            let shared_by = s(item, "SharedByDisplayName").unwrap_or_default();
+            let shared_date = s(item, "SharedDateTime").unwrap_or_default();
+            if let Some(file) = item.get("FileData") {
+                let title = s(file, "FileName").unwrap_or_default();
+                if title.is_empty() {
+                    continue;
+                }
+                let url = {
+                    let u = safe_url(s(file, "WebUrl").as_deref());
+                    if u.is_empty() { safe_url(s(file, "FileUrl").as_deref()) } else { u }
+                };
+                out.push(SharedItem {
+                    kind: "file".to_string(),
+                    title,
+                    url,
+                    shared_by,
+                    shared_date,
+                });
+            } else if let Some(link) = item.get("WeblinkData") {
+                let url = safe_url(s(link, "WebUrl").as_deref());
+                if url.is_empty() {
+                    continue;
+                }
+                let title = s(link, "Title")
+                    .filter(|t| !t.is_empty())
+                    .or_else(|| host_of(&url))
+                    .unwrap_or_else(|| "Link".to_string());
+                out.push(SharedItem {
+                    kind: "link".to_string(),
+                    title,
+                    url,
+                    shared_by,
+                    shared_date,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn teams_channels(session: &Session) -> Result<Vec<TeamSection>, String> {
+    if session.graph_token.is_empty() {
+        return Err("no graph token".to_string());
+    }
+    let agent = ureq::Agent::new_with_defaults();
+    let get = |url: &str| -> Result<Value, String> {
+        let mut resp = agent
+            .get(url)
+            .header("Authorization", format!("Bearer {}", session.graph_token))
+            .header("Accept", "application/json")
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::StatusCode(code) => format!("teams HTTP {code}"),
+                other => other.to_string(),
+            })?;
+        resp.body_mut()
+            .with_config()
+            .limit(2_000_000)
+            .read_json()
+            .map_err(|e| e.to_string())
+    };
+    let mut teams: Vec<(String, String)> = Vec::new();
+    let mut next: Option<String> = Some("https://graph.microsoft.com/beta/me/joinedTeams".to_string());
+    for _ in 0..5 {
+        let Some(url) = next.take() else { break };
+        let page = get(&url)?;
+        if let Some(items) = page.get("value").and_then(|v| v.as_array()) {
+            for t in items {
+                if let (Some(id), Some(name)) = (s(t, "id"), s(t, "displayName")) {
+                    teams.push((id, name));
+                }
+            }
+        }
+        next = s(&page, "@odata.nextLink");
+    }
+    let mut out = Vec::new();
+    for (team_id, team_name) in teams {
+        let page = get(&format!(
+            "https://graph.microsoft.com/beta/teams/{}/channels",
+            esc(&team_id)
+        ))?;
+        let mut channels = Vec::new();
+        if let Some(items) = page.get("value").and_then(|v| v.as_array()) {
+            for c in items {
+                if let (Some(id), Some(name)) = (s(c, "id"), s(c, "displayName")) {
+                    channels.push(ChannelRef { id, name });
+                }
+            }
+        }
+        out.push(TeamSection {
+            name: team_name,
+            channels,
+        });
+    }
+    Ok(out)
+}
+
+fn search_correlation() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id() as u128;
+    let mixed = nanos ^ (pid.wrapping_mul(0x9e3779b97f4a7c15));
+    format!("{mixed:032x}")
+}
+
+pub fn search_messages(session: &Session, query: &str) -> Result<Vec<SearchHit>, String> {
+    if session.search_token.is_empty() {
+        return Err("no search token".to_string());
+    }
+    let phrase = query.replace('\\', "\\\\").replace('"', "\\\"");
+    let corr = search_correlation();
+    let sessid = search_correlation();
+    let body = serde_json::json!({
+        "entityRequests": [{
+            "entityType": "Message",
+            "contentSources": ["Teams"],
+            "fields": [
+                "Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String",
+                "Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String",
+                "Extension_SkypeSpaces_ConversationPost_Extension_SkypeGroupId_String",
+                "Extension_SkypeSpaces_ConversationPost_Extension_SenderTenantId_String"
+            ],
+            "propertySet": "Optimized",
+            "query": {
+                "queryString": format!("\"{phrase}\" AND NOT (isClientSoftDeleted:TRUE)"),
+                "displayQueryString": query
+            },
+            "from": 0,
+            "size": 25
+        }],
+        "QueryAlterationOptions": {
+            "EnableAlteration": true,
+            "EnableSuggestion": true,
+            "SupportedRecourseDisplayTypes": ["Suggestion"]
+        },
+        "cvid": sessid,
+        "logicalId": corr,
+        "scenario": {
+            "Dimensions": [
+                {"DimensionName": "QueryType", "DimensionValue": "Messages"},
+                {"DimensionName": "FormFactor", "DimensionValue": "TeamsChat.macOS.reactSearch"}
+            ],
+            "Name": "powerbar"
+        }
+    });
+    let anchor = format!("OID:{}@{}", session.account_id, session.tenant_id);
+    let agent = ureq::Agent::new_with_defaults();
+    let mut resp = agent
+        .post("https://substrate.office.com/searchservice/api/v2/query")
+        .header("Authorization", format!("Bearer {}", session.search_token))
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .header("X-Client-Flights", "SearchV2Flight,SubstrateSearchFanoutFlight,lutmsearchmsg,TMSParseRefiningQueries")
+        .header("x-anchormailbox", &anchor)
+        .header("X-RoutingParameter-SessionKey", &anchor)
+        .header("client-request-id", &corr)
+        .header("client-session-id", &sessid)
+        .header("x-ms-request-id", &corr)
+        .header("x-ms-session-id", &sessid)
+        .header("X-CafeLatencyHeaderEnabled", "1")
+        .send_json(body)
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(code) => format!("search HTTP {code}"),
+            other => other.to_string(),
+        })?;
+    let v: Value = resp
+        .body_mut()
+        .with_config()
+        .limit(5_000_000)
+        .read_json()
+        .map_err(|e| e.to_string())?;
+    let pick = |obj: &Value, key: &str| -> String {
+        match obj.get(key) {
+            Some(Value::String(x)) => x.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        }
+    };
+    let mut out: Vec<SearchHit> = Vec::new();
+    if let Some(sets) = v.get("EntitySets").and_then(|x| x.as_array()) {
+        for set in sets {
+            if let Some(result_sets) = set.get("ResultSets").and_then(|x| x.as_array()) {
+                for rs in result_sets {
+                    if let Some(results) = rs.get("Results").and_then(|x| x.as_array()) {
+                        for hit in results {
+                            let Some(source) = hit.get("Source").or_else(|| hit.get("S")) else { continue };
+                            let id = {
+                                let h = pick(hit, "Id");
+                                if h.is_empty() { pick(source, "InternetMessageId") } else { h }
+                            };
+                            if id.is_empty() || out.iter().any(|h| h.id == id) {
+                                continue;
+                            }
+                            let conv = pick(source, "ClientThreadId");
+                            let conv = if conv.is_empty() { pick(source, "ClientConversationId") } else { conv };
+                            let chat_id = conv.split(";messageid=").next().unwrap_or("").to_string();
+                            let raw_preview = pick(source, "Preview");
+                            let raw_preview = if raw_preview.is_empty() {
+                                pick(hit, "HitHighlightedSummary")
+                            } else {
+                                raw_preview
+                            };
+                            let cleaned = raw_preview.replace('\u{e000}', "").replace('\u{e001}', "");
+                            let snippet = crate::html::one_line(&crate::html::plain_text(&cleaned));
+                            let sender_name = source
+                                .get("Sender")
+                                .and_then(|x| x.get("EmailAddress"))
+                                .and_then(|x| s(x, "Name"))
+                                .or_else(|| source.get("From").and_then(|x| x.get("EmailAddress")).and_then(|x| s(x, "Name")))
+                                .unwrap_or_default();
+                            let chat_title = {
+                                let t = pick(source, "ConversationTopic");
+                                if t.is_empty() { pick(source, "Subject") } else { t }
+                            };
+                            out.push(SearchHit {
+                                id,
+                                chat_id,
+                                sender_name,
+                                snippet,
+                                sent_at: pick(source, "DateTimeSent"),
+                                chat_title,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub struct ReplyQuote {
+    pub message_id: String,
+    pub sender_id: String,
+    pub sender_name: String,
+    pub arrival_ms: i64,
+    pub preview: String,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn iso_now() -> String {
+    let total = now_ms().div_euclid(1000);
+    let days = total.div_euclid(86_400);
+    let rem = total.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+pub fn new_client_message_id() -> String {
+    let mut state = (now_ms() as u64)
+        .wrapping_mul(0x9e3779b97f4a7c15)
+        .wrapping_add(std::process::id() as u64 * 0x2545f4914f6cdd1d);
+    let mut out = String::with_capacity(19);
+    for i in 0..19 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let mut digit = (state % 10) as u64;
+        if i == 0 && digit == 0 {
+            digit = 1;
+        }
+        out.push(char::from_digit(digit as u32, 10).unwrap_or('0'));
+    }
+    out
+}
+
+fn messaging_perform(
+    session: &Session,
+    chat_id: &str,
+    suffix: &str,
+    method: &str,
+    query: Option<&str>,
+    body: Option<Value>,
+) -> Result<(String, Option<String>), String> {
+    if session.messaging_token.is_empty() {
+        return Err("no messaging token".to_string());
+    }
+    let mut url = format!(
+        "{}/v1/users/ME/conversations/{}{}",
+        session.messaging_base.trim_end_matches('/'),
+        esc(chat_id),
+        suffix
+    );
+    if let Some(q) = query {
+        url.push('?');
+        url.push_str(q);
+    }
+    let agent = ureq::Agent::new_with_defaults();
+    let corr = search_correlation();
+    fn hdrs<T>(req: ureq::RequestBuilder<T>, token: &str, corr: &str) -> ureq::RequestBuilder<T> {
+        req.header("Authorization", format!("Bearer {token}"))
+            .header("Accept", "application/json")
+            .header("x-ms-request-priority", "10")
+            .header("x-ms-client-request-id", corr)
+    }
+    let token = &session.messaging_token;
+    let mut resp = match (method, body) {
+        ("POST", Some(b)) => hdrs(agent.post(&url), token, &corr)
+            .header("Content-Type", "application/json")
+            .send_json(b),
+        ("PUT", Some(b)) => hdrs(agent.put(&url), token, &corr)
+            .header("Content-Type", "application/json")
+            .send_json(b),
+        ("DELETE", _) => hdrs(agent.delete(&url), token, &corr).call(),
+        ("POST", None) => hdrs(agent.post(&url), token, &corr).send_empty(),
+        ("PUT", None) => hdrs(agent.put(&url), token, &corr).send_empty(),
+        _ => hdrs(agent.get(&url), token, &corr).call(),
+    }
+    .map_err(|e| match e {
+        ureq::Error::StatusCode(code) => format!("write HTTP {code}"),
+        other => other.to_string(),
+    })?;
+    let location = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(|x| x.to_string());
+    let text = resp
+        .body_mut()
+        .with_config()
+        .limit(2_000_000)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    Ok((text, location))
+}
+
+pub fn send_message(
+    session: &Session,
+    chat_id: &str,
+    text: &str,
+    reply: Option<&ReplyQuote>,
+) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Err("empty message".to_string());
+    }
+    let timestamp = iso_now();
+    let sender = format!("8:orgid:{}", session.account_id);
+    let mut properties = serde_json::json!({
+        "importance": "", "links": "[]", "mentions": "[]", "onbehalfof": Value::Null, "files": "[]", "formatVariant": "TEAMS"
+    });
+    let (content, messagetype) = match reply {
+        Some(r) => {
+            let quote = serde_json::json!([{"messageId": r.message_id, "sender": r.sender_id, "time": r.arrival_ms}]);
+            if let Some(obj) = properties.as_object_mut() {
+                obj.insert("qtdMsgs".to_string(), Value::String(quote.to_string()));
+            }
+            let paragraphs: String = text
+                .split('\n')
+                .map(|line| format!("<p>{}</p>", escape_html(line)))
+                .collect();
+            let block = format!(
+                "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"{}\"><strong itemprop=\"mri\" itemid=\"{}\">{}</strong><span itemprop=\"time\" itemid=\"{}\"></span><p itemprop=\"preview\">{}</p></blockquote>",
+                r.message_id,
+                escape_html(&r.sender_id),
+                escape_html(&r.sender_name),
+                r.arrival_ms,
+                escape_html(&r.preview)
+            );
+            (format!("{block}{paragraphs}"), "RichText/Html")
+        }
+        None => (text.to_string(), "Text"),
+    };
+    if content.len() > 28_000 {
+        return Err("message too large".to_string());
+    }
+    let body = serde_json::json!({
+        "id": "-1", "type": "Message", "conversationid": chat_id,
+        "conversationLink": format!("blah/{chat_id}"), "from": sender, "fromUserId": sender,
+        "composetime": timestamp, "originalarrivaltime": timestamp,
+        "content": content, "messagetype": messagetype, "contenttype": "Text",
+        "imdisplayname": session.display_name, "clientmessageid": new_client_message_id(),
+        "callId": "", "state": 0, "version": "0", "amsreferences": [], "properties": properties
+    });
+    let (_text, location) = messaging_perform(session, chat_id, "/messages", "POST", None, Some(body))?;
+    let id = location
+        .as_deref()
+        .and_then(|loc| loc.rsplit('/').next())
+        .unwrap_or("");
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("send outcome unknown".to_string());
+    }
+    Ok(id.to_string())
+}
+
+pub fn set_reaction(session: &Session, chat_id: &str, message_id: &str, key: &str) -> Result<(), String> {
+    if key.is_empty() || key.len() > 128 || key.bytes().any(|b| b < 0x20) {
+        return Err("invalid reaction".to_string());
+    }
+    let body = serde_json::json!({"emotions": {"key": key, "value": now_ms()}});
+    messaging_perform(
+        session,
+        chat_id,
+        &format!("/messages/{}/properties", esc(message_id)),
+        "PUT",
+        Some("name=emotions&replace=true"),
+        Some(body),
+    )?;
+    Ok(())
+}
+
+pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &str) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err("empty message".to_string());
+    }
+    let mut properties = message
+        .properties
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    properties.insert("edittime".to_string(), Value::from(now_ms()));
+    properties.insert("formatVariant".to_string(), Value::String("TEAMS".to_string()));
+    let sender = format!("8:orgid:{}", session.account_id);
+    let compose = if message.compose_time.is_empty() {
+        message.arrival.clone()
+    } else {
+        message.compose_time.clone()
+    };
+    let body = serde_json::json!({
+        "id": message.id, "type": "Message", "conversationid": chat_id,
+        "conversationLink": format!("blah/{chat_id}"), "from": sender, "fromUserId": sender,
+        "composetime": compose, "originalarrivaltime": message.arrival,
+        "content": text, "messagetype": "Text", "contenttype": "Text",
+        "imdisplayname": message.sender_name, "clientmessageid": message.client_message_id.clone().unwrap_or_else(|| message.id.clone()),
+        "callId": "", "state": 0, "version": iso_now(), "amsreferences": [], "properties": Value::Object(properties)
+    });
+    messaging_perform(
+        session,
+        chat_id,
+        &format!("/messages/{}", esc(&message.id)),
+        "PUT",
+        None,
+        Some(body),
+    )?;
+    Ok(())
+}
+
+pub fn delete_message(session: &Session, chat_id: &str, message_id: &str) -> Result<(), String> {
+    messaging_perform(
+        session,
+        chat_id,
+        &format!("/messages/{}", esc(message_id)),
+        "DELETE",
+        Some("behavior=softDelete"),
+        None,
+    )?;
+    Ok(())
 }

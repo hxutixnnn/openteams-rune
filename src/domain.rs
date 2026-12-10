@@ -29,12 +29,31 @@ pub struct Chat {
     pub ts: String,
     pub folder_id: Option<String>,
     pub members: Vec<Person>,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub thread_type: String,
+    #[serde(default)]
+    pub team_name: String,
+    #[serde(default)]
+    pub last_id: String,
+    #[serde(default)]
+    pub last_sender: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Reaction {
     pub key: String,
     pub count: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SharedItem {
+    pub kind: String,
+    pub title: String,
+    pub url: String,
+    pub shared_by: String,
+    pub shared_date: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -56,6 +75,36 @@ pub struct Message {
     pub client_message_id: Option<String>,
     pub reactions: Vec<Reaction>,
     pub links: Vec<Link>,
+    #[serde(default)]
+    pub mentions_me: bool,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub compose_time: String,
+    #[serde(default)]
+    pub properties: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChannelRef {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TeamSection {
+    pub name: String,
+    pub channels: Vec<ChannelRef>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SearchHit {
+    pub id: String,
+    pub chat_id: String,
+    pub sender_name: String,
+    pub snippet: String,
+    pub sent_at: String,
+    pub chat_title: String,
 }
 
 /// A signed-in Teams session, as handed off from the web sign-in page.
@@ -71,6 +120,18 @@ pub struct Session {
     pub csa_expiry: Option<String>,
     pub messaging_base: String,
     pub messaging_token: String,
+    #[serde(default)]
+    pub search_token: String,
+    #[serde(default)]
+    pub search_expiry: Option<String>,
+    #[serde(default)]
+    pub directory_token: String,
+    #[serde(default)]
+    pub directory_expiry: Option<String>,
+    #[serde(default)]
+    pub graph_token: String,
+    #[serde(default)]
+    pub graph_expiry: Option<String>,
     pub refresh_token: String,
     pub client_id: String,
 }

@@ -60,12 +60,20 @@ struct Envelope<T> {
     payload: T,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct PanePrefs {
     pub sidebar_width: f32,
     pub sidebar_open: bool,
     pub inspector_width: f32,
     pub inspector_open: bool,
+    #[serde(default)]
+    pub pinned_chats: Vec<String>,
+    #[serde(default)]
+    pub closed_chats: Vec<String>,
+    #[serde(default)]
+    pub chat_order: Vec<String>,
+    #[serde(default)]
+    pub notifications_enabled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -174,5 +182,36 @@ impl Cache {
 
     pub fn load_prefs(&self) -> Option<PanePrefs> {
         self.read("prefs.json")
+    }
+
+    fn images_dir(&self) -> PathBuf {
+        self.dir.join("images")
+    }
+
+    pub fn image_path(&self, url: &str) -> PathBuf {
+        self.images_dir().join(digest_of(&[url]))
+    }
+
+    pub fn load_image(&self, url: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.image_path(url)).ok()
+    }
+
+    pub fn save_image(&self, url: &str, bytes: &[u8]) -> Result<(), String> {
+        let dir = self.images_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let tmp = dir.join(format!("{}.tmp", digest_of(&[url])));
+        let dst = self.image_path(url);
+        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        std::fs::rename(&tmp, &dst).map_err(|e| e.to_string())
     }
 }
