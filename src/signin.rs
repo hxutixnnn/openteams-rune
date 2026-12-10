@@ -170,7 +170,22 @@ mod mac {
     pub fn ensure_attached(slot: &NativeView) {
         HOST.with(|host| {
             let mut host = host.borrow_mut();
-            if host.attached || !slot.in_window() {
+            if host.attached {
+                if slot.in_window() {
+                    if let Some(box_view) = container(slot) {
+                        let bounds = box_view.bounds();
+                        let frame = CGRect {
+                            origin: CGPoint { x: 0.0, y: 0.0 },
+                            size: CGSize { width: bounds.size.width, height: bounds.size.height },
+                        };
+                        if let Some(web) = &host.web {
+                            web.setFrame(frame);
+                        }
+                    }
+                }
+                return;
+            }
+            if !slot.in_window() {
                 return;
             }
             let Some(mtm) = MainThreadMarker::new() else { return };
@@ -258,6 +273,23 @@ mod mac {
             None
         })
     }
+
+    pub fn reload() {
+        HOST.with(|host| {
+            let mut host = host.borrow_mut();
+            host.pending = None;
+            host.awaiting = false;
+            host.last_poll = None;
+            let Some(web) = host.web.clone() else { return };
+            if let Some(url) = NSURL::URLWithString(&NSString::from_str(TEAMS_URL)) {
+                let request = NSURLRequest::requestWithURL(&url);
+                // SAFETY: request is a valid URL request for the Teams page.
+                unsafe {
+                    web.loadRequest(&request);
+                }
+            }
+        });
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -277,3 +309,11 @@ pub fn poll_scrape(slot: &NativeView) -> Option<Session> {
 pub fn poll_scrape(_slot: &NativeView) -> Option<Session> {
     None
 }
+
+#[cfg(target_os = "macos")]
+pub fn reload(_slot: &NativeView) {
+    mac::reload();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn reload(_slot: &NativeView) {}

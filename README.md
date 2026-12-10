@@ -30,7 +30,7 @@ Live chat reading with mark-read, a collapsible SplitView sidebar, and rich mess
 - **SplitView frame** — sidebar collapse (`⇧⌘B`), drag resize, and peek-on-hover from rune-kit's `SplitView`; pane widths and open states persist between launches
 - **Inspector pane** — People, Search (this chat, or **Everywhere** via server search), and Shared files, links, and media; resizable, toggled with `⌘⌥B`
 - **Rich messages** — Teams HTML rendered through kit Markdown: bold, italic, inline code, syntax-highlighted code blocks, clickable links, quotes, lists, and reactions; grouped senders, own-message bubbles, date dividers, and jump-to-latest
-- **Secure session** — sign-in runs in an embedded WKWebView and the session lands in this app's own macOS Keychain item (`OpenTeamsRune`); **Disconnect** in Settings removes it
+- **Guided sign-in** — first launch opens a welcome step, then the Microsoft sign-in page in an embedded WKWebView; when it finishes, the app confirms your account, saves the session in its own macOS Keychain item (`OpenTeamsRune`), loads your chats, and continues on its own. A stuck sign-in times out after 5 minutes with a Retry button; **Disconnect** in Settings removes the session and returns to the welcome step
 - **Offline cache** — versioned JSON cache under Application Support (chats, messages, and images) with atomic writes, so chats are there on the next launch
 - **Notifications (opt-in)** — toggle in Settings for new-message alerts, plus a dock badge counting unread chats (muted chats excluded)
 - **Dark and light themes** following the opencode theme tokens
@@ -50,8 +50,8 @@ cd openteams-rune
 cargo run
 ```
 
-1. Press **Sign in** in the sidebar.
-2. Complete the Microsoft sign-in in the embedded Teams page.
+1. Press **Sign in with Microsoft** on the welcome step.
+2. Complete the Microsoft sign-in in the embedded page. The app confirms your account and continues by itself; a sign-in stuck for 5 minutes offers **Retry sign-in**.
 3. Your chats load automatically and stay current every 15 seconds.
 
 To build without running:
@@ -120,7 +120,7 @@ cargo build --jobs 4   # full build
 OPENTEAMS_RUNE_CACHE_DIR=/tmp/ot-cache ./target/debug/openteams-rune --scene populated --snap out.png
 ```
 
-Scenes: `signed-out`, `populated`, `collapsed`, `no-panel`, `settings`, `signin`.
+Scenes: `signed-out` (the welcome step), `populated`, `collapsed`, `no-panel`, `settings`, `signin`, `signin-timeout`, `signin-done`.
 
 ## Roadmap
 

@@ -41,7 +41,7 @@ const SIDEBAR_W: f32 = 240.0;
 const INSET_START: f32 = 11.0;
 const INSET_END: f32 = 3.0;
 #[cfg(target_os = "macos")]
-const SIGNIN_NOTE: &str = "Sign in below with your Microsoft account. When finished, the session goes to your Mac Keychain and your chats load.";
+const SIGNIN_NOTE: &str = "The page below is the real Microsoft sign-in.";
 #[cfg(not(target_os = "macos"))]
 const SIGNIN_NOTE: &str = "The embedded Teams sign-in page is macOS only in version 1. This build has no other sign-in path yet.";
 /// Sidebar action row text (`text-[13px] leading-[var(--line-height-compact)]`).
@@ -49,6 +49,7 @@ const ACTION_STYLE: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
+    Welcome,
     Main,
     Settings,
     SignIn,
@@ -167,6 +168,8 @@ struct State {
     write_inflight: bool,
     write_tx: Sender<WriteMsg>,
     write_rx: Receiver<WriteMsg>,
+    signin_started_at: Instant,
+    signin_timed_out: bool,
 }
 
 fn load_cache_into(cache: &cache::Cache, chats: &mut Vec<Chat>, folders: &mut Vec<Folder>, messages: &mut HashMap<String, Vec<Message>>) {
@@ -238,7 +241,7 @@ fn init() -> State {
     let (search_tx, search_rx) = channel();
     let (write_tx, write_rx) = channel();
     State {
-        screen: Screen::Main,
+        screen: if signed_in { Screen::Main } else { Screen::Welcome },
         tab: InspectorTab::People,
         chats,
         folders,
@@ -313,6 +316,8 @@ fn init() -> State {
         write_inflight: false,
         write_tx,
         write_rx,
+        signin_started_at: Instant::now(),
+        signin_timed_out: false,
     }
 }
 
@@ -338,13 +343,42 @@ fn disconnect(s: &mut State) {
     s.badge_value = None;
     s.selected = None;
     s.needs_fetch = false;
-    s.screen = Screen::Main;
+    s.screen = Screen::Welcome;
+    s.signin_timed_out = false;
+    s.signin_started_at = Instant::now();
     s.status = "Signed out.".to_string();
+}
+
+const SIGNIN_WAITING: &str = "Waiting for Microsoft sign-in in the page below. Finish signing in there and this screen continues on its own.";
+
+fn start_signin(s: &mut State) {
+    s.screen = Screen::SignIn;
+    s.signin_started_at = Instant::now();
+    s.signin_timed_out = false;
+    s.status = SIGNIN_WAITING.to_string();
+}
+
+fn retry_signin(s: &mut State) {
+    signin::reload(&s.slot);
+    s.signin_started_at = Instant::now();
+    s.signin_timed_out = false;
+    s.status = SIGNIN_WAITING.to_string();
+}
+
+fn cancel_signin(s: &mut State) {
+    s.screen = if s.signed_in { Screen::Main } else { Screen::Welcome };
+    s.signin_timed_out = false;
+    if s.signed_in {
+        s.status.clear();
+    } else {
+        s.status = "Sign-in cancelled.".to_string();
+    }
 }
 
 fn fixture_persona(s: &mut State) {
     s.session = None;
     s.signed_in = false;
+    s.screen = Screen::Main;
     s.needs_fetch = false;
     s.account_label = "Alex Example".to_string();
     s.own_id = "fixture-oid".to_string();
@@ -363,7 +397,28 @@ static SCENES: &[(&str, fn(&mut State))] = &[
         s.inspector.set_open(false);
     }),
     ("settings", |s| s.screen = Screen::Settings),
-    ("signin", |s| s.screen = Screen::SignIn),
+    ("signin", |s| {
+        s.screen = Screen::SignIn;
+        s.status = SIGNIN_WAITING.to_string();
+    }),
+    ("signin-timeout", |s| {
+        s.screen = Screen::SignIn;
+        s.signin_timed_out = true;
+        s.status = "Sign-in timed out. Retry to load the Microsoft sign-in page again.".to_string();
+    }),
+    ("signin-done", |s| {
+        s.screen = Screen::SignIn;
+        s.signed_in = true;
+        s.account_label = "Alex Example".to_string();
+        s.session = Some(Session {
+            account_id: "fixture-oid".to_string(),
+            display_name: "Alex Example".to_string(),
+            csa_base: "https://teams.cloud.microsoft/api/csa/fixture".to_string(),
+            csa_token: "fixture".to_string(),
+            ..Session::default()
+        });
+        s.status = "Signed in as Alex Example. Loading your chats…".to_string();
+    }),
 ];
 
 fn kit(dark: bool) -> &'static Kit {
@@ -1076,8 +1131,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .key("actions")
                 .w_full()
                 .gap(3.0)
-                .child(action_row("Sign in", s.screen == Screen::SignIn, &t, |s| {
-                    s.screen = if s.screen == Screen::SignIn { Screen::Main } else { Screen::SignIn }
+                .child(action_row("Sign in", s.screen == Screen::SignIn || s.screen == Screen::Welcome, &t, |s| {
+                    if s.screen == Screen::SignIn {
+                        cancel_signin(s);
+                    } else {
+                        start_signin(s);
+                    }
                 }))
                 .child(action_row("Settings", s.screen == Screen::Settings, &t, |s| {
                     s.screen = if s.screen == Screen::Settings { Screen::Main } else { Screen::Settings }
@@ -1463,7 +1522,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 row()
                     .gap(8.0)
                     .child(small_button("Back to chats", dark, |st| st.screen = Screen::Main))
-                    .child(small_button("Sign in", dark, |st| st.screen = Screen::SignIn))
+                    .child(small_button("Sign in", dark, start_signin))
                     .child(if s.signed_in {
                         small_button("Disconnect", dark, disconnect)
                     } else {
@@ -1471,35 +1530,143 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     }),
             )
             .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary)),
-        Screen::SignIn => col()
-            .key("signin")
+        Screen::Welcome => col()
+            .key("welcome")
             .grow(1.0)
             .min_w(0.0)
             .h_full()
-            .gap(10.0)
+            .center()
+            .gap(12.0)
             .px(24.0)
             .py(24.0)
+            .child(text("Welcome to OpenTeams Rune").font(type_::TITLE).color(t.text))
             .child(
-                text(SIGNIN_NOTE)
+                text("A fast, native home for your Microsoft Teams chats.")
                     .font(type_::BODY)
                     .color(t.text_secondary),
             )
             .child(
-                el()
-                    .key("signin-slot")
-                    .w_full()
-                    .h(360.0)
-                    .radius(6.0)
-                    .fill(t.control_track)
-                    .native_view(&s.slot),
+                text("1. Sign in with your Microsoft account in the built-in page.")
+                    .font(type_::BODY)
+                    .color(t.text_secondary),
             )
-            .child(text(s.status.clone()).font(type_::BODY).color(t.text_secondary))
             .child(
-                row()
-                    .gap(8.0)
-                    .child(small_button("Back to chats", dark, |st| st.screen = Screen::Main))
-                    .child(small_button("Settings", dark, |st| st.screen = Screen::Settings)),
-            ),
+                text("2. Your session is stored only in this app's item in your Mac Keychain.")
+                    .font(type_::BODY)
+                    .color(t.text_secondary),
+            )
+            .child(
+                text("3. Your chats load here and stay current; sending and reactions work too.")
+                    .font(type_::BODY)
+                    .color(t.text_secondary),
+            )
+            .child(small_button("Sign in with Microsoft", dark, start_signin))
+            .child(
+                text("Unofficial client: it uses the private Teams web APIs, which can change without notice.")
+                    .font(type_::BODY)
+                    .color(t.text_secondary),
+            )
+            .child(if s.status.is_empty() {
+                el()
+            } else {
+                text(s.status.clone()).font(type_::BODY).color(t.text_secondary)
+            }),
+        Screen::SignIn => {
+            let signed_in_now = s.session.is_some();
+            let waiting = !signed_in_now && !s.signin_timed_out;
+            let subtitle = if signed_in_now && s.fetching {
+                "All done here. Your chats open as soon as the first load lands."
+            } else if signed_in_now {
+                "You are already signed in."
+            } else if s.signin_timed_out {
+                "The sign-in page did not finish in time. Retry loads it again."
+            } else {
+                "Finish signing in in the page below. This screen continues on its own when Microsoft hands back your session."
+            };
+            let show_spinner = waiting || (signed_in_now && s.fetching);
+            let body = if signed_in_now {
+                col()
+                    .key("signin-done-body")
+                    .w_full()
+                    .gap(10.0)
+                    .child(text(format!("Signed in as {}", s.account_label)).font(type_::TITLE).color(t.text))
+                    .child(
+                        text("Your session is saved in this app's item in your Mac Keychain.")
+                            .font(type_::BODY)
+                            .color(t.text_secondary),
+                    )
+            } else {
+                col()
+                    .key("signin-web-body")
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .gap(10.0)
+                    .child(
+                        text(SIGNIN_NOTE)
+                            .font(type_::BODY)
+                            .color(t.text_secondary),
+                    )
+                    .child(
+                        el()
+                            .key("signin-slot")
+                            .w_full()
+                            .grow(1.0)
+                            .min_h(240.0)
+                            .radius(6.0)
+                            .fill(t.control_track)
+                            .native_view(&s.slot),
+                    )
+            };
+            let cancel_label = if signed_in_now && !s.fetching { "Back to chats" } else { "Cancel" };
+            col()
+                .key("signin")
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .gap(10.0)
+                .px(24.0)
+                .py(24.0)
+                .child(text("Sign in to Microsoft").font(type_::TITLE).color(t.text))
+                .child(text("Step 2 of 2").font(type_::BODY).color(t.text_secondary))
+                .child(text(subtitle).font(type_::BODY).color(t.text_secondary))
+                .child(body)
+                .child(if signed_in_now { el().grow(1.0) } else { el() })
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(if show_spinner { Spinner::new().build(k) } else { el() })
+                        .child(
+                            text(s.status.clone())
+                                .font(type_::BODY)
+                                .color(if s.signin_timed_out { t.text } else { t.text_secondary }),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(small_button(cancel_label, dark, cancel_signin))
+                        .child(if s.signin_timed_out {
+                            small_button("Retry sign-in", dark, retry_signin)
+                        } else {
+                            el()
+                        })
+                        .child(if signed_in_now && s.fetch_failed {
+                            small_button("Retry loading chats", dark, |st| {
+                                st.needs_fetch = true;
+                                st.next_fetch_at = Instant::now();
+                            })
+                        } else {
+                            el()
+                        })
+                        .child(if signed_in_now && !s.chats.is_empty() {
+                            small_button("Continue to chats", dark, |st| st.screen = Screen::Main)
+                        } else {
+                            el()
+                        }),
+                )
+        }
         Screen::Main => match selected_chat {
             None => col()
                 .key("empty-detail")
@@ -1514,7 +1681,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .font(type_::BODY)
                         .color(t.text_secondary),
                 )
-                .child(small_button("Sign in", dark, |st| st.screen = Screen::SignIn)),
+                .child(small_button("Sign in", dark, start_signin)),
             Some(chat) => {
                 let names: Vec<&str> = chat
                     .members
@@ -1661,6 +1828,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
 
     let toolbar_title = match s.screen {
+        Screen::Welcome => "Welcome".to_string(),
         Screen::Settings => "Settings".to_string(),
         Screen::SignIn => "Sign in to Teams".to_string(),
         Screen::Main => selected_chat
@@ -1938,7 +2106,7 @@ fn apply_signin(s: &mut State, session: Session) {
     notify::set_badge(None);
     s.badge_value = None;
     match keychain::save_session(&session) {
-        Ok(()) => s.status = "Signed in. Loading your chats.".to_string(),
+        Ok(()) => {}
         Err(e) => s.status = format!("Signed in, but Keychain save failed: {e}"),
     }
     s.account_label = if session.display_name.is_empty() {
@@ -1962,7 +2130,10 @@ fn apply_signin(s: &mut State, session: Session) {
     s.own_id = session.account_id.clone();
     s.own_name = session.display_name.clone();
     s.signed_in = true;
-    s.screen = Screen::Main;
+    s.signin_timed_out = false;
+    if s.status.is_empty() {
+        s.status = format!("Signed in as {}. Loading your chats…", s.account_label);
+    }
     s.needs_fetch = true;
     s.next_fetch_at = Instant::now();
 }
@@ -2447,6 +2618,10 @@ fn poll(s: &mut State, _dt: f64, _tx: &mut rune::Tx) -> bool {
         if let Some(session) = signin::poll_scrape(&s.slot) {
             apply_signin(s, session);
             changed = true;
+        } else if !s.signin_timed_out && s.signin_started_at.elapsed() >= Duration::from_secs(300) {
+            s.signin_timed_out = true;
+            s.status = "Sign-in timed out. Retry to load the Microsoft sign-in page again.".to_string();
+            changed = true;
         }
     }
 
@@ -2483,6 +2658,9 @@ fn poll(s: &mut State, _dt: f64, _tx: &mut rune::Tx) -> bool {
                 s.fetching = false;
                 s.fetch_failed = false;
                 s.needs_fetch = false;
+                if s.screen == Screen::SignIn {
+                    s.screen = Screen::Main;
+                }
                 s.next_fetch_at = Instant::now() + Duration::from_secs(15);
                 changed = true;
             }
