@@ -39,6 +39,9 @@ accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
 accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
 
+[profile.dev]
+debug = 1
+
 [profile.rune-hot]
 inherits = "dev"
 debug = 0

@@ -185,7 +185,8 @@ struct State {
     pulses: HashMap<String, u32>,
     fetch_failed: bool,
     far_from_bottom: bool,
-    hover_msg: Option<String>,
+    parsed: HashMap<String, ParsedMessage>,
+    scan_key: Option<(String, u64)>,
     msg_menu: Option<String>,
     emoji_open: bool,
     own_id: String,
@@ -359,7 +360,8 @@ fn init() -> State {
         pulses: HashMap::new(),
         fetch_failed: false,
         far_from_bottom: false,
-        hover_msg: None,
+        parsed: HashMap::new(),
+        scan_key: None,
         msg_menu: None,
         emoji_open: false,
         own_id,
@@ -535,7 +537,7 @@ fn fixture_images(s: &mut State, open: bool) {
     s.image_pending.clear();
     s.image_queue.clear();
     if open {
-        let strip = chat_image_strip(s.messages.get(&chat_id).cloned().unwrap_or_default().as_slice());
+        let strip = chat_image_strip(s, s.messages.get(&chat_id).cloned().unwrap_or_default().as_slice());
         s.zoom.reset();
         s.viewing = Some(ImageViewing { strip, at: 0 });
     } else {
@@ -872,9 +874,32 @@ fn section_header(name: &str, t: &tok::Theme) -> El {
         .child(text(name.to_string()).font(type_::SECTION).color(t.text_secondary).truncate())
 }
 
+#[derive(Clone)]
 enum Chunk {
     Md(String),
     Image(String),
+}
+
+#[derive(Clone)]
+struct ParsedMessage {
+    html: String,
+    chunks: Vec<Chunk>,
+    emojis: Vec<(String, String)>,
+}
+
+fn parse_message(message: &Message) -> ParsedMessage {
+    ParsedMessage {
+        html: message.html.clone(),
+        chunks: body_chunks(message),
+        emojis: html::inline_emojis(&message.html),
+    }
+}
+
+fn parsed_message(state: &State, message: &Message) -> ParsedMessage {
+    match state.parsed.get(&message.id) {
+        Some(hit) if hit.html == message.html => hit.clone(),
+        _ => parse_message(message),
+    }
 }
 
 fn body_chunks(message: &Message) -> Vec<Chunk> {
@@ -927,10 +952,10 @@ fn body_chunks(message: &Message) -> Vec<Chunk> {
     out
 }
 
-fn emoji_pixels(message: &Message, images: &HashMap<String, Pixels>) -> HashMap<String, Pixels> {
-    html::inline_emojis(&message.html)
-        .into_iter()
-        .filter_map(|(name, url)| images.get(&url).map(|px| (name, px.clone())))
+fn emoji_pixels(emojis: &[(String, String)], images: &HashMap<String, Pixels>) -> HashMap<String, Pixels> {
+    emojis
+        .iter()
+        .filter_map(|(name, url)| images.get(url).map(|px| (name.clone(), px.clone())))
         .collect()
 }
 
@@ -1277,10 +1302,10 @@ fn image_place_id(message_id: &str, chunk_index: usize) -> String {
     format!("img-{message_id}-{chunk_index}")
 }
 
-fn chat_image_strip(messages: &[Message]) -> Vec<(String, String)> {
+fn chat_image_strip(state: &State, messages: &[Message]) -> Vec<(String, String)> {
     let mut strip = Vec::new();
     for m in messages {
-        for (i, chunk) in body_chunks(m).iter().enumerate() {
+        for (i, chunk) in parsed_message(state, m).chunks.iter().enumerate() {
             if let Chunk::Image(url) = chunk {
                 strip.push((image_place_id(&m.id, i), url.clone()));
             }
@@ -1289,10 +1314,10 @@ fn chat_image_strip(messages: &[Message]) -> Vec<(String, String)> {
     strip
 }
 
-fn shared_image_strip(messages: &[Message]) -> Vec<(String, String)> {
+fn shared_image_strip(state: &State, messages: &[Message]) -> Vec<(String, String)> {
     let mut strip: Vec<(String, String)> = Vec::new();
     for m in messages {
-        for chunk in body_chunks(m) {
+        for chunk in parsed_message(state, m).chunks {
             if let Chunk::Image(url) = chunk {
                 if !strip.iter().any(|(_, u)| u == &url) {
                     strip.push((format!("shared-media:{url}"), url.clone()));
@@ -1452,7 +1477,7 @@ fn image_viewer(s: &State, cx: &Cx<State>, k: &Kit) -> Vec<El> {
     vec![scrim, preview]
 }
 
-fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_below: bool, menu_open: bool, own: bool, hovered: bool, overlay: &mut Vec<El>, images: &HashMap<String, Pixels>, failed: &HashSet<String>, viewing_id: Option<&str>, strip: &[(String, String)], gallery_width: f32, t: &tok::Theme, k: &Kit) -> El {
+fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_below: bool, menu_open: bool, own: bool, state: &State, overlay: &mut Vec<El>, images: &HashMap<String, Pixels>, failed: &HashSet<String>, viewing_id: Option<&str>, strip: &[(String, String)], gallery_width: f32, t: &tok::Theme, k: &Kit) -> El {
     let name = if message.sender_name.is_empty() {
         "Unknown".to_string()
     } else {
@@ -1460,13 +1485,14 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
     };
     let time = fmt_ts(&message.arrival);
     let mut chunks: Vec<El> = Vec::new();
-    let src_chunks = body_chunks(message);
+    let parsed = parsed_message(state, message);
+    let src_chunks = &parsed.chunks;
     let effective_width = if own { gallery_width.min(BUBBLE_MAX - 24.0) } else { gallery_width };
     let mut i = 0;
     while i < src_chunks.len() {
         match &src_chunks[i] {
             Chunk::Md(src) => {
-                chunks.push(markdown_el(src.clone(), format!("md-{}-{i}", message.id), k, emoji_pixels(message, images)));
+                chunks.push(markdown_el(src.clone(), format!("md-{}-{i}", message.id), k, emoji_pixels(&parsed.emojis, images)));
                 i += 1;
             }
             Chunk::Image(_) => {
@@ -1518,7 +1544,6 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
             chip
         })))
     };
-    let id = message.id.clone();
     let root = if own {
         let top = if joined_above { 4.0 } else { 10.0 };
         let end = if joined_below { 4.0 } else { 10.0 };
@@ -1538,7 +1563,7 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
             bubble = bubble.child(r);
         }
         let corner = own_bubble_menu(message, menu_open, overlay, k);
-        let corner = if hovered || menu_open { corner } else { corner.group_opacity(0.0, 1.0) };
+        let corner = if menu_open { corner } else { corner.group_opacity(0.0, 1.0) };
         bubble = bubble.child(corner);
         let face = row().w_full().justify_end().child(row().w_frac(0.82).justify_end().child(bubble));
         let mut stack = col().key(format!("row-{}", message.id)).w_full().child(face);
@@ -1555,14 +1580,12 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
         }
         stack
     } else {
-        let mut body = col().key(format!("msg-{}", message.id)).w_full().gap(6.0);
+        let mut body = col().key(format!("msg-{}", message.id)).w_full().gap(6.0).hover_group();
         if show_header {
             let mut head = row().gap(8.0).center_y().child(avatar_el(&name, 24.0, k))
                 .child(text(name.clone()).font(type_::BODY).color(t.text))
                 .child(text(time).font(type_::BODY).color(t.text_secondary).truncate());
-            if hovered {
-                head = head.child(msg_actions(message, k));
-            }
+            head = head.child(msg_actions(message, k).group_opacity(0.0, 1.0));
             body = body.child(head);
         }
         let mut inner = col().key(format!("body-{}", message.id)).w_full().gap(6.0);
@@ -1576,15 +1599,7 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
         body = body.child(inner);
         body
     };
-    root.on_hover_change(move |st: &mut State, inside, tx: &mut Tx| {
-        let want = if inside { Some(id.clone()) } else { None };
-        if st.hover_msg != want {
-            st.hover_msg = want;
-            tx.instant();
-        } else {
-            tx.live_only();
-        }
-    })
+    root
 }
 
 fn filter_pill(label: &str, active: bool, t: &tok::Theme, f: impl Fn(&mut State) + 'static) -> El {
@@ -1912,7 +1927,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             st.selected = Some(id.to_string());
             st.status.clear();
             st.far_from_bottom = false;
-            st.hover_msg = None;
             st.msg_menu = None;
             st.emoji_open = false;
             st.viewing = None;
@@ -2275,12 +2289,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     );
                 let q = s.shared_edit.text.trim().to_lowercase();
                 if s.shared_tab == SharedTab::Media {
-                    let media_strip = shared_image_strip(&selected_messages);
+                    let media_strip = shared_image_strip(s, &selected_messages);
                     let mut seen = HashSet::new();
                     let mut rows: Vec<El> = Vec::new();
                     for m in &selected_messages {
                         let name = if m.sender_name.is_empty() { "Unknown".to_string() } else { m.sender_name.clone() };
-                        for chunk in body_chunks(m) {
+                        for chunk in parsed_message(s, m).chunks {
                             if let Chunk::Image(url) = chunk {
                                 if !seen.insert(url.clone()) {
                                     continue;
@@ -2637,7 +2651,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 } else {
                     names.join(", ")
                 };
-                let image_strip = chat_image_strip(&selected_messages);
+                let image_strip = chat_image_strip(s, &selected_messages);
                 let viewing_id: Option<String> = s.viewing.as_ref().and_then(|v| v.place()).map(|(id, _)| id.clone());
                 let gallery_width = cx.layout_size("timeline").map(|[w, _]| w.clamp(BENTO_BASE, CONTENT_W)).unwrap_or(640.0);
                 let mut rows: Vec<El> = Vec::new();
@@ -2701,7 +2715,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         joined_below,
                         s.msg_menu.as_deref() == Some(m.id.as_str()),
                         own,
-                        s.hover_msg.as_deref() == Some(m.id.as_str()),
+                        s,
                         &mut overlay,
                         &s.images,
                         &s.image_failed,
@@ -3788,6 +3802,32 @@ fn submit_composer(s: &mut State) {
     }
 }
 
+fn scan_fingerprint(state: &State) -> Option<(String, u64)> {
+    let selected = state.selected.as_ref()?;
+    let messages = state.messages.get(selected)?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    mix(selected.as_bytes());
+    mix(&(messages.len() as u64).to_le_bytes());
+    for message in messages {
+        mix(message.id.as_bytes());
+        let html = message.html.as_bytes();
+        mix(&html[..32.min(html.len())]);
+        mix(&html[html.len().saturating_sub(32)..]);
+        mix(&(message.reactions.len() as u64).to_le_bytes());
+        for reaction in &message.reactions {
+            mix(reaction.key.as_bytes());
+            mix(&(reaction.count as u64).to_le_bytes());
+        }
+    }
+    Some((selected.clone(), hash))
+}
+
 fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
 
@@ -3892,20 +3932,44 @@ fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
     }
     if s.screen == Screen::Main {
         let mut urls: Vec<String> = Vec::new();
-        if let Some(sel) = s.selected.clone() {
-            if let Some(msgs) = s.messages.get(&sel) {
-                for m in msgs {
-                    for chunk in body_chunks(m) {
-                        if let Chunk::Image(url) = chunk {
-                            urls.push(url);
+        let scan = scan_fingerprint(s);
+        if scan != s.scan_key {
+            let previous_chat = s.scan_key.as_ref().map(|(chat, _)| chat.clone());
+            if previous_chat != scan.as_ref().map(|(chat, _)| chat.clone()) {
+                s.parsed.clear();
+            }
+            s.scan_key = scan;
+            let mut fresh: Vec<(String, ParsedMessage)> = Vec::new();
+            if let Some(sel) = s.selected.clone() {
+                if let Some(msgs) = s.messages.get(&sel) {
+                    for m in msgs {
+                        match s.parsed.get(&m.id) {
+                            Some(hit) if hit.html == m.html => {}
+                            _ => fresh.push((m.id.clone(), parse_message(m))),
                         }
                     }
-                    for (_name, url) in html::inline_emojis(&m.html) {
-                        urls.push(url);
-                    }
-                    for r in &m.reactions {
-                        if emoji::is_pack_key(&r.key) {
-                            urls.push(emoji::cdn_url(&r.key));
+                }
+            }
+            for (id, entry) in fresh {
+                s.parsed.insert(id, entry);
+            }
+            if let Some(sel) = s.selected.clone() {
+                if let Some(msgs) = s.messages.get(&sel) {
+                    for m in msgs {
+                        if let Some(parsed) = s.parsed.get(&m.id) {
+                            for chunk in &parsed.chunks {
+                                if let Chunk::Image(url) = chunk {
+                                    urls.push(url.clone());
+                                }
+                            }
+                            for (_name, url) in &parsed.emojis {
+                                urls.push(url.clone());
+                            }
+                        }
+                        for r in &m.reactions {
+                            if emoji::is_pack_key(&r.key) {
+                                urls.push(emoji::cdn_url(&r.key));
+                            }
                         }
                     }
                 }
