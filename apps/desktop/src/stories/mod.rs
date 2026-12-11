@@ -315,6 +315,9 @@ fn fresh(real: &App) -> App {
     *w.now_ms = *w.fixture_run.base_ms + (*real.clock * 1000.0) as i64;
     w.waker = real.waker.clone();
     serve_pictures(&w);
+    if crate::teams::enabled() {
+        crate::teams::install_image_fetch(&mut w);
+    }
     if let Some(waker) = (*w.waker).clone() {
         w.composer_ext.attach.set_waker(waker.clone());
         w.appearance_state.icons.set_waker(waker.clone());

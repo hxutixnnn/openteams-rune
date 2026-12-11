@@ -393,6 +393,9 @@ impl App {
         }
         *self.fixture_run.fixture = v;
         *self.source = Source::Fixture;
+        if crate::teams::enabled() {
+            crate::teams::ensure_image_fetch(self);
+        }
         self.init_used_projects(None);
         self.sort_projects();
         if arg("--directory").is_none() && let Some(p) = self.projects.first() {

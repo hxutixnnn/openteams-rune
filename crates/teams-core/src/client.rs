@@ -821,11 +821,21 @@ pub fn fullsize_image_url(url: &str) -> String {
     }
 }
 
+fn media_needs_skype_token(host: &str, cred: &SkypeCred) -> bool {
+    cred.hosts.iter().any(|h| h == host)
+        || host.ends_with(".asm.skype.com")
+        || host == "asyncgw.teams.microsoft.com"
+}
+
+fn media_is_plain_cdn(host: &str) -> bool {
+    host.ends_with(".teams.cdn.office.net")
+}
+
 pub fn fetch_image(url: &str, cred: &SkypeCred) -> Result<Vec<u8>, String> {
     let target = fullsize_image_url(url);
     let host = host_of(&target).ok_or("unsafe media URL")?;
-    let authed = cred.hosts.iter().any(|h| h == &host) || host.ends_with(".asm.skype.com");
-    let plain_cdn = host.ends_with(".teams.cdn.office.net");
+    let authed = media_needs_skype_token(&host, cred);
+    let plain_cdn = media_is_plain_cdn(&host);
     if !authed && !plain_cdn {
         return Err("media host not allowed".to_string());
     }
@@ -1385,6 +1395,20 @@ mod tests {
         assert!(!proactive_renew_due(&signed_in(Some(now + 3600.0), "refresh"), now));
         assert!(!proactive_renew_due(&signed_in(Some(now + 60.0), ""), now));
         assert!(proactive_renew_due(&signed_in(None, "refresh"), now));
+    }
+
+    #[test]
+    fn media_host_classes() {
+        let cred = SkypeCred { token: "t".to_string(), expires: 0, hosts: vec!["eu-api.asm.skype.com".to_string()] };
+        assert!(media_needs_skype_token("eu-api.asm.skype.com", &cred));
+        assert!(media_needs_skype_token("us-api.asm.skype.com", &cred));
+        assert!(media_needs_skype_token("asyncgw.teams.microsoft.com", &cred));
+        assert!(!media_needs_skype_token("statics.teams.cdn.office.net", &cred));
+        assert!(!media_needs_skype_token("evil.example.com", &cred));
+        assert!(!media_needs_skype_token("asm.skype.com.evil.example.com", &cred));
+        assert!(media_is_plain_cdn("statics.teams.cdn.office.net"));
+        assert!(!media_is_plain_cdn("teams.cdn.office.net.evil.example.com"));
+        assert!(!media_is_plain_cdn("asyncgw.teams.microsoft.com"));
     }
 
     #[test]

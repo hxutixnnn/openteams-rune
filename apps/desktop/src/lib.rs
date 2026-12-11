@@ -267,6 +267,10 @@ mod teams {
         None
     }
 
+    pub fn install_image_fetch(_s: &mut App) {}
+
+    pub fn ensure_image_fetch(_s: &mut App) {}
+
     pub fn poll(_s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
         false
     }

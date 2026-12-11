@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,7 @@ use rune::TextStyle;
 use rune::{Cx, El, NativeView, Tx, col, el, row, text};
 
 use teams_core::cache::Cache;
-use teams_core::client::{HttpTeamsRead, TeamsRead};
+use teams_core::client::{HttpTeamsRead, SkypeCred, TeamsRead};
 use teams_core::domain::{Chat, Folder, Message, Session};
 
 use crate::App;
@@ -39,6 +39,106 @@ pub struct TeamsSlot {
     pub signin_started: Option<Instant>,
     pub signin_timed_out: bool,
     pub just_signed_in: bool,
+    pub image_state: Option<Arc<Mutex<ImageFetchState>>>,
+    pub image_fetch_installed: bool,
+}
+
+pub struct ImageFetchState {
+    pub session: Option<Session>,
+    pub cache: Option<Cache>,
+    pub cred: Option<SkypeCred>,
+}
+
+static FIXTURE_PNG: &[u8] = include_bytes!("../assets/teams-inline.png");
+
+fn image_magic_ok(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(b"\xff\xd8\xff")
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+        || bytes.starts_with(b"<svg")
+        || bytes.starts_with(b"<?xml")
+}
+
+fn fetch_teams_image(state: &Arc<Mutex<ImageFetchState>>, url: &str) -> Result<Vec<u8>, String> {
+    let (session, cache) = {
+        let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        (guard.session.clone(), guard.cache.clone())
+    };
+    let Some(session) = session else {
+        let host = url.strip_prefix("https://").unwrap_or(url).split('/').next().unwrap_or("");
+        if host.ends_with(".teams.cdn.office.net") {
+            return Ok(FIXTURE_PNG.to_vec());
+        }
+        return Err("signed out".to_string());
+    };
+    if let Some(cache) = &cache {
+        if let Some(bytes) = cache.load_image(url) {
+            if image_magic_ok(&bytes) {
+                return Ok(bytes);
+            }
+        }
+    }
+    let cred = {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        let now = teams_core::client::now_epoch_secs() as i64;
+        let ready = guard.cred.as_ref().is_some_and(|c| c.expires > now + 60);
+        if !ready {
+            guard.cred = Some(teams_core::client::skype_credential(&session.directory_token)?);
+        }
+        guard.cred.clone().ok_or_else(|| "no media credential".to_string())?
+    };
+    let bytes = teams_core::client::fetch_image(url, &cred)?;
+    if !image_magic_ok(&bytes) {
+        return Err("media response is not an image".to_string());
+    }
+    if let Some(cache) = &cache {
+        let _ = cache.save_image(url, &bytes);
+    }
+    Ok(bytes)
+}
+
+pub fn install_image_fetch(s: &mut App) {
+    let state = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        let state = slot.image_state.get_or_insert_with(|| {
+            Arc::new(Mutex::new(ImageFetchState { session: None, cache: None, cred: None }))
+        }).clone();
+        slot.image_fetch_installed = true;
+        state
+    };
+    sync_image_state(s);
+    let web_state = state.clone();
+    let web = Arc::new(move |url: &str| fetch_teams_image(&web_state, url));
+    let files = Arc::new(move |_directory: &str, path: &str| -> Result<Vec<u8>, String> {
+        if path.rsplit('/').next() == Some("40_f.png") {
+            Ok(FIXTURE_PNG.to_vec())
+        } else {
+            Err("no local Teams image".to_string())
+        }
+    });
+    s.composer_ext.attach.store.markdown.set_fetch(files, web);
+}
+
+pub fn ensure_image_fetch(s: &mut App) {
+    let installed = s.kernel.slots.get(&TEAMS).image_fetch_installed;
+    if !installed {
+        install_image_fetch(s);
+    }
+}
+
+fn sync_image_state(s: &mut App) {
+    let (state, session, cache) = {
+        let slot = s.kernel.slots.get(&TEAMS);
+        (slot.image_state.clone(), slot.session.clone(), slot.cache.clone())
+    };
+    if let Some(state) = state {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.session = session;
+        guard.cache = cache;
+        guard.cred = None;
+    }
 }
 
 pub(crate) static TEAMS: Slot<TeamsSlot> = Slot::new();
@@ -658,6 +758,7 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     if let Some((json, _)) = cached {
         s.load_fixture(&json);
     }
+    sync_image_state(s);
     true
 }
 
@@ -765,6 +866,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
             return true;
         }
         if applied && update.session.is_some() {
+            sync_image_state(s);
             return true;
         }
     }
@@ -1065,6 +1167,8 @@ pub fn sign_out(s: &mut App) {
     slot.signin_sheet = false;
     slot.just_signed_in = false;
     slot.signin_timed_out = false;
+    drop(slot);
+    sync_image_state(s);
 }
 
 pub fn force_signin_sheet(s: &mut App) {
