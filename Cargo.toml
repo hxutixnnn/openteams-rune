@@ -6,9 +6,9 @@ license = "MIT"
 description = "OpenTeams chat reader in Rune and rune-kit (live Teams read plus mark-read)"
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7", features = ["keys-overlay"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7", default-features = true, features = ["markdown"] }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "5d318ed90a2560c12bc55752165f9a55ab59a0a8", features = ["keys-overlay"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "5d318ed90a2560c12bc55752165f9a55ab59a0a8", default-features = true, features = ["markdown"] }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "5d318ed90a2560c12bc55752165f9a55ab59a0a8" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -29,15 +29,11 @@ objc2-web-kit = "0.3"
 # below on the same git URL and rev as `rune`, matching Rune's root Cargo.toml
 # at the pinned rev.
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
-accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "a78d36c799025b4a9dc657ac706c174cd42b26b7" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "5d318ed90a2560c12bc55752165f9a55ab59a0a8" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "5d318ed90a2560c12bc55752165f9a55ab59a0a8" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "5d318ed90a2560c12bc55752165f9a55ab59a0a8" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "5d318ed90a2560c12bc55752165f9a55ab59a0a8" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "5d318ed90a2560c12bc55752165f9a55ab59a0a8" }
 
 [profile.dev]
 debug = 1
