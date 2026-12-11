@@ -20,6 +20,7 @@ The whole desktop shell is upstream [`anomalyco/opencode-rune`](https://github.c
 
 - **Upstream shell, Teams inside** — top tab strip, sidebar, breadcrumb header, timeline, composer, right pane, and command palette are upstream opencode-rune's, with Teams data in their slots: Teams/folders become projects, chats become sessions/tabs, and the prompt box is the chat composer
 - **Live Teams data** — a signed-in session loads from the app's own macOS Keychain item (`OpenTeamsRune`); chats, folders, and messages refresh from the offline cache at startup, then poll every 30 seconds on a background thread. Opening a chat marks it read on the next poll
+- **Rich messages in the timeline** — consecutive messages from one sender group under a single name and local-time header; Teams HTML renders as markdown (bold, italic, links, lists, code blocks, quotes, inline images); `@mentions` are bold, replies show a quoted preview, attachments render as file links with sizes, and reactions show as emoji counts under each message
 - **Send** — the composer's send goes through `teams-core` (`send_message`) when a live session is present, then refreshes the chat from the server. In fixture or cache-only runs, sends stay local to the demo data
 - **Teams Inspector** — the right pane is People, Search, and Shared for the open chat, fed by chat members and shared-item fetches
 - **Chat search palette** — `⌘K` searches chats, people, and safe commands (`New chat`, `Previous chat`, `Next chat`); terminal, review, and browser commands are not offered
@@ -82,9 +83,9 @@ cargo test --jobs 4
 
 ## Roadmap
 
-- Bind reaction, edit, and delete to the timeline's message actions (`teams-core` already has `set_reaction`, `edit_message`, and `delete_message`; reactions currently render as text suffixes)
+- Bind reaction, edit, and delete to the timeline's message actions (`teams-core` already has `set_reaction`, `edit_message`, and `delete_message`)
 - Settings sign-in/disconnect page inside the upstream Settings shell (the Keychain session load is wired; the embedded sign-in page is not yet)
-- Profile photos and fetched inline images in the timeline (the fetchers exist in `teams-core`)
+- Profile photos in the timeline, and a headed pass over inline image pixel loading (the fetchers exist in `teams-core`; headless snaps show the image tile, not fetched pixels)
 - Keep syncing the shell from upstream `anomalyco/opencode-rune`; AI code stays intact but hidden
 
 ## License
