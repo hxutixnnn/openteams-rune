@@ -58,6 +58,7 @@ def message(**kw):
         "id": "", "chat_id": "", "sender_name": "", "sender_id": "",
         "html": "", "arrival": "", "client_message_id": None,
         "reactions": [], "links": [], "mentions_me": False,
+        "mentions": [], "reply_to": None, "attachments": [],
         "pinned": False, "compose_time": "", "properties": None,
     }
     base.update(kw)
@@ -74,6 +75,7 @@ chats = [
         members=[
             {"id": "fixture-oid", "name": "Alex Example"},
             {"id": "sam-1", "name": "Sam Sample"},
+            {"id": "priya-1", "name": "Priya Nair"},
         ],
     ),
     chat(
@@ -88,15 +90,32 @@ messages = [
     message(
         id="m1", chat_id="chat-verify-1",
         sender_name="Sam Sample", sender_id="sam-1",
-        html="<p>Quarterly plan is ready</p>",
+        html='<p><strong>Quarterly plan is ready</strong> — see <a href="https://example.com/plan">the planning doc</a></p><ul><li>milestones for March</li></ul>',
         arrival="2026-12-10T09:00:00Z",
-        reactions=[{"key": "like", "count": 1}],
+        reactions=[{"key": "like", "count": 2}, {"key": "heart", "count": 1}],
     ),
     message(
         id="m2", chat_id="chat-verify-1",
+        sender_name="Sam Sample", sender_id="sam-1",
+        html='<p>The budget section is on page 3. @Alex Example please review.</p><p><img itemtype="http://schema.skype.com/Emoji" itemid="smile" alt="🙂"></p>',
+        arrival="2026-12-10T09:02:00Z",
+        mentions=[{"name": "Alex Example", "mri": "8:orgid:fixture-oid"}],
+        mentions_me=True,
+        attachments=[{"name": "Quarterly plan.pdf", "url": "https://example.com/Quarterly%20plan.pdf", "kind": "pdf", "size": "2.4 MB"}],
+    ),
+    message(
+        id="m3", chat_id="chat-verify-1",
         sender_name="Alex Example", sender_id="fixture-oid",
-        html="<p>Draft budget looks good</p>",
-        arrival="2026-12-10T09:01:00Z",
+        html='<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="m2"><strong itemprop="mri" itemid="sam-1">Sam Sample</strong><p itemprop="preview">The budget section is on page 3.</p></blockquote><p>Draft budget looks good</p>',
+        arrival="2026-12-10T09:03:00Z",
+        reply_to={"message_id": "m2", "sender_id": "sam-1", "time_ms": 1765272120000},
+    ),
+    message(
+        id="m4", chat_id="chat-verify-1",
+        sender_name="Priya Nair", sender_id="priya-1",
+        html='<p><span itemtype="http://schema.skype.com/Mention" itemid="8:orgid:fixture-oid"><span>@Alex Example</span></span> sanity check please</p><pre>budget_total = 42</pre><p><img src="https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/40_f.png"></p>',
+        arrival="2026-12-10T09:05:00Z",
+        reactions=[{"key": "laugh", "count": 1}],
     ),
 ]
 (root / "chats.json").write_text(json.dumps(envelope(chats)))
@@ -198,7 +217,7 @@ doctor() {
   render_fixture_scene main session "$out_dir"
   assert_png_not_blank "$out_dir/main.png"
   assert_tree_contains "$out_dir/main.tree.json" \
-    "Verify Team Chat" "Sam Sample: Quarterly plan is ready" "Message"
+    "Verify Team Chat" "Sam Sample" "Quarterly plan is ready" "Message"
   assert_tree_not_contains "$out_dir/main.tree.json" "Claude Opus" "anthropic"
   echo "doctor ok"
   echo "evidence: $out_dir/main.png"
@@ -221,7 +240,8 @@ reading() {
   assert_png_not_blank "$out_dir/cache-main.png"
   assert_tree_contains "$out_dir/cache-main.tree.json" \
     "Verify Team Chat" "Quarterly plan is ready" "Draft budget looks good" \
-    "Sam Sample" "People in this chat"
+    "Sam Sample" "People in this chat" "page 3" "Quarterly plan.pdf" \
+    "sanity check please" "budget_total" "@Alex Example"
   assert_tree_not_contains "$out_dir/cache-main.tree.json" "Claude Opus" "anthropic"
   remove_current_scratch
   echo "reading ok"
@@ -257,7 +277,7 @@ if len(set(digests.values())) != 4:
     raise SystemExit(1)
 PY
   assert_tree_contains "$out_dir/main.tree.json" \
-    "Verify Team Chat" "Sam Sample: Quarterly plan is ready"
+    "Verify Team Chat" "Sam Sample" "Quarterly plan is ready" "Quarterly plan.pdf"
   assert_tree_contains "$out_dir/sidebar.tree.json" \
     "Search chats" "New chat" "Verify Team Chat"
   assert_tree_contains "$out_dir/inspector.tree.json" \

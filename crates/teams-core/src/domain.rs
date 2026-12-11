@@ -63,6 +63,27 @@ pub struct Link {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Mention {
+    pub name: String,
+    pub mri: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ReplyRef {
+    pub message_id: String,
+    pub sender_id: String,
+    pub time_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Attachment {
+    pub name: String,
+    pub url: String,
+    pub kind: String,
+    pub size: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Message {
     pub id: String,
     pub chat_id: String,
@@ -77,6 +98,12 @@ pub struct Message {
     pub links: Vec<Link>,
     #[serde(default)]
     pub mentions_me: bool,
+    #[serde(default)]
+    pub mentions: Vec<Mention>,
+    #[serde(default)]
+    pub reply_to: Option<ReplyRef>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]

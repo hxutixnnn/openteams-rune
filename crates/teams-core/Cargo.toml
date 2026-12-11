@@ -10,7 +10,10 @@ rune.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-ureq = { workspace = true, features = ["json"] }
+ureq = { workspace = true, features = ["json", "rustls"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring.workspace = true

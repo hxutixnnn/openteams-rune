@@ -102,6 +102,154 @@ fn message_text(message: &Message) -> String {
     teams_core::html::plain_text(&message.html).trim().to_string()
 }
 
+fn is_mine(message: &Message, self_id: &str, self_name: &str) -> bool {
+    (!self_id.is_empty() && message.sender_id == self_id) || (!self_name.is_empty() && message.sender_name == self_name)
+}
+
+fn reaction_glyph(key: &str) -> String {
+    teams_core::emoji::PICKER
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, glyph)| glyph.to_string())
+        .unwrap_or_else(|| key.to_string())
+}
+
+fn swap_emoji_shortcodes(md: &str) -> String {
+    let mut out = String::with_capacity(md.len());
+    let mut rest = md;
+    while let Some(at) = rest.find(':') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let token_len = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-')).count();
+        let token = &after[..token_len];
+        if token_len >= 2 && after[token_len..].starts_with(':') {
+            if let Some(glyph) = teams_core::emoji::PICKER.iter().find(|(k, _)| *k == token).map(|(_, g)| *g) {
+                out.push_str(glyph);
+            } else if token.starts_with('x') && token.len() == 17 && token[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+            } else {
+                out.push(':');
+                out.push_str(token);
+                out.push(':');
+            }
+            rest = &after[token_len + 1..];
+        } else {
+            out.push(':');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn bold_mentions(md: &str, name: &str) -> String {
+    let needle = format!("@{name}");
+    let mut out = String::with_capacity(md.len());
+    let mut in_code = false;
+    for line in md.split_inclusive('\n') {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+            out.push_str(line);
+            continue;
+        }
+        if in_code {
+            out.push_str(line);
+            continue;
+        }
+        let mut rest = line;
+        loop {
+            let Some(at) = rest.find(&needle) else {
+                out.push_str(rest);
+                break;
+            };
+            let already = at >= 2 && rest[..at].ends_with("**");
+            out.push_str(&rest[..at]);
+            if already {
+                out.push_str(&needle);
+            } else {
+                out.push_str("**");
+                out.push_str(&needle);
+                out.push_str("**");
+            }
+            rest = &rest[at + needle.len()..];
+        }
+    }
+    out
+}
+
+fn push_block(md: &mut String, text: &str, list: bool) {
+    if text.trim().is_empty() {
+        return;
+    }
+    if list {
+        if !md.is_empty() && !md.ends_with('\n') {
+            md.push('\n');
+        }
+    } else if !md.is_empty() {
+        md.push_str("\n\n");
+    }
+    md.push_str(text);
+}
+
+fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>) -> String {
+    use teams_core::html::Block;
+    let mut md = String::new();
+    let mut has_quote = false;
+    for block in teams_core::html::blocks(&message.html) {
+        match block {
+            Block::Para(t) => push_block(&mut md, &t, false),
+            Block::Item(t) => {
+                let numbered = t.split_once(". ").is_some_and(|(head, _)| !head.is_empty() && head.bytes().all(|b| b.is_ascii_digit()));
+                let text = if numbered { t } else { format!("- {t}") };
+                push_block(&mut md, &text, true);
+            }
+            Block::Quote(t) => {
+                has_quote = true;
+                let text: Vec<String> = t.lines().map(|line| format!("> {line}")).collect();
+                push_block(&mut md, &text.join("\n"), false);
+            }
+            Block::Code(t) => push_block(&mut md, &format!("```\n{}\n```", t.trim_end_matches('\n')), false),
+            Block::Image(url) => {
+                let dest = if url.contains([' ', '(', ')']) { format!("<{url}>") } else { url.clone() };
+                push_block(&mut md, &format!("![image]({dest})"), false);
+            }
+        }
+    }
+    let mut md = swap_emoji_shortcodes(&md);
+    for mention in &message.mentions {
+        if !mention.name.is_empty() {
+            md = bold_mentions(&md, &mention.name);
+        }
+    }
+    if !has_quote {
+        if let Some(reply) = &message.reply_to {
+            if let Some(original) = by_id.get(&reply.message_id) {
+                let who = if original.sender_name.is_empty() { "Reply".to_string() } else { original.sender_name.clone() };
+                let mut preview = teams_core::html::one_line(&message_text(original));
+                if preview.chars().count() > 140 {
+                    preview = format!("{}…", preview.chars().take(140).collect::<String>());
+                }
+                if !preview.is_empty() {
+                    md = format!("> **{who}** {preview}\n\n{md}");
+                }
+            }
+        }
+    }
+    for attachment in &message.attachments {
+        if attachment.url.is_empty() {
+            continue;
+        }
+        let label = if attachment.name.is_empty() { "Shared file" } else { &attachment.name };
+        let size = if attachment.size.is_empty() { String::new() } else { format!(" ({})", attachment.size) };
+        let dest = if attachment.url.contains([' ', '(', ')']) { format!("<{}>", attachment.url) } else { attachment.url.clone() };
+        md = format!("{md}\n\n📎 [{label}]({dest}){size}");
+    }
+    if !message.reactions.is_empty() {
+        let marks: Vec<String> = message.reactions.iter().map(|r| format!("{} {}", reaction_glyph(&r.key), r.count)).collect();
+        md = format!("{md}\n\n{}", marks.join("  "));
+    }
+    md.trim().to_string()
+}
+
 fn fixture_json(
     chats: &[Chat],
     folders: &[Folder],
@@ -167,34 +315,47 @@ fn fixture_json(
         if let Some(list) = raw {
             let mut sorted: Vec<&Message> = list.iter().collect();
             sorted.sort_by_key(|m| teams_core::client::arrival_ms(&m.arrival).unwrap_or(0));
-            for message in sorted {
-                let body = message_text(message);
-                if body.is_empty() {
+            let by_id: HashMap<String, &Message> = sorted.iter().map(|m| (m.id.clone(), *m)).collect();
+            let mut idx = 0;
+            while idx < sorted.len() {
+                let first = sorted[idx];
+                let first_mine = is_mine(first, self_id, self_name);
+                let first_ms = teams_core::client::arrival_ms(&first.arrival).unwrap_or(0);
+                let first_day = if first_ms > 0 { teams_core::client::local_day(first_ms) } else { i64::MIN };
+                let mut end = idx + 1;
+                while end < sorted.len() {
+                    let next = sorted[end];
+                    if is_mine(next, self_id, self_name) != first_mine {
+                        break;
+                    }
+                    let same_sender = if !first.sender_id.is_empty() && !next.sender_id.is_empty() {
+                        next.sender_id == first.sender_id
+                    } else {
+                        !first.sender_name.is_empty() && next.sender_name == first.sender_name
+                    };
+                    if !same_sender {
+                        break;
+                    }
+                    let next_ms = teams_core::client::arrival_ms(&next.arrival).unwrap_or(0);
+                    let next_day = if next_ms > 0 { teams_core::client::local_day(next_ms) } else { i64::MIN };
+                    if next_day != first_day {
+                        break;
+                    }
+                    end += 1;
+                }
+                let bodies: Vec<String> = sorted[idx..end].iter().map(|m| body_markdown(m, &by_id)).filter(|t| !t.trim().is_empty()).collect();
+                idx = end;
+                if bodies.is_empty() {
                     continue;
                 }
-                let mine = (!self_id.is_empty() && message.sender_id == self_id)
-                    || (!self_name.is_empty() && message.sender_name == self_name);
-                if !mine && !message.sender_name.is_empty() && !people.contains(&message.sender_name) {
-                    people.push(message.sender_name.clone());
-                }
-                let at = teams_core::client::arrival_ms(&message.arrival).map(|v| v as i64).unwrap_or(updated);
-                let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, &message.id])[..24]);
-                let mut text = if mine {
-                    body
-                } else if message.sender_name.is_empty() {
-                    body
-                } else {
-                    format!("{}: {}", message.sender_name, body)
-                };
-                if !message.reactions.is_empty() {
-                    let marks: Vec<String> = message
-                        .reactions
-                        .iter()
-                        .map(|r| format!("{} x{}", r.key, r.count))
-                        .collect();
-                    text = format!("{text} [{}]", marks.join(", "));
-                }
-                if mine {
+                let at = teams_core::client::arrival_ms(&first.arrival).map(|v| v as i64).unwrap_or(updated);
+                let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, &first.id])[..24]);
+                let time_label = if first_ms > 0 { teams_core::client::local_time_label(first_ms) } else { String::new() };
+                if first_mine {
+                    let mut text = bodies.join("\n\n");
+                    if !time_label.is_empty() {
+                        text = format!("{text}\n\n*{time_label}*");
+                    }
                     items.push(serde_json::json!({
                         "id": mid,
                         "type": "user",
@@ -202,6 +363,12 @@ fn fixture_json(
                         "time": {"created": at}
                     }));
                 } else {
+                    let name = if first.sender_name.is_empty() { "Unknown".to_string() } else { first.sender_name.clone() };
+                    if !people.contains(&name) {
+                        people.push(name.clone());
+                    }
+                    let header = if time_label.is_empty() { format!("**{name}**") } else { format!("**{name}** · {time_label}") };
+                    let text = format!("{header}\n\n{}", bodies.join("\n\n"));
                     items.push(serde_json::json!({
                         "id": mid,
                         "type": "assistant",

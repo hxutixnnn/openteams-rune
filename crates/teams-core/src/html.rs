@@ -337,6 +337,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
     let mut ol_counters: Vec<u32> = Vec::new();
     let mut link_href: Option<String> = None;
     let mut link_open = false;
+    let mut mention_span = false;
     let flush = |mode: Mode, cur: &mut String, out: &mut Vec<Block>| {
         let text = decode_entities(cur).trim().to_string();
         cur.clear();
@@ -455,6 +456,24 @@ pub fn blocks(html: &str) -> Vec<Block> {
             "s" | "del" | "strike" => {
                 if mode != Mode::Code {
                     cur.push_str("~~");
+                }
+            }
+            "at" | "atmention" => {
+                if mode != Mode::Code {
+                    cur.push_str("**");
+                }
+            }
+            "span" => {
+                if lower.contains("mention") && !lower.starts_with('/') {
+                    if mode != Mode::Code {
+                        cur.push_str("**");
+                    }
+                    mention_span = true;
+                } else if lower.starts_with('/') && mention_span {
+                    if mode != Mode::Code {
+                        cur.push_str("**");
+                    }
+                    mention_span = false;
                 }
             }
             _ if name.len() == 2 && name.starts_with('h') && name.as_bytes().get(1).is_some_and(|b| (b'1'..=b'6').contains(b)) => {

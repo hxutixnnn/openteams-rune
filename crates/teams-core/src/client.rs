@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::domain::{ChannelRef, Chat, Folder, Message, Person, Reaction, Session, SharedItem, TeamSection};
+use crate::domain::{Attachment, ChannelRef, Chat, Folder, Mention, Message, Person, Reaction, ReplyRef, Session, SharedItem, TeamSection};
 
 pub trait TeamsRead {
     fn chats(&self, continuation: Option<&str>) -> Result<(Vec<Chat>, Option<String>), String>;
@@ -56,7 +56,122 @@ fn parse_person(v: &Value) -> Person {
     Person { id, name }
 }
 
+fn props_json(v: &Value) -> Option<Value> {
+    match v {
+        Value::String(text) => serde_json::from_str(text).ok(),
+        Value::Array(_) | Value::Object(_) => Some(v.clone()),
+        _ => None,
+    }
+}
+
+fn parse_mentions(props: &Value) -> Vec<Mention> {
+    let Some(list) = props.get("mentions").and_then(props_json).and_then(|v| v.as_array().cloned()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Mention> = Vec::new();
+    for entry in &list {
+        let mri = s(entry, "mri")
+            .or_else(|| s(entry, "id"))
+            .or_else(|| s(entry, "mriId"))
+            .unwrap_or_default();
+        let name = s(entry, "name")
+            .or_else(|| s(entry, "displayName"))
+            .or_else(|| s(entry, "userDisplayName"))
+            .or_else(|| s(entry, "text"))
+            .unwrap_or_default();
+        if mri.is_empty() && name.is_empty() {
+            continue;
+        }
+        if !out.iter().any(|m| m.mri == mri && m.name == name) {
+            out.push(Mention { name, mri });
+        }
+    }
+    out
+}
+
+fn parse_reply(props: &Value) -> Option<ReplyRef> {
+    let list = props.get("qtdMsgs").and_then(props_json)?;
+    let first = list.as_array()?.first()?;
+    let message_id = s(first, "messageId").or_else(|| s(first, "id"))?;
+    if message_id.is_empty() {
+        return None;
+    }
+    let sender_id = s(first, "sender")
+        .or_else(|| s(first, "senderId"))
+        .or_else(|| s(first, "mri"))
+        .unwrap_or_default();
+    let time_ms = match first.get("time") {
+        Some(Value::Number(n)) => n.as_f64().map(|v| if v > 100_000_000_000.0 { v as u64 } else { (v * 1000.0) as u64 }).unwrap_or(0),
+        Some(Value::String(text)) => arrival_ms(text).unwrap_or(0),
+        _ => 0,
+    };
+    Some(ReplyRef { message_id, sender_id, time_ms })
+}
+
+fn parse_attachments(props: &Value) -> Vec<Attachment> {
+    let Some(list) = props.get("files").and_then(props_json).and_then(|v| v.as_array().cloned()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Attachment> = Vec::new();
+    for entry in &list {
+        let url = s(entry, "webUrl")
+            .or_else(|| s(entry, "fileUrl"))
+            .or_else(|| s(entry, "downloadUrl"))
+            .or_else(|| s(entry, "url"))
+            .unwrap_or_default();
+        if url.is_empty() {
+            continue;
+        }
+        let name = s(entry, "fileName")
+            .or_else(|| s(entry, "name"))
+            .or_else(|| s(entry, "title"))
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "Shared file".to_string());
+        let kind = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).filter(|ext| !ext.is_empty() && ext.len() <= 8).unwrap_or_else(|| "file".to_string());
+        let size = match entry.get("fileSize").or_else(|| entry.get("size")) {
+            Some(Value::Number(n)) => n.as_f64().map(|v| format_size(v)).unwrap_or_default(),
+            Some(Value::String(text)) => text.clone(),
+            _ => String::new(),
+        };
+        let att = Attachment { name, url, kind, size };
+        if !out.iter().any(|a| a.url == att.url && a.name == att.name) {
+            out.push(att);
+        }
+    }
+    out
+}
+
+fn format_size(bytes: f64) -> String {
+    if bytes >= 1_000_000.0 {
+        format!("{:.1} MB", bytes / 1_000_000.0).replace(".0 MB", " MB")
+    } else if bytes >= 1_000.0 {
+        format!("{:.0} KB", bytes / 1_000.0)
+    } else if bytes > 0.0 {
+        format!("{bytes:.0} B")
+    } else {
+        String::new()
+    }
+}
+
 fn parse_reactions(props: &Value) -> Vec<Reaction> {
+    if let Some(list) = props.get("reactions").and_then(|v| v.as_array()) {
+        let mut out: Vec<Reaction> = Vec::new();
+        for item in list {
+            let key = s(item, "key").or_else(|| s(item, "type")).or_else(|| item.as_str().map(str::to_string));
+            let Some(key) = key.filter(|k| !k.is_empty()) else {
+                continue;
+            };
+            let count = item.get("count").and_then(|n| n.as_u64()).map(|n| n as u32).unwrap_or(1);
+            if let Some(r) = out.iter_mut().find(|r| r.key == key) {
+                r.count += count;
+            } else {
+                out.push(Reaction { key, count });
+            }
+        }
+        if !out.is_empty() {
+            return out;
+        }
+    }
     let Some(emotions) = props.get("emotions") else {
         return Vec::new();
     };
@@ -144,6 +259,40 @@ pub fn arrival_ms(value: &str) -> Option<u64> {
         }
         _ => None,
     }
+}
+
+#[cfg(unix)]
+fn local_parts(ms: u64) -> Option<(i64, u32, u32)> {
+    let secs = (ms / 1000) as libc::time_t;
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::uninit();
+    let got = unsafe { libc::localtime_r(&secs, tm.as_mut_ptr()) };
+    if got.is_null() {
+        return None;
+    }
+    let tm = unsafe { tm.assume_init() };
+    let days = ((ms as i64) + tm.tm_gmtoff * 1000).div_euclid(86_400_000);
+    Some((days, tm.tm_hour.max(0) as u32, tm.tm_min.max(0) as u32))
+}
+
+#[cfg(not(unix))]
+fn local_parts(ms: u64) -> Option<(i64, u32, u32)> {
+    let days = (ms / 86_400_000) as i64;
+    let secs = (ms / 1000) % 86_400;
+    Some((days, (secs / 3600) as u32, ((secs % 3600) / 60) as u32))
+}
+
+pub fn local_day(ms: u64) -> i64 {
+    local_parts(ms).map(|(days, _, _)| days).unwrap_or((ms / 86_400_000) as i64)
+}
+
+pub fn local_time_label(ms: u64) -> String {
+    let (_, hour, minute) = local_parts(ms).unwrap_or((0, 0, 0));
+    let suffix = if hour >= 12 { "PM" } else { "AM" };
+    let hour12 = match hour % 12 {
+        0 => 12,
+        h => h,
+    };
+    format!("{hour12}:{minute:02} {suffix}")
 }
 
 impl HttpTeamsRead {
@@ -272,19 +421,10 @@ impl HttpTeamsRead {
         let empty = Value::Object(Default::default());
         let props = v.get("properties").unwrap_or(&empty);
         let own_mri = format!("8:orgid:{}", self.session.account_id);
-        let mentions_me = props
-            .get("mentions")
-            .and_then(|m| m.as_str())
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .and_then(|arr| arr.as_array().cloned())
-            .map(|entries| {
-                entries.iter().any(|e| {
-                    s(e, "mri").map(|mri| {
-                        mri.eq_ignore_ascii_case(&own_mri) || mri.eq_ignore_ascii_case(&self.session.account_id)
-                    }) == Some(true)
-                })
-            })
-            .unwrap_or(false);
+        let mentions = parse_mentions(props);
+        let mentions_me = mentions.iter().any(|m| {
+            m.mri.eq_ignore_ascii_case(&own_mri) || m.mri.eq_ignore_ascii_case(&self.session.account_id)
+        });
         let pinned = match props.get("pinned") {
             Some(Value::Bool(b)) => *b,
             Some(Value::Number(n)) => n.as_f64().map(|x| x > 0.0) == Some(true),
@@ -308,6 +448,9 @@ impl HttpTeamsRead {
             reactions: parse_reactions(props),
             links: crate::html::links(&html),
             mentions_me,
+            mentions,
+            reply_to: parse_reply(props),
+            attachments: parse_attachments(props),
             pinned,
             compose_time: s(v, "composeTime").unwrap_or_default(),
             properties: match props.as_object() {
