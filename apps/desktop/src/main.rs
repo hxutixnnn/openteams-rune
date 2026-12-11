@@ -14,14 +14,7 @@
 //! section breaks. OpenTeams logic (state, polling, client, cache, sign-in)
 //! sits on top; frame behaviour comes from rune-kit's `SplitView`.
 
-mod cache;
-mod emoji;
-mod client;
-mod domain;
-mod html;
-mod keychain;
-mod notify;
-mod signin;
+use teams_core::{cache, client, domain, emoji, html, keychain, notify, signin};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, mpsc::{Receiver, Sender, TryRecvError, channel}};

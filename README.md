@@ -9,7 +9,7 @@ Live chat reading with mark-read, a collapsible SplitView sidebar, and rich mess
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.99.1%20pinned-orange.svg)](#quick-start)
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#quick-start)
-[![rune](https://img.shields.io/badge/rune-a78d36c-blueviolet.svg)](https://github.com/anomalyco/rune)
+[![rune](https://img.shields.io/badge/rune-5d318ed-blueviolet.svg)](https://github.com/anomalyco/rune)
 
 [Features](#features) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [Shortcuts](#keyboard-shortcuts) · [Roadmap](#roadmap) · [Contributing](#contributing) · [License](#license)
 

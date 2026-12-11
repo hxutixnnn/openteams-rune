@@ -1,6 +1,6 @@
 ---
 name: verify-openteams-rune
-description: Verify OpenTeams Rune (the macOS Rune/next-gen Teams chat reader in this repo) headlessly the way a user would see it. Use whenever a change touches src/main.rs screens, sidebar, timeline, inspector, search, sign-in, or settings, and you need scripted proof without launching the GUI or touching a real Teams account.
+description: Verify OpenTeams Rune (the macOS Rune/next-gen Teams chat reader in this repo) headlessly the way a user would see it. Use whenever a change touches apps/desktop/src/main.rs screens, sidebar, timeline, inspector, search, sign-in, or settings, and you need scripted proof without launching the GUI or touching a real Teams account.
 ---
 
 # Verify OpenTeams Rune
@@ -25,7 +25,7 @@ Ready means the binary answers the scene list and prints all eight shipped scene
 
 Expected scenes, in order. `signed-out`, `populated`, `collapsed`, `no-panel`, `settings`, `signin`, `signin-timeout`, `signin-done`.
 
-Every run sets `OPENTEAMS_RUNE_CACHE_DIR` to a fresh scratch directory. With that variable set, startup skips the macOS Keychain session load entirely, so a verification run never reads the real sign-in, never touches the network for fixture scenes, and never writes the real cache at `~/Library/Application Support/OpenTeamsRune/ReadCache`. The `populated`, `collapsed`, and `no-panel` scenes use the fixture persona in `src/main.rs` (`fixture_persona`), with account name Alex Example and own id `fixture-oid`.
+Every run sets `OPENTEAMS_RUNE_CACHE_DIR` to a fresh scratch directory. With that variable set, startup skips the macOS Keychain session load entirely, so a verification run never reads the real sign-in, never touches the network for fixture scenes, and never writes the real cache at `~/Library/Application Support/OpenTeamsRune/ReadCache`. The `populated`, `collapsed`, and `no-panel` scenes use the fixture persona in `apps/desktop/src/main.rs` (`fixture_persona`), with account name Alex Example and own id `fixture-oid`.
 
 Teardown is built in. The helper removes its scratch cache directory on exit. Nothing is left running.
 
