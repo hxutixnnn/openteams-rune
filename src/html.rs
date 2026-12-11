@@ -334,6 +334,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     let mut mode = Mode::Para;
     let mut cur = String::new();
+    let mut ol_counters: Vec<u32> = Vec::new();
     let mut link_href: Option<String> = None;
     let mut link_open = false;
     let flush = |mode: Mode, cur: &mut String, out: &mut Vec<Block>| {
@@ -389,6 +390,24 @@ pub fn blocks(html: &str) -> Vec<Block> {
                 flush(mode, &mut cur, &mut out);
                 if !lower.starts_with('/') {
                     mode = Mode::Item;
+                    if let Some(count) = ol_counters.last_mut() {
+                        *count += 1;
+                        cur.push_str(&format!("{count}. "));
+                    }
+                }
+            }
+            "ol" => {
+                close_link(&mut cur, &mut link_href, &mut link_open);
+                flush(mode, &mut cur, &mut out);
+                if lower.starts_with('/') {
+                    ol_counters.pop();
+                } else {
+                    ol_counters.push(0);
+                }
+            }
+            "td" | "th" => {
+                if lower.starts_with('/') && !cur.is_empty() && !cur.ends_with(' ') {
+                    cur.push(' ');
                 }
             }
             "p" | "div" | "tr" => {

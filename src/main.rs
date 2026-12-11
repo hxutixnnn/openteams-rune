@@ -28,10 +28,10 @@ use std::sync::{Arc, Mutex, mpsc::{Receiver, Sender, TryRecvError, channel}};
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
-use rune::{Anim, AppSpec, Chrome, Color, Cursor, Cx, El, Key, KeyEvent, MotionIntent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SpringPair, SurfaceFit, TextEdit, TextStyle, Transition, Tx, WindowSpec, col, el, icon, oklch, row, text};
+use rune::{Anim, AppSpec, Chrome, Color, Cursor, Cx, El, Icon, Key, KeyEvent, MotionIntent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SpringPair, SurfaceFit, TextEdit, TextStyle, Transition, Tx, WindowSpec, col, el, icon, oklch, row, text};
 use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, TabTearOut, TearOutSpec, Toolbar};
 use rune_theme_opencode::icons as ic;
-use rune_kit::{Button, ControlSize, CopyButton, ImageZoom, Kit, Markdown, Menu, MenuItem, Preview, ScrollBar, ScrollBarStyle, Spinner, TextInput, context_menu};
+use rune_kit::{Button, ControlSize, CopyButton, ImageZoom, Kit, Markdown, MarkdownStyle, Menu, MenuItem, Preview, ScrollBar, ScrollBarStyle, Spinner, TextInput, context_menu};
 
 use client::TeamsRead;
 use domain::{Chat, Folder, Message, Person, Session};
@@ -56,6 +56,27 @@ const PROMPT_META: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.0
 const MENU_INSET: f32 = 8.0 + (21.0 - 20.0) / 2.0;
 const RHYTHM_S: f32 = 16.0;
 const RHYTHM_L: f32 = 32.0;
+const MD_FONT: TextStyle = TextStyle::new(14.0, 440.0).lh(22.4);
+const BUBBLE_FONT: TextStyle = TextStyle::new(14.0, 440.0).lh(21.0);
+const CODE_FONT: TextStyle = TextStyle::new(13.0, 440.0).mono().lh(20.0);
+const MD_HEADINGS: [TextStyle; 4] = [
+    TextStyle::new(17.0, 600.0).lh(25.5),
+    TextStyle::new(15.0, 600.0).lh(22.5),
+    TextStyle::new(14.0, 670.0).lh(21.0),
+    TextStyle::new(14.0, 530.0).lh(21.0),
+];
+const BUBBLE_HEADINGS: [TextStyle; 4] = [
+    TextStyle::new(15.0, 670.0).lh(21.0),
+    TextStyle::new(14.0, 670.0).lh(21.0),
+    TextStyle::new(14.0, 600.0).lh(21.0),
+    TextStyle::new(13.0, 600.0).lh(21.0),
+];
+const DIVIDER_FONT: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
+static ARROW_DOWN_LEGACY: Icon = Icon {
+    name: "arrow-down",
+    view: 16.0,
+    body: r#"<path d="M12.3333 8.66665L8 13L3.66667 8.66665M8 12.6667V2.83332" stroke="currentColor" stroke-linecap="square"/>"#,
+};
 const QUICK_REACTIONS: [(&str, &str); 7] = [
     ("like", "Like"),
     ("heart", "Love"),
@@ -1074,7 +1095,12 @@ fn body_chunks(message: &Message) -> Vec<Chunk> {
                 if !md.is_empty() {
                     md.push('\n');
                 }
-                md.push_str("- ");
+                let numbered = t
+                    .split_once(". ")
+                    .is_some_and(|(head, _)| !head.is_empty() && head.bytes().all(|b| b.is_ascii_digit()));
+                if !numbered {
+                    md.push_str("- ");
+                }
                 md.push_str(&t);
             }
             html::Block::Quote(t) => {
@@ -1110,7 +1136,38 @@ fn emoji_pixels(emojis: &[(String, String)], images: &HashMap<String, Pixels>) -
         .collect()
 }
 
-fn markdown_el(src: String, key: String, k: &Kit, emoji_px: HashMap<String, Pixels>) -> El {
+fn upstream_md_style(k: &Kit, bubble: bool, width: f32) -> MarkdownStyle {
+    let style = MarkdownStyle::from_kit(k)
+        .muted(k.c.text_muted)
+        .link(k.c.text_accent)
+        .link_underline(Color::TRANSPARENT)
+        .link_hover(k.c.text_accent)
+        .inline_code_font(1.0, 530.0)
+        .inline_code_pad(4.0)
+        .code_block_font(CODE_FONT)
+        .quote(k.c.border_base, 0.5, 8.0, k.c.text_muted)
+        .rule(k.c.border_muted)
+        .list(32.0, 8.0)
+        .list_markers_outside(true)
+        .list_nested_indent(16.0, 28.0)
+        .text_width(width)
+        .wide_fade(0.0);
+    if bubble {
+        let mut style = style.body_font(BUBBLE_FONT);
+        for (i, heading) in BUBBLE_HEADINGS.into_iter().enumerate() {
+            style = style.heading_font((i + 1) as u8, heading);
+        }
+        style
+    } else {
+        let mut style = style.body_font(MD_FONT);
+        for (i, heading) in MD_HEADINGS.into_iter().enumerate() {
+            style = style.heading_font((i + 1) as u8, heading);
+        }
+        style
+    }
+}
+
+fn markdown_el(src: String, key: String, k: &Kit, emoji_px: HashMap<String, Pixels>, bubble: bool, width: f32) -> El {
     let md = Markdown::new(src);
     let md = if emoji_px.is_empty() {
         md
@@ -1118,7 +1175,10 @@ fn markdown_el(src: String, key: String, k: &Kit, emoji_px: HashMap<String, Pixe
         let map = std::rc::Rc::new(emoji_px);
         md.emoji(move |name| map.get(name).cloned())
     };
-    md.selectable(true)
+    md.style(upstream_md_style(k, bubble, width))
+        .selectable(true)
+        .scroll_wide(true)
+        .wrap_anywhere(true)
         .on_link_tx(|_s: &mut State, url: &str, tx: &mut Tx| {
             let _ = tx.open_url(url);
         })
@@ -1643,7 +1703,7 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
     while i < src_chunks.len() {
         match &src_chunks[i] {
             Chunk::Md(src) => {
-                chunks.push(markdown_el(src.clone(), format!("md-{}-{i}", message.id), k, emoji_pixels(&parsed.emojis, images)));
+                chunks.push(markdown_el(src.clone(), format!("md-{}-{i}", message.id), k, emoji_pixels(&parsed.emojis, images), own, effective_width));
                 i += 1;
             }
             Chunk::Image(_) => {
@@ -2928,16 +2988,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             row()
                                 .key(format!("day-{day}"))
                                 .w_full()
-                                .center()
+                                .gap(12.0)
+                                .center_y()
                                 .pt(gap)
-                                .child(
-                                    el()
-                                        .radius(10.0)
-                                        .fill(t.control_track)
-                                        .px(10.0)
-                                        .py(3.0)
-                                        .child(text(fmt_day(&m.arrival)).font(type_::BODY).color(t.text_secondary)),
-                                ),
+                                .child(el().h(1.0).grow(1.0).min_w(24.0).fill(k.c.border_muted))
+                                .child(text(fmt_day(&m.arrival)).font(DIVIDER_FONT).color(k.c.text_faint).truncate())
+                                .child(el().h(1.0).grow(1.0).min_w(24.0).fill(k.c.border_muted)),
                         );
                         last_day = day.clone();
                         prev_own = None;
@@ -2952,11 +3008,25 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             !same_sender || is_own(s, p) != own || day_key(&p.arrival) != day
                         }
                     };
-                    let joined_above = own && prev_own == Some(true) && prev_day == day && !after_divider;
+                    let joinable = |m: &Message| {
+                        let parsed = parsed_message(s, m);
+                        parsed.chunks.iter().any(|c| matches!(c, Chunk::Md(t) if !t.trim().is_empty()))
+                            && !parsed.chunks.iter().any(|c| matches!(c, Chunk::Image(_)))
+                    };
+                    let joined_above = own
+                        && prev_own == Some(true)
+                        && prev_day == day
+                        && !after_divider
+                        && joinable(m)
+                        && selected_messages
+                            .get(i.wrapping_sub(1))
+                            .filter(|_| i > 0)
+                            .is_some_and(|prev| joinable(prev));
                     let joined_below = own
+                        && joinable(m)
                         && selected_messages
                             .get(i + 1)
-                            .map(|n| is_own(s, n) && day_key(&n.arrival) == day)
+                            .map(|n| is_own(s, n) && day_key(&n.arrival) == day && joinable(n))
                             .unwrap_or(false);
                     let gap = if joined_above {
                         4.0
@@ -3003,6 +3073,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             .child(text("Loading messages").font(type_::BODY).color(t.text_secondary)),
                     );
                 }
+                let jump_threshold = cx.layout_size("timeline").map(|[_, h]| h.max(400.0)).unwrap_or(400.0);
                 let timeline = col()
                     .key("timeline")
                     .w_full()
@@ -3010,8 +3081,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .min_h(0.0)
                     .px(8.0)
                     .gap(0.0)
+                    .selection_group(true)
                     .scroll(ScrollSpec { stick_bottom: true })
-                    .on_scroll_tail_gap_if(120.0, |st: &mut State, far: bool| {
+                    .on_scroll_tail_gap_if(jump_threshold, |st: &mut State, far: bool| {
                         let changed = st.far_from_bottom != far;
                         st.far_from_bottom = far;
                         changed
@@ -3022,24 +3094,30 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 if s.far_from_bottom {
                     if let Some(last) = selected_messages.last() {
                         let key = format!("msg-{}", last.id);
+                        let jump_button = el()
+                            .key("jump-latest")
+                            .role("button")
+                            .label("Jump to latest")
+                            .size(32.0, 28.0)
+                            .radius(8.0)
+                            .center()
+                            .fill(k.c.bg_base.alpha(0.92))
+                            .shadow(2.0, 8.0, k.c.bg_base)
+                            .hover(k.c.hover)
+                            .press(k.c.pressed)
+                            .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                            .on_press(move |st: &mut State, tx: &mut Tx| {
+                                let _ = &st;
+                                tx.scroll_into_view(key.clone());
+                            })
+                            .child(icon(&ARROW_DOWN_LEGACY, 16.0).color(k.c.text_base));
                         wrap = wrap.child(
                             row()
-                                .key("jump-latest")
-                                .pin(None, None, Some(16.0), Some(16.0))
-                                .h(28.0)
-                                .px(12.0)
-                                .center_y()
-                                .radius(14.0)
-                                .fill(t.card)
-                                .border(1.0, t.card_border)
-                                .box_shadow(Shadow { y: 2.0, blur: 6.0, color: t.shadow_soft, ..Shadow::default() })
-                                .child(text("Latest").font(type_::BODY).color(t.text))
-                                .role("button")
-                                .label("Jump to latest")
-                                .on_press(move |st: &mut State, tx: &mut Tx| {
-                                    let _ = &st;
-                                    tx.scroll_into_view(key.clone());
-                                }),
+                                .key("jump-centre")
+                                .w_full()
+                                .pin(Some(0.0), None, Some(0.0), Some(42.0))
+                                .justify_center()
+                                .child(k.elevate(jump_button, &k.elevation.raised)),
                         );
                     }
                 }
