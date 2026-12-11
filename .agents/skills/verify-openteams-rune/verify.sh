@@ -3,7 +3,7 @@ set -euo pipefail
 
 SKILL_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SKILL_DIR/../../.." && pwd)"
-BIN="$REPO_ROOT/target/release/openteams-rune"
+BIN="${OPENTEAMS_RUNE_BIN:-$REPO_ROOT/target/release/openteams-rune}"
 EVIDENCE_ROOT="$REPO_ROOT/target/verify-artifacts"
 SCRATCH_PREFIX="ot-verify-"
 CURRENT_SCRATCH=""
@@ -24,7 +24,10 @@ usage() {
 
 ensure_binary() {
   if [ ! -x "$BIN" ]; then
-    (cd "$REPO_ROOT" && cargo build --release --jobs 4)
+    case "$BIN" in
+      */target/debug/*) (cd "$REPO_ROOT" && cargo build --jobs 4) ;;
+      *) (cd "$REPO_ROOT" && cargo build --release --jobs 4) ;;
+    esac
   fi
 }
 
