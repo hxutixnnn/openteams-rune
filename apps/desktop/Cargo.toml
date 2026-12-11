@@ -17,7 +17,7 @@ path = "src/main.rs"
 test = false
 
 [features]
-default = ["knobs", "office", "stories"]
+default = ["knobs", "stories"]
 # Word, Excel and PowerPoint previews (`office`): lazy-downloaded standalone `opencode-office-engine`
 # sidecar and WGPU bitmap compositor. A build without it shows Office files as binary.
 office = ["dep:opencode-feature-office"]
