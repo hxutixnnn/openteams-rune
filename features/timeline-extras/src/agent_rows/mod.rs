@@ -1,0 +1,502 @@
+//! How a subagent call's row in the timeline is going: its latest steps, how long it has run,
+//! and how it ended (`session_view::subagent_card` draws it).
+
+pub mod calls;
+
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use opencode_kit::model::{Assistant, Message, Part, SessionInfo, ToolStatus, Transcript};
+use rune::{Tx, WakeKey};
+use serde_json::Value;
+
+const AGENT_ROWS_WAKE_KEY: WakeKey = WakeKey::new(0x6167_656e_7472_6f77);
+
+pub use session_view::subagent_card::{Run, State};
+
+/// Steps a row shows, newest last.
+const KEEP: usize = 3;
+/// Steps a session's log keeps, so a steered call's newest card still finds its own.
+const LOG: usize = 64;
+/// Ends a subagent's log keeps.
+const ENDS: usize = 16;
+
+/// Object-safe host boundary for live subagent row tracking, steered-call windowing, and
+/// shared whole-second run-clock ticking.
+pub trait AgentRowsHost: opencode_kernel::AppEnv {
+    fn agent_rows(&self) -> &Live;
+    fn agent_rows_mut(&mut self) -> &mut Live;
+
+    /// Metadata for session `id`, if loaded.
+    fn session_info(&self, id: &str) -> Option<&SessionInfo>;
+    /// Loaded transcript for session `id`, if any.
+    fn transcript(&self, id: &str) -> Option<&Transcript>;
+    /// Set of currently running session IDs.
+    fn running_sessions(&self) -> &HashSet<String>;
+    /// Whether the active session page (timeline + subagent bar) is currently visible on screen.
+    fn session_view_visible(&self) -> bool {
+        true
+    }
+}
+
+/// How a live-observed subagent execution ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RunOutcome {
+    Succeeded,
+    Failed { error: Option<String> },
+}
+
+impl RunOutcome {
+    fn is_failed(&self) -> bool {
+        matches!(self, Self::Failed { .. })
+    }
+
+    fn error(&self) -> Option<&str> {
+        match self {
+            Self::Succeeded => None,
+            Self::Failed { error } => error.as_deref(),
+        }
+    }
+}
+
+/// Live-observed execution state of a subagent session (absence means no live run observed or
+/// its end record expired). Running and ended are mutually exclusive in one map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LiveRun {
+    Running { started_at: i64 },
+    Ended { ended_at: i64, outcome: RunOutcome },
+}
+
+enum LiveEvent {
+    ExecutionStarted { sid: String, now_ms: i64 },
+    ExecutionEnded { sid: String, outcome: RunOutcome, now_ms: i64 },
+    PruneExpired { now_ms: i64 },
+}
+
+/// Explicit timer-arming state for the shared 1 Hz run-clock wake so repeated polls within the
+/// same second do not push duplicate deadlines into `wake_deadlines`.
+#[derive(Clone, Copy, Default)]
+enum ClockWake {
+    #[default]
+    Idle,
+    /// A rendered view read [`run_clock`] while idle and woke the host once so [`poll`] can arm
+    /// the next whole-second deadline.
+    Requested,
+    Armed { due_ms: i64, due_clock: f64 },
+}
+
+/// What the event stream says about subagents beyond running or not.
+#[derive(Default)]
+pub struct Live {
+    /// Each session's latest steps, kept across its runs so each call's card finds its own.
+    steps: HashMap<String, Log>,
+    /// When each subagent's latest run started while we watched; kept after it ends for step windows.
+    began: HashMap<String, i64>,
+    /// Each subagent's current live execution state (running or recently ended).
+    runs: HashMap<String, LiveRun>,
+    /// When each subagent's runs ended while we watched, and whether they failed, oldest first.
+    pub(crate) ends: HashMap<String, VecDeque<(i64, bool)>>,
+    /// When each subagent call began, by its tool part, for calls made while we watched.
+    pub called: HashMap<String, i64>,
+    /// The last poll's clock while a running time is shown (`None` while hidden so idle sessions
+    /// incur zero 1 Hz writes and fallback reads never see a stale timestamp).
+    polled: Option<i64>,
+    /// Whole second last observed by a rendered [`run_clock`] reader (`Cell` keeps reads untracked
+    /// and lets [`poll`] disarm 1 Hz wakes when running subagent tiles are scrolled offscreen).
+    observed_sec: Cell<Option<i64>>,
+    wake: Cell<ClockWake>,
+}
+
+impl Live {
+    /// When subagent session `id`'s current live run started, if observed live.
+    pub fn started_at(&self, id: &str) -> Option<i64> {
+        match self.runs.get(id) {
+            Some(LiveRun::Running { started_at }) => Some(*started_at),
+            Some(LiveRun::Ended { .. }) | None => None,
+        }
+    }
+
+    fn ended_run(&self, id: &str) -> Option<(i64, &RunOutcome)> {
+        match self.runs.get(id) {
+            Some(LiveRun::Ended { ended_at, outcome }) => Some((*ended_at, outcome)),
+            Some(LiveRun::Running { .. }) | None => None,
+        }
+    }
+
+    fn has_expired_ended(&self, now_ms: i64) -> bool {
+        self.runs
+            .values()
+            .any(|r| matches!(r, LiveRun::Ended { ended_at, .. } if now_ms - *ended_at >= 3_600_000))
+    }
+
+    fn step(&mut self, event: LiveEvent) -> bool {
+        match event {
+            LiveEvent::ExecutionStarted { sid, now_ms } => {
+                self.began.insert(sid.clone(), now_ms);
+                let had_ended = matches!(
+                    self.runs.insert(sid.clone(), LiveRun::Running { started_at: now_ms }),
+                    Some(LiveRun::Ended { .. })
+                );
+                self.steps.contains_key(&sid) || had_ended
+            }
+            LiveEvent::ExecutionEnded { sid, outcome, now_ms } => {
+                let failed = outcome.is_failed();
+                self.runs.insert(sid.clone(), LiveRun::Ended { ended_at: now_ms, outcome });
+                let ends = self.ends.entry(sid).or_default();
+                ends.push_back((now_ms, failed));
+                if ends.len() > ENDS {
+                    ends.pop_front();
+                }
+                true
+            }
+            LiveEvent::PruneExpired { now_ms } => {
+                let before = self.runs.len();
+                self.runs.retain(|_, r| {
+                    !matches!(r, LiveRun::Ended { ended_at, .. } if now_ms - *ended_at >= 3_600_000)
+                });
+                self.runs.len() != before
+            }
+        }
+    }
+
+}
+
+/// One session's latest steps and when each came, newest last, and the steps it let go of.
+#[derive(Default)]
+struct Log {
+    list: VecDeque<(i64, String)>,
+    dropped: usize,
+    /// When the newest step it let go of came.
+    dropped_at: i64,
+}
+
+/// "Read backoff.ts", "Grep reconnect", "Shell bun test": a tool call as a one-line step.
+pub fn step_of(name: &str, input: &Value) -> String {
+    let get = |k: &str| input[k].as_str().map(str::to_owned);
+    let target = match name {
+        "shell" | "bash" => get("description").or_else(|| get("command")),
+        "read" | "write" | "edit" => get("filePath").or_else(|| get("path")).map(|p| opencode_kit::path::basename(&p).to_owned()),
+        "grep" | "glob" => get("pattern"),
+        "task" | "subagent" => get("description"),
+        "webfetch" => get("url"),
+        "skill" => get("name"),
+        _ => None,
+    };
+    format_step_target(name, target.as_deref())
+}
+
+pub fn step_of_summary(name: &str, sum: &opencode_kit::model::ToolSummary) -> String {
+    let base;
+    let target = match name {
+        "shell" | "bash" => sum.input.description().or_else(|| sum.input.command()),
+        "read" | "write" | "edit" => match sum.input.raw_file_or_path() {
+            Some(p) => {
+                base = opencode_kit::path::basename(p).to_owned();
+                Some(base.as_str())
+            }
+            None => None,
+        },
+        "grep" | "glob" => sum.input.pattern(),
+        "task" | "subagent" => sum.input.description(),
+        "webfetch" => sum.input.url(),
+        "skill" => sum.input.input_name(),
+        _ => None,
+    };
+    format_step_target(name, target)
+}
+
+fn format_step_target(name: &str, target: Option<&str>) -> String {
+    let verb = session_view::turns::tool_title(name);
+    match target.map(|t| t.lines().next().unwrap_or("").trim()).filter(|t| !t.is_empty()) {
+        Some(t) => format!("{verb} {t}"),
+        None => verb.to_owned(),
+    }
+}
+
+fn first_line(text: &str) -> Option<String> {
+    text.lines().map(str::trim).find(|l| !l.is_empty()).map(|l| l.trim_start_matches(['#', '*', '-', ' ']).to_owned())
+}
+
+/// Keeps [`Live`] up to date from one event; true when what it shows changed.
+pub fn note_agent(host: &mut dyn AgentRowsHost, ty: &str, data: &Value, sid: &str) -> bool {
+    let now_ms = host.now_ms();
+    if ty == "session.tool.called"
+        && matches!(data["name"].as_str(), Some("subagent" | "task"))
+        && let Some(id) = data["id"].as_str()
+        && !host.agent_rows().called.contains_key(id)
+    {
+        host.agent_rows_mut().called.insert(id.to_owned(), now_ms);
+    }
+    // A session we don't know yet may be a subagent that started while the link was down.
+    if sid.is_empty() || host.session_info(sid).is_some_and(|i| i.parent.is_none()) {
+        return false;
+    }
+    let step = match ty {
+        "session.tool.called" => step_of(data["name"].as_str().unwrap_or(""), &data["input"]),
+        "session.reasoning.started" => opencode_i18n::t!("ui.sessionTurn.status.thinking").to_owned(),
+        "session.execution.started" => {
+            return host.agent_rows_mut().step(LiveEvent::ExecutionStarted { sid: sid.to_owned(), now_ms });
+        }
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
+            let outcome = if ty == "session.execution.succeeded" {
+                RunOutcome::Succeeded
+            } else {
+                let error = data["error"]["message"].as_str().or(data["error"].as_str()).map(str::to_owned);
+                RunOutcome::Failed { error }
+            };
+            return host.agent_rows_mut().step(LiveEvent::ExecutionEnded { sid: sid.to_owned(), outcome, now_ms });
+        }
+        _ => return false,
+    };
+    let began = host.agent_rows().began.get(sid).copied().unwrap_or(i64::MIN);
+    // The same step again, in the same run.
+    if host.agent_rows().steps.get(sid).and_then(|log| log.list.back()).is_some_and(|l| l.1 == step && l.0 >= began) {
+        return false;
+    }
+    let log = host.agent_rows_mut().steps.entry(sid.to_owned()).or_default();
+    log.list.push_back((now_ms, step));
+    if log.list.len() > LOG
+        && let Some((at, _)) = log.list.pop_front()
+    {
+        log.dropped += 1;
+        log.dropped_at = at;
+    }
+    true
+}
+
+/// Drops `child`'s step log, so its row reads its steps from a freshly loaded page.
+pub fn forget_agent_steps(host: &mut dyn AgentRowsHost, child: &str) {
+    if host.agent_rows().steps.contains_key(child) {
+        host.agent_rows_mut().steps.remove(child);
+    }
+}
+
+/// How call `call` in `parent`, which started `child` or sent it more work, is going: only
+/// its own share of the child's work when other calls name the same child (`calls.rs`).
+pub fn agent_run(host: &dyn AgentRowsHost, parent: &str, call: &str, child: Option<&str>, status: &ToolStatus) -> Run {
+    let window = child.and_then(|c| calls::window(host, parent, call, c));
+    if let (Some(c), Some(w)) = (child, &window)
+        && let Some(next) = &w.next
+    {
+        return calls::earlier_run(host, c, w, next, status);
+    }
+    let from = window.and_then(|w| w.from);
+    let info = child.and_then(|c| host.session_info(c));
+    let running = *status == ToolStatus::Running || child.is_some_and(|c| subtree_running(host, c));
+    let ended = child.and_then(|c| host.agent_rows().ended_run(c)).filter(|_| !running);
+    // A call to an agent that had finished, before its new run starts.
+    let waking = ended.is_some_and(|(at, _)| from.is_some_and(|f| at < f));
+    let (running, ended) = (running || waking, ended.filter(|_| !waking));
+    let failed = *status == ToolStatus::Error
+        || ended.is_some_and(|(_, o)| o.is_failed())
+        || info.and_then(|i| i.outcome_str()) == Some("failed");
+    let state = if running { State::Running } else if failed { State::Failed } else { State::Done };
+    // Its steps start with its own call or the child's latest run, whichever came later.
+    let began = child.and_then(|c| host.agent_rows().began.get(c).copied());
+    let since = from.max(began);
+    let (steps, taken) = match child.and_then(|c| steps_in(host, c, since, None)).filter(|s| !s.0.is_empty()) {
+        Some(s) => s,
+        None => (child.and_then(|c| last_tool(host, c, from)).into_iter().collect(), 0),
+    };
+    let ms = info.filter(|i| i.created > 0).map(|i| {
+        let start = i.created.max(from.unwrap_or(0));
+        if running {
+            return run_clock(host) - run_started(host, &i.id, None).max(start);
+        }
+        let end = match ended {
+            Some((at, _)) => at,
+            None => i.idle.unwrap_or(i.updated).max(i.created),
+        };
+        end - start
+    });
+    let result = (state == State::Done).then(|| child.and_then(|c| answer(host, c, from, None))).flatten();
+    let error = (state == State::Failed).then(|| ended.and_then(|(_, o)| o.error()).and_then(first_line)).flatten();
+    Run { state, steps, taken, ms, result, error }
+}
+
+/// When `child`'s current run started, as Desktop dates it (`session/requests/background.ts`):
+/// the latest call to it (`call`, when it began running), else the child's creation. A long
+/// lived child that a newer call or message woke again started no earlier than it last went
+/// idle, and a start we saw live is exact.
+pub fn run_started(host: &dyn AgentRowsHost, child: &str, call: Option<i64>) -> i64 {
+    let info = host.session_info(child);
+    let created = info.map_or(0, |i| i.created);
+    let idle = info.and_then(|i| i.idle.get()).unwrap_or(0);
+    let seen = host.agent_rows().started_at(child).unwrap_or(0);
+    created.max(idle).max(call.unwrap_or(0)).max(seen)
+}
+
+/// The clock running times count to: the host clock's last whole second. Every row, the
+/// subagent bar and the capsule's list tick together, exactly a second apart, whenever
+/// each run started. Reading arms 1 Hz updates while a rendered subagent badge stays visible.
+pub fn run_clock(host: &dyn AgentRowsHost) -> i64 {
+    let rows = host.agent_rows();
+    let sec = rows.polled.unwrap_or_else(|| host.now_ms()).div_euclid(1000);
+    rows.observed_sec.set(Some(sec));
+    if matches!(rows.wake.get(), ClockWake::Idle)
+        && let Some(waker) = host.waker()
+    {
+        rows.wake.set(ClockWake::Requested);
+        waker();
+    }
+    sec * 1000
+}
+
+fn disarm_clock(host: &mut dyn AgentRowsHost, tx: &mut Tx) {
+    let rows = host.agent_rows();
+    let was_armed = matches!(rows.wake.get(), ClockWake::Armed { .. });
+    rows.wake.set(ClockWake::Idle);
+    rows.observed_sec.set(None);
+    if was_armed {
+        tx.cancel_wake(AGENT_ROWS_WAKE_KEY);
+    }
+    if rows.polled.is_some() {
+        host.agent_rows_mut().polled = None;
+    }
+}
+
+/// Wakes the host once on each whole second of [`run_clock`] while a running duration badge is
+/// actually rendered on screen (visible timeline subagent row or active running subagent bar);
+/// true when [`run_clock`] advanced to a new whole second.
+pub fn poll(host: &mut dyn AgentRowsHost, tx: &mut Tx) -> bool {
+    let now = host.now_ms();
+    if host.agent_rows().has_expired_ended(now) {
+        host.agent_rows_mut().step(LiveEvent::PruneExpired { now_ms: now });
+    }
+    if host.running_sessions().is_empty() || !host.session_view_visible() || !run_times_shown(host) {
+        disarm_clock(host, tx);
+        return false;
+    }
+    let second = now.div_euclid(1000);
+    let bar_running = active_is_running_subagent(host);
+    let (prev_second, observed_sec) = {
+        let rows = host.agent_rows();
+        (rows.polled.map(|ms| ms.div_euclid(1000)), rows.observed_sec.get())
+    };
+    let (ticked, keep_awake) = match (prev_second, observed_sec) {
+        // No rendered subagent tile read `run_clock`: only keep a 1 Hz wake when the open page
+        // itself is a running subagent showing the composer status bar (which reads `NOW_SECOND`).
+        (None, None) => (false, bar_running),
+        // Rendered tile read this whole second while idle: arm the next second boundary without
+        // forcing a redundant commit within the same second.
+        (None, Some(read_sec)) if read_sec == second => (false, true),
+        // Same whole second as the last publish: preserve `observed_sec` and keep the wake armed.
+        (Some(prev), _) if prev == second => (false, true),
+        // New whole second and a rendered tile read `run_clock`: publish the new whole second and
+        // wait to see whether a rendered tile reads it again during this second.
+        (_, Some(_)) => {
+            let rows = host.agent_rows_mut();
+            rows.polled = Some(now);
+            rows.observed_sec.set(None);
+            (true, true)
+        }
+        // Whole second passed with zero rendered `run_clock` reads (tile scrolled offscreen or
+        // hidden): clear `polled` and disarm wakes unless the active subagent bar still runs.
+        (Some(_), None) => {
+            host.agent_rows_mut().polled = None;
+            (false, bar_running)
+        }
+    };
+    if !keep_awake {
+        disarm_clock(host, tx);
+        return false;
+    }
+    let next_due_ms = (second + 1) * 1000;
+    let now_clock = host.clock();
+    let wake_cell = &host.agent_rows().wake;
+    if !matches!(
+        wake_cell.get(),
+        ClockWake::Armed { due_ms, due_clock }
+            if due_clock > now_clock + 1e-6 && due_clock - now_clock <= 1.5 && due_ms <= next_due_ms
+    ) {
+        let wait_ms = (next_due_ms - now).max(1) as u64;
+        let due_clock = now_clock + wait_ms as f64 / 1000.0;
+        wake_cell.set(ClockWake::Armed { due_ms: next_due_ms, due_clock });
+        tx.wake_at_key(AGENT_ROWS_WAKE_KEY, due_clock);
+    }
+    ticked
+}
+
+/// `child`'s latest steps between `from` and `to` (either open), newest last, and how many
+/// came before them; None when we saw none.
+pub(crate) fn steps_in(host: &dyn AgentRowsHost, child: &str, from: Option<i64>, to: Option<i64>) -> Option<(Vec<String>, usize)> {
+    let log = host.agent_rows().steps.get(child)?;
+    let mut ring: [&str; KEEP] = [""; KEEP];
+    let mut matched = 0usize;
+    for (at, step) in &log.list {
+        if from.is_none_or(|f| *at >= f) && to.is_none_or(|t| *at < t) {
+            ring[matched % KEEP] = step.as_str();
+            matched += 1;
+        }
+    }
+    // Steps the log let go of came before every step it kept: count them when the window
+    // reaches back past the newest of them.
+    let dropped = if log.dropped > 0 && from.is_none_or(|f| f <= log.dropped_at) { log.dropped } else { 0 };
+    let count = matched + if matched == 0 { 0 } else { dropped };
+    let n = matched.min(KEEP);
+    let start = matched - n;
+    let mut shown = Vec::with_capacity(n);
+    for i in start..matched {
+        shown.push(ring[i % KEEP].to_owned());
+    }
+    Some((shown, count - n))
+}
+
+/// The child's last tool call since `from`.
+fn last_tool(host: &dyn AgentRowsHost, child: &str, from: Option<i64>) -> Option<String> {
+    steps_of(host, child, from, None).find_map(|a| {
+        a.parts.iter().rev().find_map(|p| match p {
+            Part::Tool(t) => Some(step_of_summary(&t.name, t.payload.summary())),
+            _ => None,
+        })
+    })
+}
+
+/// The first line of the child's last answer between `from` and `to`.
+pub(crate) fn answer(host: &dyn AgentRowsHost, child: &str, from: Option<i64>, to: Option<i64>) -> Option<String> {
+    steps_of(host, child, from, to).find_map(|a| {
+        a.parts.iter().rev().find_map(|p| match p {
+            Part::Text { text } => text.with_str(first_line),
+            _ => None,
+        })
+    })
+}
+
+/// The child's steps that began between `from` and `to`, newest first: all of them when
+/// both are open.
+pub(crate) fn steps_of<'a>(host: &'a dyn AgentRowsHost, child: &str, from: Option<i64>, to: Option<i64>) -> impl Iterator<Item = &'a Assistant> {
+    let open = from.is_none() && to.is_none();
+    let messages = host.transcript(child).map_or(&[][..], |t| &t.messages[..]);
+    messages.iter().rev().filter_map(move |m| match m {
+        Message::Assistant(a) if open || (a.created > 0 && from.is_none_or(|f| a.created >= f) && to.is_none_or(|t| a.created < t)) => Some(a),
+        _ => None,
+    })
+}
+
+/// `id` and its loaded parents, up to 32 steps.
+fn ancestors<'a>(host: &'a dyn AgentRowsHost, id: &'a str) -> impl Iterator<Item = &'a str> {
+    std::iter::successors(Some(id), move |cur| host.session_info(cur)?.parent.as_deref()).take(33)
+}
+
+/// Whether `id` is `ancestor` or a session below it (up to 32 steps).
+fn descends(host: &dyn AgentRowsHost, id: &str, ancestor: &str) -> bool {
+    ancestors(host, id).take(32).any(|cur| cur == ancestor)
+}
+
+/// Whether `id` or anything below it is running.
+fn subtree_running(host: &dyn AgentRowsHost, id: &str) -> bool {
+    host.running_sessions().iter().any(|r| descends(host, r, id))
+}
+
+/// Whether the open page itself is a running subagent session (showing `subagent-bar`).
+fn active_is_running_subagent(host: &dyn AgentRowsHost) -> bool {
+    let Some(id) = host.active_session_id() else { return false };
+    host.running_sessions().contains(id)
+        && host.session_info(id).is_some_and(|i| i.parent.is_some())
+}
+
+/// Whether the open page can show a running time: a subagent at or below it runs.
+fn run_times_shown(host: &dyn AgentRowsHost) -> bool {
+    let Some(id) = host.active_session_id() else { return false };
+    host.running_sessions().iter().any(|r| descends(host, r, id) && host.session_info(r).is_some_and(|i| i.parent.is_some()))
+}

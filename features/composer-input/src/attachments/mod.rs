@@ -1,0 +1,319 @@
+//! Images and files on prompts: upload/drop glue over
+//! [`session_view::composer::attachments`] and [`session_view::images`].
+
+pub mod reply_image;
+pub mod toast;
+mod transfer;
+pub mod uploads;
+
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use opencode_kit::client::{PathAttachment, Server};
+use opencode_kit::model::{Attachment, Transcript};
+use rune::machine::{Attempt, Seq};
+use rune::{Tracked, Tx, Waker};
+
+pub use opencode_runtime::ContextFile;
+pub use reply_image::add_reply_image;
+pub use session_view::composer::attachments::{
+    MAX_BYTES, from_path, head, inputs, mime_for, name_of, native_mime, native_mime_for,
+    path_lines, push_unique, reconcile, remove_button,
+};
+pub use session_view::images::{
+    MediaStore, PreparedImage, identity, inline_images, prepare_images, view_image, viewer,
+};
+pub use transfer::{attach_path, cancel_upload, poll_uploads};
+
+/// Running remote upload tasks and channel bridge owned by [`Attach`].
+pub(crate) struct UploadRunner {
+    pub(crate) seq: Seq,
+    pub(crate) uploads_tx: Sender<Copied>,
+    pub(crate) uploads_rx: Receiver<Copied>,
+    /// Each running upload's stop (Desktop's `runs`, its `AbortController`) and the draft it lands in.
+    pub(crate) runs: HashMap<Attempt, (Arc<AtomicBool>, Option<String>)>,
+}
+
+impl Default for UploadRunner {
+    fn default() -> Self {
+        let (uploads_tx, uploads_rx) = channel();
+        Self {
+            seq: Seq::default(),
+            uploads_tx,
+            uploads_rx,
+            runs: HashMap::new(),
+        }
+    }
+}
+
+/// Window-scoped composer attachment queue, remote upload runner, dropzone, and prompt echoes.
+pub struct AttachQueue<C = ContextFile> {
+    /// Waiting in the composer for the next send, inline.
+    pub files: Vec<Attachment>,
+    /// Waiting in the composer for the next send, by path on the server.
+    pub paths: Vec<PathAttachment>,
+    /// Files' selected lines waiting for the next send as context (Add selection to context).
+    pub context: Vec<C>,
+    /// Uploads still copying to a remote server; sending waits for them.
+    pub uploads: uploads::Uploads,
+    pub(crate) runner: UploadRunner,
+    /// A file drag over the page, which shows the drop overlay.
+    pub drop: crate::dropzone::Dropzone,
+    /// Prompts shown before the server's copy: (session, local id, text).
+    pub echoes: Vec<(String, String, String)>,
+}
+
+impl<C> Default for AttachQueue<C> {
+    fn default() -> Self {
+        AttachQueue {
+            files: Vec::new(),
+            paths: Vec::new(),
+            context: Vec::new(),
+            uploads: uploads::Uploads::default(),
+            runner: UploadRunner::default(),
+            drop: Default::default(),
+            echoes: Vec::new(),
+        }
+    }
+}
+
+/// Composer attachment queue and per-server [`MediaStore`], split into two [`Tracked`] cells so
+/// per-server checkout swaps trade [`Self::store`] with `std::mem::swap` without bumping queue state.
+///
+/// Defaults `C` to the canonical [`ContextFile`] (`opencode_runtime::ContextFile`) shared with
+/// `opencode-feature-restore`.
+pub struct Attach<C = ContextFile> {
+    state: Tracked<AttachQueue<C>>,
+    /// Shared image cache, `media:` ref fetcher, and active viewer state.
+    pub store: Tracked<MediaStore>,
+}
+
+impl<C> Default for Attach<C> {
+    fn default() -> Self {
+        Attach { state: Tracked::new(AttachQueue::default()), store: Tracked::default() }
+    }
+}
+
+impl<C> Deref for Attach<C> {
+    type Target = AttachQueue<C>;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+
+impl<C> DerefMut for Attach<C> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.state
+    }
+}
+
+/// Non-generic read-only projection of [`Attach<C>`] for object-safe [`AttachmentsHost`] access.
+pub struct AttachRef<'a> {
+    pub files: &'a [Attachment],
+    pub paths: &'a [PathAttachment],
+    pub uploads: &'a uploads::Uploads,
+    pub drop: crate::dropzone::Dropzone,
+    pub store: &'a MediaStore,
+    pub(crate) runner: &'a UploadRunner,
+}
+
+/// Non-generic mutable projection of [`Attach<C>`] for object-safe [`AttachmentsHost`] access.
+pub struct AttachMut<'a> {
+    pub files: &'a mut Vec<Attachment>,
+    pub paths: &'a mut Vec<PathAttachment>,
+    pub uploads: &'a mut uploads::Uploads,
+    pub drop: &'a mut crate::dropzone::Dropzone,
+    pub echoes: &'a mut Vec<(String, String, String)>,
+    pub store: &'a mut MediaStore,
+    pub(crate) runner: &'a mut UploadRunner,
+}
+
+impl AttachMut<'_> {
+    pub fn add(&mut self, a: Attachment) -> bool {
+        push_unique(self.files, a)
+    }
+
+    pub fn add_path(&mut self, r: PathAttachment) -> bool {
+        if self.paths.iter().any(|x| x.path == r.path) {
+            return false;
+        }
+        self.paths.push(r);
+        true
+    }
+}
+
+impl<C> Attach<C> {
+    /// Something to send besides text.
+    pub fn any(&self) -> bool {
+        !self.files.is_empty() || !self.paths.is_empty()
+    }
+
+    pub fn add_path(&mut self, r: PathAttachment) -> bool {
+        if self.paths.iter().any(|x| x.path == r.path) {
+            return false;
+        }
+        self.paths.push(r);
+        true
+    }
+
+    pub fn add(&mut self, a: Attachment) -> bool {
+        push_unique(&mut self.files, a)
+    }
+
+    /// Underlying reactive cell for the window-scoped composer queue fields.
+    #[inline]
+    pub fn queue_tracked(&self) -> &Tracked<AttachQueue<C>> {
+        &self.state
+    }
+
+    /// Forwards [`MediaStore::set_waker`] to [`Self::store`].
+    pub fn set_waker(&mut self, waker: Waker) {
+        self.store.set_waker(waker);
+    }
+
+    /// Forwards [`MediaStore::set_fetch`] to [`Self::store`].
+    pub fn set_fetch(&mut self, fetch: session_view::images::Fetch) {
+        self.store.set_fetch(fetch);
+    }
+
+    /// Forwards [`MediaStore::poll`] to [`Self::store`].
+    pub fn poll(&self) -> bool {
+        self.store.poll()
+    }
+
+    /// Forwards [`MediaStore::fixture_media`] to [`Self::store`].
+    pub fn fixture_media(&self, hash: &str, bytes: Option<Vec<u8>>) {
+        self.store.fixture_media(hash, bytes);
+    }
+
+    /// Forwards [`MediaStore::transcript_ready`] to [`Self::store`].
+    pub fn transcript_ready(&self, t: &Transcript) -> bool {
+        self.store.transcript_ready(t)
+    }
+
+    /// Forwards [`MediaStore::adopt`] to [`Self::store`].
+    pub fn adopt(&self, prepared: &[PreparedImage]) {
+        self.store.adopt(prepared);
+    }
+
+    /// Read-only non-generic projection for [`AttachmentsHost::attach_ref`].
+    pub fn as_ref_parts(&self) -> AttachRef<'_> {
+        let q = &*self.state;
+        AttachRef {
+            files: &q.files,
+            paths: &q.paths,
+            uploads: &q.uploads,
+            drop: q.drop,
+            store: &self.store,
+            runner: &q.runner,
+        }
+    }
+
+    /// Mutable non-generic projection for [`AttachmentsHost::attach_mut`].
+    pub fn as_mut_parts(&mut self) -> AttachMut<'_> {
+        let q = &mut *self.state;
+        AttachMut {
+            files: &mut q.files,
+            paths: &mut q.paths,
+            uploads: &mut q.uploads,
+            drop: &mut q.drop,
+            echoes: &mut q.echoes,
+            store: &mut self.store,
+            runner: &mut q.runner,
+        }
+    }
+}
+
+/// What an upload's copy reports: how far its body has gone, then its answer (`Err(None)` when
+/// it was stopped).
+pub enum Copied {
+    Progress(Attempt, u64),
+    Done(Attempt, Result<PathAttachment, Option<Failed>>),
+}
+
+/// An upload that didn't reach the server, and why.
+pub struct Failed {
+    pub error: String,
+}
+
+/// Object-safe host boundary for attaching files from disk, running/polling/cancelling remote
+/// uploads, the upload progress toast, and the system file picker.
+pub trait AttachmentsHost: opencode_kernel::AppFeedback {
+    /// Read-only projection of the window's [`Attach`] state (must not dirty `Tracked` cells).
+    fn attach_ref(&self) -> AttachRef<'_>;
+    /// Mutable projection of the window's [`Attach`] state.
+    fn attach_mut(&mut self) -> AttachMut<'_>;
+
+    /// Directory of the active session or draft where uploads and file pickers open.
+    fn composer_directory(&self) -> String;
+    /// Active draft key so remote uploads land in the draft they started from.
+    fn draft_key(&self) -> Option<String> {
+        None
+    }
+    /// Live OpenCode server connection, when connected (remote servers trigger uploads).
+    fn live_server(&self) -> Option<Server> {
+        None
+    }
+
+    /// What the selected model reads natively besides text (images, PDFs; `attachments.ts:75`).
+    fn attachment_input(&self) -> session_view::pickers::AttachmentInput {
+        session_view::pickers::AttachmentInput { image: true, pdf: true }
+    }
+    /// Notifies the host that the draft changed (for example, ending prompt-history recall).
+    fn on_draft_edited(&mut self) {}
+    /// Ensures the persistent upload progress toast is visible in the toast stack.
+    fn on_uploads_shown(&mut self) {}
+    /// Lands a completed remote upload in `draft` (or the shown composer when it matches).
+    fn land_upload(&mut self, draft: Option<&str>, attachment: PathAttachment) {
+        let _ = draft;
+        if !self.attach_mut().add_path(attachment) {
+            self.toast_say(opencode_i18n::t!("prompt.toast.attachmentDuplicate.title").into(), String::new());
+        }
+    }
+
+    /// Whether picking a file from the dialog should focus the composer.
+    fn auto_focus_composer(&self, tx: &Tx) -> bool {
+        !session_view::style::touch_controls() || tx.by_keys()
+    }
+    /// Moves keyboard focus into the composer editor.
+    fn focus_composer(&mut self) {}
+}
+
+/// Builds the system file picker options for attaching a file to the composer.
+pub fn pick_attachment_options(host: &dyn AttachmentsHost) -> rune::FileDialogOptions {
+    rune::FileDialogOptions {
+        title: opencode_i18n::t!("rune.attach.pickerTitle").into(),
+        directory: Some(host.composer_directory().into()),
+        ..Default::default()
+    }
+}
+
+/// Handles the result of the system file picker opened by [`pick_attachment`].
+pub fn handle_picked_attachment(host: &mut dyn AttachmentsHost, result: Result<Option<PathBuf>, String>, tx: &mut Tx) {
+    match result {
+        Ok(Some(path)) => {
+            tx.animated();
+            tx.follow_edge();
+            attach_path(host, &path);
+            if host.auto_focus_composer(tx) {
+                host.focus_composer();
+            }
+        }
+        Ok(None) => {}
+        Err(e) => host.toast_fail(opencode_i18n::t!("rune.status.filePickerFailed").into(), e),
+    }
+}
+
+/// ⌘U and the + menu's first item: the system's file picker, then the file.
+pub fn pick_attachment<H: AttachmentsHost + 'static>(host: &mut H, tx: &mut Tx) {
+    let options = pick_attachment_options(host);
+    tx.open_file(options, |s: &mut H, result, tx: &mut Tx| {
+        handle_picked_attachment(s, result.map_err(|e| e.to_string()), tx);
+    });
+}
