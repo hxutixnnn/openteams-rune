@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex, mpsc::{Receiver, Sender, TryRecvError, channel}};
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
-use rune::{Anim, AppSpec, Chrome, Color, Cursor, Cx, El, Icon, Key, KeyEvent, MotionIntent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SpringPair, SurfaceFit, TextEdit, TextStyle, Transition, Tx, WindowSpec, col, el, icon, oklch, row, text};
-use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, TabTearOut, TearOutSpec, Toolbar};
+use rune::{Anim, AppSpec, Chrome, Color, Cursor, Cx, El, Icon, Key, KeyEvent, MotionIntent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SpringPair, SurfaceFit, TextEdit, TextStyle, Transition, Tx, col, el, icon, oklch, row, text};
+use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, Toolbar};
 use rune_theme_opencode::icons as ic;
 use rune_kit::{Button, ControlSize, CopyButton, ImageZoom, Kit, Markdown, MarkdownStyle, Menu, MenuItem, Preview, ScrollBar, ScrollBarStyle, Spinner, TextInput, context_menu};
 
@@ -237,15 +237,6 @@ struct State {
     collapsed_sections: HashSet<String>,
     chat_menu: Option<(String, PointerPress)>,
     avatar_scan: Option<u64>,
-    search_server: bool,
-    server_hits: Vec<domain::SearchHit>,
-    server_loading: bool,
-    server_error: String,
-    server_query_done: String,
-    search_last_text: String,
-    search_changed_at: Instant,
-    search_tx: Sender<SearchMsg>,
-    search_rx: Receiver<SearchMsg>,
     pinned_chats: HashSet<String>,
     chat_order: Vec<String>,
     tab_drag: TabDragState,
@@ -253,8 +244,6 @@ struct State {
     notif_seeded: bool,
     notif_seeded_at_ms: i64,
     notifications_enabled: bool,
-    secondary: bool,
-    badge_value: Option<String>,
     composer_edit: TextEdit,
     editing_id: Option<String>,
     replying_to: Option<Message>,
@@ -378,7 +367,6 @@ fn init() -> State {
     let (media_tx, media_rx) = channel();
     let (shared_tx, shared_rx) = channel();
     let (hierarchy_tx, hierarchy_rx) = channel();
-    let (search_tx, search_rx) = channel();
     let (write_tx, write_rx) = channel();
     State {
         screen: if signed_in { Screen::Main } else { Screen::Welcome },
@@ -443,15 +431,6 @@ fn init() -> State {
         collapsed_sections: prefs.collapsed_sections.iter().cloned().collect(),
         chat_menu: None,
         avatar_scan: None,
-        search_server: false,
-        server_hits: Vec::new(),
-        server_loading: false,
-        server_error: String::new(),
-        server_query_done: String::new(),
-        search_last_text: String::new(),
-        search_changed_at: Instant::now(),
-        search_tx,
-        search_rx,
         pinned_chats: prefs.pinned_chats.iter().cloned().collect(),
         chat_order: prefs.chat_order.clone(),
         tab_drag: TabDragState::new(),
@@ -459,8 +438,6 @@ fn init() -> State {
         notif_seeded: false,
         notif_seeded_at_ms: 0,
         notifications_enabled: prefs.notifications_enabled,
-        secondary: false,
-        badge_value: None,
         composer_edit: TextEdit::new(""),
         editing_id: None,
         replying_to: None,
@@ -508,8 +485,6 @@ fn disconnect(s: &mut State) {
     s.viewing = None;
     s.notif_seen.clear();
     s.notif_seeded = false;
-    notify::set_badge(None);
-    s.badge_value = None;
     s.selected = None;
     s.needs_fetch = false;
     s.screen = Screen::Welcome;
@@ -2306,12 +2281,6 @@ fn move_selection_unseen(s: &mut State, delta: i32) {
     }
 }
 
-fn toggle_pin_chat(s: &mut State, id: &str, _tx: &mut Tx) {
-    if !s.pinned_chats.remove(id) {
-        s.pinned_chats.insert(id.to_string());
-    }
-}
-
 fn open_inspector_tab(s: &mut State, tab: InspectorTab) {
     if !s.inspector_tabs.contains(&tab) {
         s.inspector_tabs.push(tab);
@@ -2384,38 +2353,6 @@ fn reorder_chat_tab(s: &mut State, r: TabReorder, _tx: &mut Tx) {
     s.chat_order = flat.into_iter().chain(rest).collect();
 }
 
-thread_local! {
-    static TORN_CHAT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-}
-
-fn init_torn() -> State {
-    let mut st = init();
-    if let Some(id) = TORN_CHAT.with(|c| c.borrow_mut().take()) {
-        st.selected = Some(id);
-        st.sidebar.set_open(false);
-        st.secondary = true;
-        st.needs_fetch = true;
-    }
-    st
-}
-
-fn tear_out_chat(s: &mut State, t: TabTearOut, _tx: &mut Tx) {
-    let Some(chat) = s.chats.iter().find(|c| c.id == t.id).cloned() else { return };
-    TORN_CHAT.with(|c| *c.borrow_mut() = Some(chat.id.clone()));
-    let spec = WindowSpec::new(
-        format!("chat-{}", chat.id),
-        AppSpec {
-            fonts: rune_theme_opencode::FONTS,
-            families: rune_theme_opencode::FAMILIES,
-            on_key: Some(on_key),
-            scenes: SCENES,
-            poll: Some(poll),
-            ..AppSpec::new("OpenTeams", (900.0, 700.0), init_torn, view)
-        },
-    );
-    let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
-    let _ = rune::open_window(spec.chrome(chrome));
-}
 
 fn palette_commands(s: &State) -> Vec<(&'static str, String)> {
     vec![
@@ -2665,7 +2602,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             let menu_id = c.id.clone();
             let mut item = TabItem::new(c.id.clone(), c.title.clone())
                 .closable(false)
-                .pinned(s.pinned_chats.contains(&c.id))
                 .avatar(chat_avatar_el(c, &s.own_id, &s.own_name, 16.0, k, &s.images))
                 .decorate(move |el, _| {
                     el.on_secondary_press(move |st: &mut State, ev: PointerPress, _tx: &mut Tx| {
@@ -2710,11 +2646,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             item
         }))
         .drag_state(&s.tab_drag, |s: &mut State| &mut s.tab_drag)
-        .tear_out(Some(TearOutSpec { detach_distance: 48.0, reattach_distance: 24.0, lone: false }))
         .on_select(|st: &mut State, id, _tx| select_chat(st, id))
         .on_reorder(reorder_chat_tab)
-        .on_tear_out(tear_out_chat)
-        .on_double_click(toggle_pin_chat)
         .build(k)
         .key("chat-list")
         .w_full()
@@ -2771,25 +2704,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 MenuItem::new(if is_archived { "Unarchive" } else { "Archive" })
                     .key("chat-menu-archive")
                     .on_select(move |st: &mut State| set_archived(st, &arch_id, !is_archived)),
-            );
-            let tear_id = menu_chat.id.clone();
-            chat_tab_menu = chat_tab_menu.item(
-                MenuItem::new("Open in new window")
-                    .key("chat-menu-tear-out")
-                    .on_select_tx(move |st: &mut State, tx: &mut Tx| {
-                        st.chat_menu = None;
-                        tear_out_chat(
-                            st,
-                            TabTearOut {
-                                id: tear_id.clone(),
-                                index: 0,
-                                offset: [0.0, 0.0],
-                                window_point: None,
-                                screen_point: None,
-                            },
-                            tx,
-                        );
-                    }),
             );
         }
     }
@@ -3130,84 +3044,32 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 let q = s.inspect_edit.text.trim().to_lowercase();
                 search_field = Some(
                     TextInput::new(&s.inspect_edit)
-                        .placeholder(if s.search_server { "Search all chats" } else { "Search downloads" })
+                        .placeholder("Search this chat")
                         .on_edit(|st: &mut State| &mut st.inspect_edit)
                         .build(k)
                         .key("inspect-search")
                         .w_full(),
                 );
-                let mut mode_row = row().key("search-mode").gap(6.0).w_full();
-                mode_row = mode_row.child(filter_pill("This chat", !s.search_server, &t, |st: &mut State| {
-                    st.search_server = false;
+                let hits: Vec<&Message> = selected_messages
+                    .iter()
+                    .filter(|m| {
+                        q.is_empty()
+                            || html::plain_text(&m.html).to_lowercase().contains(&q)
+                            || m.sender_name.to_lowercase().contains(&q)
+                    })
+                    .collect();
+                body = body.children(hits.iter().map(|m| {
+                    col()
+                        .key(format!("hit-{}", m.id))
+                        .gap(1.0)
+                        .child(text(m.sender_name.clone()).font(type_::BODY).color(t.text).truncate())
+                        .child(
+                            text(html::one_line(&html::plain_text(&m.html)))
+                                .font(type_::BODY)
+                                .color(t.text_secondary)
+                                .truncate(),
+                        )
                 }));
-                mode_row = mode_row.child(filter_pill("Everywhere", s.search_server, &t, |st: &mut State| {
-                    st.search_server = true;
-                    st.server_query_done.clear();
-                    st.server_hits.clear();
-                    st.server_error.clear();
-                }));
-                body = body.child(mode_row);
-                if s.search_server {
-                    if s.server_loading {
-                        body = body.child(
-                            row()
-                                .gap(8.0)
-                                .center_y()
-                                .child(Spinner::new().build(k))
-                                .child(text("Searching…").font(type_::BODY).color(t.text_secondary)),
-                        );
-                    } else if !s.server_error.is_empty() {
-                        body = body.child(text(s.server_error.clone()).font(type_::BODY).color(t.text_secondary));
-                    } else if s.server_hits.is_empty() {
-                        body = body.child(text("No results on the server.").font(type_::BODY).color(t.text_secondary));
-                    } else {
-                        body = body.children(s.server_hits.iter().map(|h| {
-                            let title = s
-                                .chats
-                                .iter()
-                                .find(|c| c.id == h.chat_id)
-                                .map(|c| c.title.clone())
-                                .filter(|x| !x.is_empty())
-                                .unwrap_or_else(|| if h.chat_title.is_empty() { "Chat".to_string() } else { h.chat_title.clone() });
-                            let sub = format!("{} · {}", h.sender_name, fmt_ts(&h.sent_at));
-                            let target = h.chat_id.clone();
-                            col()
-                                .key(format!("sh-{}", h.id))
-                                .gap(1.0)
-                                .child(text(title).font(type_::BODY).color(t.text).truncate())
-                                .child(text(sub).font(type_::BODY).color(t.text_secondary).truncate())
-                                .child(text(html::one_line(&h.snippet)).font(type_::BODY).color(t.text_secondary).truncate())
-                                .on_press(move |st: &mut State| {
-                                    if !target.is_empty() {
-                                        st.selected = Some(target.clone());
-                                        st.screen = Screen::Main;
-                                        st.needs_fetch = true;
-                                    }
-                                })
-                        }));
-                    }
-                } else {
-                    let hits: Vec<&Message> = selected_messages
-                        .iter()
-                        .filter(|m| {
-                            q.is_empty()
-                                || html::plain_text(&m.html).to_lowercase().contains(&q)
-                                || m.sender_name.to_lowercase().contains(&q)
-                        })
-                        .collect();
-                    body = body.children(hits.iter().map(|m| {
-                        col()
-                            .key(format!("hit-{}", m.id))
-                            .gap(1.0)
-                            .child(text(m.sender_name.clone()).font(type_::BODY).color(t.text).truncate())
-                            .child(
-                                text(html::one_line(&html::plain_text(&m.html)))
-                                    .font(type_::BODY)
-                                    .color(t.text_secondary)
-                                    .truncate(),
-                            )
-                    }));
-                }
             }
             Some(InspectorTab::Shared) => {
                 let pills: Vec<(&str, SharedTab)> = vec![
@@ -4201,18 +4063,6 @@ enum HierarchyMsg {
     Session(Box<Session>),
 }
 
-enum SearchMsg {
-    Loaded {
-        query: String,
-        hits: Vec<domain::SearchHit>,
-    },
-    Failed {
-        query: String,
-        error: String,
-    },
-    Session(Box<Session>),
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum WriteTag {
     Send,
@@ -4355,8 +4205,6 @@ fn spawn_fetch(s: &mut State) {
 fn apply_signin(s: &mut State, session: Session) {
     s.notif_seen.clear();
     s.notif_seeded = false;
-    notify::set_badge(None);
-    s.badge_value = None;
     match keychain::save_session(&session) {
         Ok(()) => {}
         Err(e) => s.status = format!("Signed in, but Keychain save failed: {e}"),
@@ -4509,44 +4357,6 @@ fn shared_worker(chat_id: String, session: Option<Session>, tx: Sender<SharedMsg
     }
 }
 
-fn search_worker(query: String, session: Option<Session>, tx: Sender<SearchMsg>) {
-    let fail = |tx: &Sender<SearchMsg>, error: String| {
-        let _ = tx.send(SearchMsg::Failed { query: query.clone(), error });
-    };
-    let Some(sess0) = session else {
-        fail(&tx, "Not signed in".to_string());
-        return;
-    };
-    let Ok(mut sess) = renew_if_stale(&sess0) else {
-        fail(&tx, "Session renewal failed".to_string());
-        return;
-    };
-    if sess.search_token != sess0.search_token {
-        let _ = tx.send(SearchMsg::Session(Box::new(sess.clone())));
-    }
-    match client::search_messages(&sess, &query) {
-        Ok(hits) => {
-            let _ = tx.send(SearchMsg::Loaded { query, hits });
-        }
-        Err(e) if e.contains("401") || e.contains("403") => {
-            match client::renew_session(&sess) {
-                Ok(r) => {
-                    let _ = keychain::save_session(&r);
-                    let _ = tx.send(SearchMsg::Session(Box::new(r.clone())));
-                    sess = r;
-                    match client::search_messages(&sess, &query) {
-                        Ok(hits) => {
-                            let _ = tx.send(SearchMsg::Loaded { query, hits });
-                        }
-                        Err(e2) => fail(&tx, e2),
-                    }
-                }
-                Err(re) => fail(&tx, format!("{e}; renewal: {re}")),
-            }
-        }
-        Err(e) => fail(&tx, e),
-    }
-}
 
 fn hierarchy_worker(session: Option<Session>, tx: Sender<HierarchyMsg>) {
     let Some(sess0) = session else {
@@ -4736,15 +4546,6 @@ fn toggle_notifications(s: &mut State) {
 }
 
 fn update_notifications(s: &mut State) {
-    if s.secondary {
-        return;
-    }
-    let total: u32 = s.chats.iter().filter(|c| !c.muted).map(|c| c.unread_count).sum();
-    let label = if total == 0 { None } else { Some(total.to_string()) };
-    if s.badge_value != label {
-        notify::set_badge(label.as_deref());
-        s.badge_value = label;
-    }
     let was_seeded = s.notif_seeded;
     let mut posts: Vec<(String, String, String)> = Vec::new();
     for chat in s.chats.clone() {
@@ -5243,54 +5044,6 @@ fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
             Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
         }
     }
-    loop {
-        match s.search_rx.try_recv() {
-            Ok(SearchMsg::Loaded { query, hits }) => {
-                if query == s.server_query_done {
-                    s.server_hits = hits;
-                    s.server_error.clear();
-                }
-                s.server_loading = false;
-                changed = true;
-            }
-            Ok(SearchMsg::Failed { query, error }) => {
-                if query == s.server_query_done {
-                    s.server_error = error;
-                }
-                s.server_loading = false;
-                changed = true;
-            }
-            Ok(SearchMsg::Session(sess)) => {
-                if let Some(cur) = &mut s.session {
-                    *cur = *sess;
-                }
-            }
-            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
-        }
-    }
-    {
-        let q = s.inspect_edit.text.trim().to_string();
-        if q != s.search_last_text {
-            s.search_last_text = q.clone();
-            s.search_changed_at = Instant::now();
-        }
-        if s.tab == InspectorTab::Search
-            && s.search_server
-            && q.chars().count() >= 3
-            && !s.server_loading
-            && q != s.server_query_done
-            && s.search_changed_at.elapsed() >= Duration::from_millis(700)
-        {
-            s.server_loading = true;
-            s.server_error.clear();
-            s.server_query_done = q.clone();
-            let tx = s.search_tx.clone();
-            let session = s.session.clone();
-            std::thread::spawn(move || search_worker(q, session, tx));
-            changed = true;
-        }
-    }
-
     let cur_prefs = current_prefs(s);
     if cur_prefs != s.prefs_saved {
         let _ = s.cache.save_prefs(&cur_prefs);

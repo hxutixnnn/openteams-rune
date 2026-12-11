@@ -1,7 +1,5 @@
 #[cfg(target_os = "macos")]
 mod mac {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::NSApplication;
     use objc2_foundation::{NSError, NSString};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound,
@@ -33,18 +31,6 @@ mod mac {
         center.addNotificationRequest_withCompletionHandler(&req, None);
     }
 
-    pub fn set_badge(label: Option<&str>) {
-        let Some(mtm) = MainThreadMarker::new() else { return };
-        let app = NSApplication::sharedApplication(mtm);
-        let tile = app.dockTile();
-        match label {
-            Some(text) => {
-                let ns = NSString::from_str(text);
-                tile.setBadgeLabel(Some(&ns));
-            }
-            None => tile.setBadgeLabel(None),
-        }
-    }
 }
 
 pub fn request_authorization() {
@@ -59,9 +45,3 @@ pub fn post(title: &str, body: &str, thread: &str, identifier: &str) {
     let _ = (title, body, thread, identifier);
 }
 
-pub fn set_badge(label: Option<&str>) {
-    #[cfg(target_os = "macos")]
-    mac::set_badge(label);
-    #[cfg(not(target_os = "macos"))]
-    let _ = label;
-}

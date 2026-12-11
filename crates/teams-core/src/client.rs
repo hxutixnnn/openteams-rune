@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::domain::{ChannelRef, Chat, Folder, Message, Person, Reaction, SearchHit, Session, SharedItem, TeamSection};
+use crate::domain::{ChannelRef, Chat, Folder, Message, Person, Reaction, Session, SharedItem, TeamSection};
 
 pub trait TeamsRead {
     fn chats(&self, continuation: Option<&str>) -> Result<(Vec<Chat>, Option<String>), String>;
@@ -935,132 +935,6 @@ fn search_correlation() -> String {
     let pid = std::process::id() as u128;
     let mixed = nanos ^ (pid.wrapping_mul(0x9e3779b97f4a7c15));
     format!("{mixed:032x}")
-}
-
-pub fn search_messages(session: &Session, query: &str) -> Result<Vec<SearchHit>, String> {
-    if session.search_token.is_empty() {
-        return Err("no search token".to_string());
-    }
-    let phrase = query.replace('\\', "\\\\").replace('"', "\\\"");
-    let corr = search_correlation();
-    let sessid = search_correlation();
-    let body = serde_json::json!({
-        "entityRequests": [{
-            "entityType": "Message",
-            "contentSources": ["Teams"],
-            "fields": [
-                "Extension_SkypeSpaces_ConversationPost_Extension_FromSkypeInternalId_String",
-                "Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String",
-                "Extension_SkypeSpaces_ConversationPost_Extension_SkypeGroupId_String",
-                "Extension_SkypeSpaces_ConversationPost_Extension_SenderTenantId_String"
-            ],
-            "propertySet": "Optimized",
-            "query": {
-                "queryString": format!("\"{phrase}\" AND NOT (isClientSoftDeleted:TRUE)"),
-                "displayQueryString": query
-            },
-            "from": 0,
-            "size": 25
-        }],
-        "QueryAlterationOptions": {
-            "EnableAlteration": true,
-            "EnableSuggestion": true,
-            "SupportedRecourseDisplayTypes": ["Suggestion"]
-        },
-        "cvid": sessid,
-        "logicalId": corr,
-        "scenario": {
-            "Dimensions": [
-                {"DimensionName": "QueryType", "DimensionValue": "Messages"},
-                {"DimensionName": "FormFactor", "DimensionValue": "TeamsChat.macOS.reactSearch"}
-            ],
-            "Name": "powerbar"
-        }
-    });
-    let anchor = format!("OID:{}@{}", session.account_id, session.tenant_id);
-    let agent = ureq::Agent::new_with_defaults();
-    let mut resp = agent
-        .post("https://substrate.office.com/searchservice/api/v2/query")
-        .header("Authorization", format!("Bearer {}", session.search_token))
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/json")
-        .header("X-Client-Flights", "SearchV2Flight,SubstrateSearchFanoutFlight,lutmsearchmsg,TMSParseRefiningQueries")
-        .header("x-anchormailbox", &anchor)
-        .header("X-RoutingParameter-SessionKey", &anchor)
-        .header("client-request-id", &corr)
-        .header("client-session-id", &sessid)
-        .header("x-ms-request-id", &corr)
-        .header("x-ms-session-id", &sessid)
-        .header("X-CafeLatencyHeaderEnabled", "1")
-        .send_json(body)
-        .map_err(|e| match e {
-            ureq::Error::StatusCode(code) => format!("search HTTP {code}"),
-            other => other.to_string(),
-        })?;
-    let v: Value = resp
-        .body_mut()
-        .with_config()
-        .limit(5_000_000)
-        .read_json()
-        .map_err(|e| e.to_string())?;
-    let pick = |obj: &Value, key: &str| -> String {
-        match obj.get(key) {
-            Some(Value::String(x)) => x.clone(),
-            Some(Value::Number(n)) => n.to_string(),
-            _ => String::new(),
-        }
-    };
-    let mut out: Vec<SearchHit> = Vec::new();
-    if let Some(sets) = v.get("EntitySets").and_then(|x| x.as_array()) {
-        for set in sets {
-            if let Some(result_sets) = set.get("ResultSets").and_then(|x| x.as_array()) {
-                for rs in result_sets {
-                    if let Some(results) = rs.get("Results").and_then(|x| x.as_array()) {
-                        for hit in results {
-                            let Some(source) = hit.get("Source").or_else(|| hit.get("S")) else { continue };
-                            let id = {
-                                let h = pick(hit, "Id");
-                                if h.is_empty() { pick(source, "InternetMessageId") } else { h }
-                            };
-                            if id.is_empty() || out.iter().any(|h| h.id == id) {
-                                continue;
-                            }
-                            let conv = pick(source, "ClientThreadId");
-                            let conv = if conv.is_empty() { pick(source, "ClientConversationId") } else { conv };
-                            let chat_id = conv.split(";messageid=").next().unwrap_or("").to_string();
-                            let raw_preview = pick(source, "Preview");
-                            let raw_preview = if raw_preview.is_empty() {
-                                pick(hit, "HitHighlightedSummary")
-                            } else {
-                                raw_preview
-                            };
-                            let cleaned = raw_preview.replace('\u{e000}', "").replace('\u{e001}', "");
-                            let snippet = crate::html::one_line(&crate::html::plain_text(&cleaned));
-                            let sender_name = source
-                                .get("Sender")
-                                .and_then(|x| x.get("EmailAddress"))
-                                .and_then(|x| s(x, "Name"))
-                                .or_else(|| source.get("From").and_then(|x| x.get("EmailAddress")).and_then(|x| s(x, "Name")))
-                                .unwrap_or_default();
-                            let chat_title = {
-                                let t = pick(source, "ConversationTopic");
-                                if t.is_empty() { pick(source, "Subject") } else { t }
-                            };
-                            out.push(SearchHit {
-                                id,
-                                chat_id,
-                                sender_name,
-                                snippet,
-                                sent_at: pick(source, "DateTimeSent"),
-                                chat_title,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Ok(out)
 }
 
 pub struct ReplyQuote {

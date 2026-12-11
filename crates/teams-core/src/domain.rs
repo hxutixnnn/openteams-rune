@@ -97,15 +97,6 @@ pub struct TeamSection {
     pub channels: Vec<ChannelRef>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SearchHit {
-    pub id: String,
-    pub chat_id: String,
-    pub sender_name: String,
-    pub snippet: String,
-    pub sent_at: String,
-    pub chat_title: String,
-}
 
 /// A signed-in Teams session, as handed off from the web sign-in page.
 /// Stored as JSON in this app's own macOS Keychain item (unit 4).

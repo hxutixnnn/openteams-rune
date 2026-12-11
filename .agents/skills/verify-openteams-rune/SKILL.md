@@ -64,7 +64,7 @@ Scene selection rules.
 - `no-panel` proves the same layout with the inspector closed.
 - `signed-out` proves the welcome step. `settings`, `signin`, and `signin-timeout` prove their static screens.
 - `signin-done` is layout-only evidence. Its fixture session can spawn a doomed fetch at a fixture host. Do not use it as proof of a successful load.
-- No scene proves typing, sending, double-click pin, drag reorder, tear-out, hover actions, or notification display. Those need a headed GUI pass, which is out of scope here. Report them as not verified.
+- No scene proves typing, sending, row-menu pin, drag reorder, hover actions, or notification display. Those need a headed GUI pass, which is out of scope here. Report them as not verified.
 
 ## Evidence
 
