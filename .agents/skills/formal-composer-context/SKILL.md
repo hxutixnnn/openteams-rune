@@ -47,12 +47,12 @@ Logs and counterexample traces land in `target/verify-artifacts/formal/`.
 
 ## Findings at the sync commit
 
-Sync commit: `c7c910c`. Last confirmed against code: 2026-12-11, at that commit, with `run.sh all` exiting 0 under the semantics above.
+Sync commit: `4d9633c`. Last confirmed against code: 2026-12-11, at that commit, with `run.sh all` exiting 0 under the semantics above.
 
-- **P1 FAIL.** Counterexample in code words: type a draft in chat A, click chat B in the sidebar, press Enter. The model spawns a send to B carrying A's draft, and A's reply quote if one was set. In code: `on_select` at `src/main.rs:1575` changes `selected` without touching `composer_edit`, `editing_id`, or `replying_to`, and `submit_composer` at `src/main.rs:3233` sends to the currently selected chat.
-- **P2 FAIL.** Counterexample: choose Edit on your own message in chat A, click chat B, press Save. The edit lookup runs against B's messages, finds nothing, and returns with no status and no error. In code: `submit_composer` at `src/main.rs:3247` looks the editing id up in the selected chat and silently returns at line 3252 when absent.
-- **P3 FAIL.** Counterexample: type in chat A, press Enter, type more in chat A while the send is in flight, then the send completes. Completion clears the whole composer, deleting the newer text. In code: the `WriteMsg::Done` drain at `src/main.rs:3445` unconditionally resets `composer_edit`, `editing_id`, and `replying_to` for Send and Edit completions, with no check for what was typed since.
-- **P4 PASS.** TLC explored 19,237 states with no second spawn. The guard is `spawn_write` returning early while `write_inflight` at `src/main.rs:3221`, backed by the same check in `submit_composer` at line 3234. The broken variant removes that guard in the model and TLC catches a double spawn in 5 steps. That is the able-to-fail proof for this property.
+- **P1 FAIL.** Counterexample in code words: type a draft in chat A, click chat B in the sidebar, press Enter. The model spawns a send to B carrying A's draft, and A's reply quote if one was set. In code: `on_select` at `src/main.rs:1614` changes `selected` without touching `composer_edit`, `editing_id`, or `replying_to`, and `submit_composer` at `src/main.rs:3272` sends to the currently selected chat.
+- **P2 FAIL.** Counterexample: choose Edit on your own message in chat A, click chat B, press Save. The edit lookup runs against B's messages, finds nothing, and returns with no status and no error. In code: `submit_composer` at `src/main.rs:3286` looks the editing id up in the selected chat and silently returns at line 3291 when absent.
+- **P3 FAIL.** Counterexample: type in chat A, press Enter, type more in chat A while the send is in flight, then the send completes. Completion clears the whole composer, deleting the newer text. In code: the `WriteMsg::Done` drain at `src/main.rs:3484` unconditionally resets `composer_edit`, `editing_id`, and `replying_to` for Send and Edit completions, with no check for what was typed since.
+- **P4 PASS.** TLC explored 19,237 states with no second spawn. The guard is `spawn_write` returning early while `write_inflight` at `src/main.rs:3260`, backed by the same check in `submit_composer` at line 3273. The broken variant removes that guard in the model and TLC catches a double spawn in 5 steps. That is the able-to-fail proof for this property.
 
 The fixed variant encodes the intended fix shape, for demonstration only. It clears composer context when the selected chat changes, and completion only clears a draft that is unchanged since the write started. It passes all four properties over its full state space, which shows the properties are satisfiable and the faithful failures come from the code shape, not from a vacuous model. Shipping that fix is product work for a separate, explicit request.
 
@@ -62,13 +62,13 @@ Model: `model/ComposerContext.tla`. Variants: `ComposerContextFixed.tla`, `Compo
 
 | Model action | Code it stands for | Location at sync commit |
 | :--- | :--- | :--- |
-| `Select(c)` | Chat tab selection handler. Changes selected chat, clears status, hover, scroll flag, and image viewing state only. | `src/main.rs:1575` `on_select` |
-| `Type` | Keystrokes mutating the single global composer text. Modelled as draft origin plus a version counter capped at 2. | `src/main.rs:2412` composer `TextInput` |
-| `StartEdit` | Hover Edit on an own message. Sets editing id, loads its text into the composer, clears reply. | `src/main.rs:836` in `msg_actions` |
-| `StartReply` | Hover Reply on any message. Sets the reply quote, clears editing. | `src/main.rs:829` in `msg_actions` |
-| `Submit` | Enter key or Send/Save button. Single-flight guard, empty and length checks, edit lookup in the selected chat, send to the selected chat. | `src/main.rs:3233` `submit_composer`, guard at `src/main.rs:3220` `spawn_write` |
-| `WriteDone` | Worker success drained in `poll`. Clears write-in-flight, and for Send or Edit clears composer, editing, and reply. | `src/main.rs:3445` |
-| `WriteFailed` | Worker failure drained in `poll`. Clears write-in-flight only, keeps composer context, sets status. | `src/main.rs:3456` |
+| `Select(c)` | Chat tab selection handler. Changes selected chat, clears status, hover, scroll flag, and image viewing state only. | `src/main.rs:1614` `on_select` |
+| `Type` | Keystrokes mutating the single global composer text. Modelled as draft origin plus a version counter capped at 2. | `src/main.rs:2451` composer `TextInput` |
+| `StartEdit` | Hover Edit on an own message. Sets editing id, loads its text into the composer, clears reply. | `src/main.rs:875` in `msg_actions` |
+| `StartReply` | Hover Reply on any message. Sets the reply quote, clears editing. | `src/main.rs:868` in `msg_actions` |
+| `Submit` | Enter key or Send/Save button. Single-flight guard, empty and length checks, edit lookup in the selected chat, send to the selected chat. | `src/main.rs:3272` `submit_composer`, guard at `src/main.rs:3259` `spawn_write` |
+| `WriteDone` | Worker success drained in `poll`. Clears write-in-flight, and for Send or Edit clears composer, editing, and reply. | `src/main.rs:3484` |
+| `WriteFailed` | Worker failure drained in `poll`. Clears write-in-flight only, keeps composer context, sets status. | `src/main.rs:3495` |
 
 State fields covered: `selected`, `composer_edit`, `editing_id`, `replying_to`, `write_inflight` in `State` at `src/main.rs:138`.
 
@@ -87,7 +87,7 @@ Verified means verified inside this bound, for this model. A pass is not a pass 
 
 A FAIL is a real bug when every step in the counterexample names a user action the UI actually allows, in an order the code permits. Check the step against the coverage table before reporting. Examples of modelling errors to reject and fix in the model instead: a step that requires typing with no composer visible, an edit started in a chat whose messages never loaded, or a completion drain for a write kind the code does not complete that way.
 
-A PASS is trustworthy only while the model still matches the mapped code. If a mapped function changed since the sync commit, check `git log c7c910c..HEAD -- src/main.rs` and read the diff around the coverage locations first. If the change alters any mapped action, the verification no longer describes the code until the model is updated. Say so plainly instead of quoting the old verdict.
+A PASS is trustworthy only while the model still matches the mapped code. If a mapped function changed since the sync commit, check `git log 4d9633c..HEAD -- src/main.rs` and read the diff around the coverage locations first. If the change alters any mapped action, the verification no longer describes the code until the model is updated. Say so plainly instead of quoting the old verdict.
 
 ## Updating this verification
 
