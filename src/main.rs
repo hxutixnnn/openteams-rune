@@ -1198,9 +1198,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         .child(text(s.account_label.clone()).font(type_::BODY).color(t.text_secondary).truncate());
     let selected_chat = s.selected.as_ref().and_then(|id| s.chats.iter().find(|c| &c.id == id));
-    let selected_messages: Vec<Message> = selected_chat
+    let mut selected_messages: Vec<Message> = selected_chat
         .map(|c| s.messages.get(&c.id).cloned().unwrap_or_default())
         .unwrap_or_default();
+    selected_messages.sort_by_key(|m| client::arrival_ms(&m.arrival).unwrap_or(0));
 
     let inspector: Option<El> = if s.screen == Screen::Main && selected_chat.is_some() {
         let chat = selected_chat.unwrap();
