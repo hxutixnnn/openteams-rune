@@ -127,6 +127,18 @@ assert_tree_contains() {
   done
 }
 
+assert_tree_not_contains() {
+  local tree_file="$1"
+  shift
+  local needle
+  for needle in "$@"; do
+    if grep -qF "$needle" "$tree_file"; then
+      echo "unexpected in tree: $needle" >&2
+      return 1
+    fi
+  done
+}
+
 assert_png_not_blank() {
   local png_file="$1"
   if [ ! -s "$png_file" ]; then
@@ -232,7 +244,7 @@ scenes() {
   seed_cache "$scratch/cache"
   local out_dir="$EVIDENCE_ROOT/scenes"
   local scene
-  for scene in signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview; do
+  for scene in signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview call; do
     render_scene "$scratch/cache" "$scene" "$out_dir"
     assert_png_not_blank "$out_dir/$scene.png"
     echo "scene ok: $scene"
@@ -242,6 +254,8 @@ scenes() {
   assert_tree_contains "$out_dir/settings.tree.json" "Settings"
   assert_tree_contains "$out_dir/images.tree.json" "Screenshots attached"
   assert_tree_contains "$out_dir/image-preview.tree.json" "Image" "Zoom in" "Zoom out" "Zoom to fit"
+  assert_tree_contains "$out_dir/call.tree.json" "Call started" "Call ended" "2h 29m" "Sam Sample" "Alex Example"
+  assert_tree_not_contains "$out_dir/call.tree.json" "orgid:fixture" "04000000FIXTURE" "fixture.invalid/call" "fixture-call-id" "wasGcpBotInvited"
   remove_current_scratch
   echo "scenes ok"
   echo "evidence: $out_dir"

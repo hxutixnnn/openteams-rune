@@ -520,11 +520,50 @@ fn fixture_images(s: &mut State, open: bool) {
     }
 }
 
+fn fixture_call(s: &mut State) {
+    fixture_persona(s);
+    let chat_id = "fixture-call".to_string();
+    s.chats = vec![Chat {
+        id: chat_id.clone(),
+        title: "Verify Team Chat".to_string(),
+        members: vec![
+            domain::Person { id: "fixture-oid".to_string(), name: "Alex Example".to_string() },
+            domain::Person { id: "sam".to_string(), name: "Sam Sample".to_string() },
+        ],
+        ..Default::default()
+    }];
+    s.folders.clear();
+    s.selected = Some(chat_id.clone());
+    let meeting = "<meetingDetails><meetingDetails><organizerUpn>sam@example.invalid</organizerUpn><meetingType>Scheduled</meetingType><startTime>12/11/2026 09:00:00</startTime><endTime>12/11/2026 09:30:00</endTime><iCalUid>04000000FIXTURE</iCalUid></meetingDetails></meetingDetails>";
+    let started = format!("<partlist alt=\"\"></partlist>{meeting}<callEventType>callStarted</callEventType><conversationStartTime>12/11/2026 08:59:23</conversationStartTime><conversationUrl>https://fixture.invalid/call</conversationUrl><callId>fixture-call-id</callId>");
+    let ended = format!("<ended/><partlist count=\"2\"><part identity=\"8:orgid:fixture-1\"><name>8:orgid:fixture-1</name><displayName>Sam Sample</displayName><duration>8972</duration></part><part identity=\"8:orgid:fixture-2\"><name>8:orgid:fixture-2</name><displayName>Alex Example</displayName><duration>8972</duration></part></partlist>{meeting}<callEventType>callEnded</callEventType><conversationStartTime>12/11/2026 08:59:23</conversationStartTime><conversationUrl>https://fixture.invalid/call</conversationUrl><callId>fixture-call-id</callId><wasGcpBotInvited>False</wasGcpBotInvited>");
+    s.messages.insert(
+        chat_id.clone(),
+        vec![
+            Message {
+                id: "fixture-call-started".to_string(),
+                chat_id: chat_id.clone(),
+                html: started,
+                arrival: "2026-12-11T09:00:00".to_string(),
+                ..Default::default()
+            },
+            Message {
+                id: "fixture-call-ended".to_string(),
+                chat_id: chat_id.clone(),
+                html: ended,
+                arrival: "2026-12-11T09:05:00".to_string(),
+                ..Default::default()
+            },
+        ],
+    );
+}
+
 static SCENES: &[(&str, fn(&mut State))] = &[
     ("signed-out", |_| {}),
     ("populated", fixture_persona),
     ("images", |s| fixture_images(s, false)),
     ("image-preview", |s| fixture_images(s, true)),
+    ("call", fixture_call),
     ("collapsed", |s| {
         fixture_persona(s);
         s.sidebar.set_open(false);

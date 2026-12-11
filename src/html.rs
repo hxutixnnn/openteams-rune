@@ -116,8 +116,120 @@ pub fn links(html: &str) -> Vec<crate::domain::Link> {
     out
 }
 
+fn tag_texts(html: &str, name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        let after = &rest[at + 1..];
+        if after.starts_with('/') {
+            rest = after;
+            continue;
+        }
+        let mut end = 0;
+        for (i, c) in after.char_indices() {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                end = i + c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if end == 0 {
+            rest = after;
+            continue;
+        }
+        let found = &after[..end];
+        let tail = &after[end..];
+        let Some(gt) = tail.find('>') else { break };
+        let inner = &tail[gt + 1..];
+        if found.eq_ignore_ascii_case(name) {
+            if tail[..gt].trim_end().ends_with('/') {
+                out.push(String::new());
+            } else {
+                let text_end = inner.find('<').unwrap_or(inner.len());
+                out.push(decode_entities(inner[..text_end].trim()));
+            }
+        }
+        rest = inner;
+    }
+    out
+}
+
+fn first_text(html: &str, name: &str) -> Option<String> {
+    tag_texts(html, name).into_iter().find(|t| !t.is_empty())
+}
+
+fn format_duration(secs: i64) -> String {
+    let s = secs.max(0);
+    let h = s / 3600;
+    let m = (s % 3600) / 60;
+    let sec = s % 60;
+    if h > 0 {
+        if m > 0 {
+            format!("{h}h {m}m")
+        } else {
+            format!("{h}h")
+        }
+    } else if m > 0 {
+        if sec > 0 {
+            format!("{m}m {sec}s")
+        } else {
+            format!("{m}m")
+        }
+    } else {
+        format!("{sec}s")
+    }
+}
+
+fn call_texts(html: &str) -> Option<Vec<String>> {
+    let event = first_text(html, "callEventType");
+    let ended_tag = !tag_texts(html, "ended").is_empty();
+    let lowered = event.as_deref().unwrap_or("").to_lowercase();
+    let (label, started, ended) = if lowered.contains("started") {
+        ("Call started", true, false)
+    } else if lowered.contains("ended") || (event.is_none() && ended_tag) {
+        ("Call ended", false, true)
+    } else if lowered.contains("missed") {
+        ("Missed call", false, false)
+    } else {
+        return None;
+    };
+    let mut title = label.to_string();
+    if ended {
+        if let Some(secs) = tag_texts(html, "duration").iter().filter_map(|t| t.parse::<i64>().ok()).max() {
+            title = format!("{} \u{00b7} {}", title, format_duration(secs));
+        }
+    }
+    let mut out = vec![title];
+    if started && first_text(html, "meetingType").is_some_and(|t| t.eq_ignore_ascii_case("Scheduled")) {
+        if let (Some(start), Some(end)) = (first_text(html, "startTime"), first_text(html, "endTime")) {
+            out.push(format!("Scheduled meeting \u{00b7} {start}\u{2013}{end}"));
+        }
+    }
+    let mut names: Vec<String> = Vec::new();
+    for name in tag_texts(html, "displayName") {
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if !names.is_empty() {
+        out.push(names.join(", "));
+    }
+    Some(out)
+}
+
+fn escape_text(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        escape_md(c, &mut out);
+    }
+    out
+}
+
 /// Plain text with tags stripped, for chat previews.
 pub fn plain_text(html: &str) -> String {
+    if let Some(texts) = call_texts(html) {
+        return texts.join("\n");
+    }
     let mut line = String::new();
     let mut blocks = Vec::new();
     let mut chars = html.chars().peekable();
@@ -153,6 +265,9 @@ pub fn one_line(text: &str) -> String {
 
 /// Parse message HTML into display blocks.
 pub fn blocks(html: &str) -> Vec<Block> {
+    if let Some(texts) = call_texts(html) {
+        return texts.iter().map(|t| Block::Para(escape_text(t))).collect();
+    }
     #[derive(PartialEq, Clone, Copy)]
     enum Mode {
         Para,
