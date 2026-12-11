@@ -27,10 +27,10 @@ use std::sync::{Arc, Mutex, mpsc::{Receiver, Sender, TryRecvError, channel}};
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
-use rune::{Anim, AppSpec, Chrome, Color, Cx, El, Key, KeyEvent, NativeView, Pixels, ScrollSpec, Shadow, Spring, SurfaceFit, TextEdit, TextStyle, Tx, WindowSpec, col, el, icon, oklch, row, text};
+use rune::{Anim, AppSpec, Chrome, Color, Cx, El, Key, KeyEvent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SurfaceFit, TextEdit, TextStyle, Tx, WindowSpec, col, el, icon, oklch, row, text};
 use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, TabTearOut, TearOutSpec, Toolbar};
 use rune_theme_opencode::icons as ic;
-use rune_kit::{Button, ControlSize, CopyButton, Kit, Markdown, ScrollBar, ScrollBarStyle, Spinner, TextInput};
+use rune_kit::{Button, ControlSize, CopyButton, Kit, Markdown, Menu, MenuItem, ScrollBar, ScrollBarStyle, Spinner, TextInput, context_menu};
 
 use client::TeamsRead;
 use domain::{Chat, Folder, Message, Session};
@@ -60,6 +60,38 @@ enum InspectorTab {
     People,
     Search,
     Shared,
+}
+
+impl InspectorTab {
+    const ALL: [InspectorTab; 3] = [InspectorTab::People, InspectorTab::Search, InspectorTab::Shared];
+
+    fn id(&self) -> &'static str {
+        match self {
+            InspectorTab::People => "people",
+            InspectorTab::Search => "search",
+            InspectorTab::Shared => "shared",
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            InspectorTab::People => "People",
+            InspectorTab::Search => "Search",
+            InspectorTab::Shared => "Shared",
+        }
+    }
+
+    fn icon(&self) -> &'static rune::Icon {
+        match self {
+            InspectorTab::People => &ic::BULLET_LIST,
+            InspectorTab::Search => &ic::MAGNIFYING_GLASS,
+            InspectorTab::Shared => &ic::OUTLINE_SHARE,
+        }
+    }
+
+    fn from_id(id: &str) -> Option<InspectorTab> {
+        InspectorTab::ALL.into_iter().find(|t| t.id() == id)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +127,10 @@ fn toggle_saved(s: &mut State) {
 struct State {
     screen: Screen,
     tab: InspectorTab,
+    inspector_tabs: Vec<InspectorTab>,
+    inspector_tab_drag: TabDragState,
+    inspector_menu: Option<(InspectorTab, PointerPress)>,
+    inspector_add_open: bool,
     chats: Vec<Chat>,
     folders: Vec<Folder>,
     messages: HashMap<String, Vec<Message>>,
@@ -212,6 +248,23 @@ fn init() -> State {
         inspector = inspector.with_width(prefs.inspector_width);
         inspector.set_open(prefs.inspector_open);
     }
+    let mut inspector_tabs: Vec<InspectorTab> = Vec::new();
+    match &prefs.inspector_tabs {
+        None => inspector_tabs.extend(InspectorTab::ALL),
+        Some(ids) => {
+            for id in ids {
+                if let Some(tab) = InspectorTab::from_id(id) {
+                    if !inspector_tabs.contains(&tab) {
+                        inspector_tabs.push(tab);
+                    }
+                }
+            }
+        }
+    }
+    let tab = InspectorTab::from_id(&prefs.inspector_tab)
+        .filter(|t| inspector_tabs.contains(t))
+        .or_else(|| inspector_tabs.first().copied())
+        .unwrap_or(InspectorTab::People);
     let prefs_saved = cache::PanePrefs {
         sidebar_width: sidebar.width(),
         sidebar_open: sidebar.is_open(),
@@ -221,6 +274,8 @@ fn init() -> State {
         closed_chats: prefs.closed_chats.clone(),
         chat_order: prefs.chat_order.clone(),
         notifications_enabled: prefs.notifications_enabled,
+        inspector_tabs: Some(inspector_tabs.iter().map(|t| t.id().to_string()).collect()),
+        inspector_tab: tab.id().to_string(),
     };
     let selected = chats.first().map(|c| c.id.clone());
     let signed_in = session.is_some();
@@ -242,7 +297,11 @@ fn init() -> State {
     let (write_tx, write_rx) = channel();
     State {
         screen: if signed_in { Screen::Main } else { Screen::Welcome },
-        tab: InspectorTab::People,
+        tab,
+        inspector_tabs,
+        inspector_tab_drag: TabDragState::new(),
+        inspector_menu: None,
+        inspector_add_open: false,
         chats,
         folders,
         messages,
@@ -337,6 +396,8 @@ fn disconnect(s: &mut State) {
     s.pinned_chats.clear();
     s.closed_chats.clear();
     s.chat_order.clear();
+    s.inspector_menu = None;
+    s.inspector_add_open = false;
     s.notif_seen.clear();
     s.notif_seeded = false;
     notify::set_badge(None);
@@ -562,6 +623,8 @@ fn current_prefs(s: &State) -> cache::PanePrefs {
         closed_chats,
         chat_order: s.chat_order.clone(),
         notifications_enabled: s.notifications_enabled,
+        inspector_tabs: Some(s.inspector_tabs.iter().map(|t| t.id().to_string()).collect()),
+        inspector_tab: s.tab.id().to_string(),
     }
 }
 
@@ -982,6 +1045,67 @@ fn toggle_pin_chat(s: &mut State, id: &str, _tx: &mut Tx) {
     }
 }
 
+fn open_inspector_tab(s: &mut State, tab: InspectorTab) {
+    if !s.inspector_tabs.contains(&tab) {
+        s.inspector_tabs.push(tab);
+    }
+    s.tab = tab;
+    s.inspector_menu = None;
+    s.inspector_add_open = false;
+}
+
+fn remove_inspector_tab(s: &mut State, tab: InspectorTab) {
+    let Some(idx) = s.inspector_tabs.iter().position(|t| *t == tab) else { return };
+    let was_active = s.tab == tab;
+    s.inspector_tabs.remove(idx);
+    if s.inspector_menu.map(|(t, _)| t) == Some(tab) {
+        s.inspector_menu = None;
+    }
+    if was_active {
+        s.tab = if idx > 0 {
+            s.inspector_tabs[idx - 1]
+        } else {
+            s.inspector_tabs.first().copied().unwrap_or(InspectorTab::People)
+        };
+    }
+    if s.inspector_tabs.is_empty() {
+        s.inspector.set_open(false);
+    }
+}
+
+fn close_inspector_tab(s: &mut State, id: &str, _tx: &mut Tx) {
+    if let Some(tab) = InspectorTab::from_id(id) {
+        remove_inspector_tab(s, tab);
+    }
+}
+
+fn close_other_inspector_tabs(s: &mut State, keep: InspectorTab) {
+    s.inspector_tabs.retain(|t| *t == keep);
+    s.tab = keep;
+    s.inspector_menu = None;
+}
+
+fn close_inspector_tabs_right(s: &mut State, keep: InspectorTab) {
+    if let Some(idx) = s.inspector_tabs.iter().position(|t| *t == keep) {
+        s.inspector_tabs.truncate(idx + 1);
+        if !s.inspector_tabs.contains(&s.tab) {
+            s.tab = keep;
+        }
+    }
+    s.inspector_menu = None;
+}
+
+fn reorder_inspector_tab(s: &mut State, r: TabReorder, _tx: &mut Tx) {
+    if r.from >= s.inspector_tabs.len() || r.to >= s.inspector_tabs.len() {
+        return;
+    }
+    if s.inspector_tabs.get(r.from).map(|t| t.id() != r.id.as_str()) == Some(true) {
+        return;
+    }
+    let moved = s.inspector_tabs.remove(r.from);
+    s.inspector_tabs.insert(r.to, moved);
+}
+
 fn reorder_chat_tab(s: &mut State, r: TabReorder, _tx: &mut Tx) {
     let mut flat: Vec<String> = sidebar_sections(s).into_iter().flat_map(|(_, ids)| ids).collect();
     if r.from >= flat.len() || r.to >= flat.len() || flat.get(r.from).map(|x| x != &r.id) == Some(true) {
@@ -1203,39 +1327,149 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .unwrap_or_default();
     selected_messages.sort_by_key(|m| client::arrival_ms(&m.arrival).unwrap_or(0));
 
+    let mut overlay: Vec<El> = Vec::new();
     let inspector: Option<El> = if s.screen == Screen::Main && selected_chat.is_some() {
         let chat = selected_chat.unwrap();
-        let active_tab_id = match s.tab {
-            InspectorTab::People => "people",
-            InspectorTab::Search => "search",
-            InspectorTab::Shared => "shared",
+        let add_trigger = el()
+            .key("inspector-add")
+            .size(28.0, 28.0)
+            .radius(6.0)
+            .center()
+            .hover(k.c.hover)
+            .press(k.c.pressed)
+            .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            .role("button")
+            .label("Add tab")
+            .help("Add tab")
+            .on_press(|st: &mut State, _tx: &mut Tx| {
+                st.inspector_add_open = !st.inspector_add_open;
+                st.inspector_menu = None;
+            })
+            .child(icon(&ic::PLUS, 16.0).color(k.c.icon_muted));
+        let closed_tabs: Vec<InspectorTab> = InspectorTab::ALL
+            .into_iter()
+            .filter(|t| !s.inspector_tabs.contains(t))
+            .collect();
+        let add_entries: Vec<InspectorTab> = if closed_tabs.is_empty() {
+            InspectorTab::ALL.to_vec()
+        } else {
+            closed_tabs
         };
+        let mut add_menu = Menu::new("inspector-add-menu")
+            .label("Add tab")
+            .trigger(add_trigger)
+            .open(s.inspector_add_open)
+            .min_width(160.0)
+            .on_close(|st: &mut State| st.inspector_add_open = false);
+        for tab in add_entries {
+            add_menu = add_menu.item(
+                MenuItem::new(tab.name())
+                    .key(format!("inspector-add-{}", tab.id()))
+                    .icon(tab.icon())
+                    .on_select(move |st: &mut State| open_inspector_tab(st, tab)),
+            );
+        }
+        let add_trigger = add_menu.build(k, &mut overlay);
+        let add_trigger = row()
+            .key("inspector-add-slot")
+            .w(52.0)
+            .h(28.0)
+            .center_y()
+            .child(add_trigger)
+            .child(el().key("inspector-add-toggle-gap").w(24.0).h(28.0));
+        let active_tab_id = if s.inspector_tabs.contains(&s.tab) { Some(s.tab.id()) } else { None };
         let tabs = TabStrip::new("inspector-tabs", TabOrientation::Horizontal)
             .label("Inspector")
             .fill(k.c.bg_base)
-            .overflow(TabOverflow::Scroll { fade_width: 16.0 })
-            .active(Some(active_tab_id))
-            .tabs(
-                [
-                    ("people", "People", &ic::BULLET_LIST),
-                    ("search", "Search", &ic::MAGNIFYING_GLASS),
-                    ("shared", "Shared", &ic::OUTLINE_SHARE),
-                ]
-                .iter()
-                .map(|(id, name, icon)| TabItem::new(*id, *name).icon(*icon).closable(false)),
-            )
-            .on_select(|st: &mut State, id, _tx| {
-                st.tab = match id {
-                    "search" => InspectorTab::Search,
-                    "shared" => InspectorTab::Shared,
-                    _ => InspectorTab::People,
-                };
+            .overflow(TabOverflow::ShrinkThenScroll {
+                min_width: 72.0,
+                max_width: 224.0,
+                pinned_width: 36.0,
+                fade_width: 24.0,
             })
+            .gap(6.0)
+            .trailing_action(add_trigger)
+            .trailing_width(52.0)
+            .viewport_width(Some((s.inspector.width() - 40.0).max(0.0)))
+            .active(active_tab_id)
+            .tabs(s.inspector_tabs.iter().map(|tab| {
+                let tab = *tab;
+                TabItem::new(tab.id(), tab.name())
+                    .icon(tab.icon())
+                    .marked(s.inspector_menu.map(|(t, _)| t == tab).unwrap_or(false))
+                    .decorate(move |el, _| {
+                        el.on_secondary_press(move |st: &mut State, ev: PointerPress, _tx: &mut Tx| {
+                            st.inspector_menu = Some((tab, ev));
+                            st.inspector_add_open = false;
+                        })
+                    })
+            }))
+            .drag_state(&s.inspector_tab_drag, |s: &mut State| &mut s.inspector_tab_drag)
+            .close_icon(&ic::XMARK_SMALL)
+            .on_select(|st: &mut State, id, _tx| {
+                if let Some(tab) = InspectorTab::from_id(id) {
+                    st.tab = tab;
+                }
+            })
+            .on_close(close_inspector_tab)
+            .on_reorder(reorder_inspector_tab)
             .build(k);
+        let mut tab_menu = context_menu("inspector-tab-menu", tabs, s.inspector_menu.map(|(_, p)| p))
+            .label("Inspector tab")
+            .min_width(160.0)
+            .on_close(|st: &mut State| st.inspector_menu = None);
+        if let Some((tab, _)) = s.inspector_menu {
+            let has_others = s.inspector_tabs.iter().any(|t| *t != tab);
+            let has_after = s
+                .inspector_tabs
+                .iter()
+                .position(|t| *t == tab)
+                .map(|idx| idx + 1 < s.inspector_tabs.len())
+                .unwrap_or(false);
+            tab_menu = tab_menu
+                .item(
+                    MenuItem::new("Close tab")
+                        .key("inspector-tab-close")
+                        .on_select(move |st: &mut State| remove_inspector_tab(st, tab)),
+                )
+                .item(
+                    MenuItem::new("Close other tabs")
+                        .key("inspector-tab-close-others")
+                        .disabled(!has_others)
+                        .on_select(move |st: &mut State| close_other_inspector_tabs(st, tab)),
+                )
+                .item(
+                    MenuItem::new("Close tabs to the right")
+                        .key("inspector-tab-close-right")
+                        .disabled(!has_after)
+                        .on_select(move |st: &mut State| close_inspector_tabs_right(st, tab)),
+                );
+        }
+        let tabs = tab_menu.build(k, &mut overlay);
         let mut body = col().key("inspector-body").w_full().gap(6.0);
         let mut search_field: Option<El> = None;
-        match s.tab {
-            InspectorTab::People => {
+        if s.inspector_tabs.is_empty() {
+            for tab in InspectorTab::ALL {
+                body = body.child(
+                    el()
+                        .key(format!("inspector-launch-{}", tab.id()))
+                        .w_full()
+                        .h(28.0)
+                        .px(8.0)
+                        .gap(8.0)
+                        .center_y()
+                        .radius(6.0)
+                        .hover(t.hover)
+                        .press(t.press)
+                        .child(icon(tab.icon(), 16.0).color(t.text_secondary))
+                        .child(text(tab.name().to_string()).font(ACTION_STYLE).color(t.text))
+                        .on_press(move |st: &mut State| open_inspector_tab(st, tab)),
+                );
+            }
+        }
+        let shown_tab = (!s.inspector_tabs.is_empty()).then_some(s.tab);
+        match shown_tab {
+            Some(InspectorTab::People) => {
                 body = if chat.members.is_empty() {
                     body.child(text("No member list loaded for this chat.").font(type_::BODY).color(t.text_secondary))
                 } else {
@@ -1248,7 +1482,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     )
                 };
             }
-            InspectorTab::Search => {
+            Some(InspectorTab::Search) => {
                 let q = s.inspect_edit.text.trim().to_lowercase();
                 search_field = Some(
                     TextInput::new(&s.inspect_edit)
@@ -1331,7 +1565,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     }));
                 }
             }
-            InspectorTab::Shared => {
+            Some(InspectorTab::Shared) => {
                 let pills: Vec<(&str, SharedTab)> = vec![
                     ("All", SharedTab::All),
                     ("Files", SharedTab::Files),
@@ -1465,6 +1699,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     };
                 }
             }
+            None => {}
         }
         let card = col()
             .key("inspector-card")
@@ -1480,7 +1715,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .h_full()
                     .min_h(0.0)
                     .gap(10.0)
-                    .px(16.0)
+                    .px(12.0)
                     .py(16.0)
                     .clip_rounded(10.0)
                     .child(tabs)
@@ -1926,12 +2161,18 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let split_el = split.build(k);
     match side_toggle {
-        Some(toggle) => el()
-            .key("shell-root")
-            .w_full()
-            .h_full()
-            .child(split_el)
-            .child(toggle.paint_order(1)),
+        Some(toggle) => {
+            let mut root = el()
+                .key("shell-root")
+                .w_full()
+                .h_full()
+                .child(split_el)
+                .child(toggle.paint_order(1));
+            if !overlay.is_empty() {
+                root = root.children(overlay);
+            }
+            root
+        }
         None => split_el,
     }
 }

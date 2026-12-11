@@ -74,6 +74,10 @@ pub struct PanePrefs {
     pub chat_order: Vec<String>,
     #[serde(default)]
     pub notifications_enabled: bool,
+    #[serde(default)]
+    pub inspector_tabs: Option<Vec<String>>,
+    #[serde(default)]
+    pub inspector_tab: String,
 }
 
 #[derive(Clone, Debug)]

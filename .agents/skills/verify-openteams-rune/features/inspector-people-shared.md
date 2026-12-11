@@ -10,6 +10,10 @@ The inspector lets a user see who is in the open chat, then find everything shar
 - `shared-media` derives a media strip from images in loaded messages.
 - `shared-filter` narrows the item list by keyword.
 - `shared-open` opens the chosen item URL in the default browser.
+- `tab-close` closes a panel tab from its close button or a middle click. Closing the active tab selects its left neighbour, else its right. Closing the last tab closes the inspector; reopening it shows People, Search, and Shared rows to open one again.
+- `tab-reorder` drags a tab along the strip to a new position. The order is remembered across restarts.
+- `tab-add` opens the closed facets from the `+` at the strip's end. If none are closed, it lists all three and picking one selects it.
+- `tab-menu` right-clicks a tab to close it, close the other tabs, or close the tabs to its right.
 
 ## How to get to it (user POV)
 
@@ -17,6 +21,7 @@ The inspector lets a user see who is in the open chat, then find everything shar
 - Choose the `Shared` tab, then choose `All`, `Files`, `Links`, or `Media`.
 - Type in the shared keyword filter to narrow the list.
 - Choose an item to open it. Choose `Command-Option-B` to hide or show the whole inspector.
+- Drag a panel tab to reorder it. Use its close button or middle-click to close it. Right-click it for the close menu. Use `+` at the strip's end to reopen a closed tab.
 
 ## Driving it with headless snapshots
 
@@ -30,6 +35,7 @@ Preconditions:
 - **Shared items from the server.** Fixture scenes have no session, so the server shared-items request never fires and no All, Files, or Links rows can render. Report `shared-items` as not verified. The seeded messages also contain no links, so the loaded-message fallback list is empty by construction.
 - **Media strip.** The seed contains no image messages, so the Media derivation has nothing to show. Report `shared-media` as not verified until the seed grows an image message with a cached image file.
 - **Keyword filter and open item.** No headless command types the filter or chooses a row. Report both as not verified.
+- **Tab close, reorder, add menu, and right-click menu.** The populated scene's tree contains the `People`, `Search`, and `Shared` tabs and the `Add tab` button, but no headless command clicks, middle-clicks, drags, or opens a menu. Report `tab-close`, `tab-reorder`, `tab-add`, and `tab-menu` as not verified until a GUI pass drives them.
 
 ## Gotchas
 
@@ -37,3 +43,4 @@ Preconditions:
 - Bots appear with the literal name `Bot` when the server gives no better name.
 - Shared files open in the default browser. There is no in-app file preview to verify.
 - Hiding the inspector with the `no-panel` scene proves the closed layout only. It does not prove the `Command-Option-B` toggle.
+- At the default 320pt pane width the tab titles fade and truncate, as OpenCode's do at its own 320pt minimum pane width. The full labels stay in the accessibility tree. Widening the pane shows them in full.
