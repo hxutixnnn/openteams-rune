@@ -13,6 +13,9 @@ Reading a conversation lets a user open the selected chat and see grouped messag
 - `reading-images` shows message images as bento tiles, one image at its own shape and several in a justified block with a hairline border.
 - `image-preview` opens a clicked tile in a full-window preview with a scrim and zoom bar, zoom and pan gestures, and arrow-key stepping through the chat's loaded images.
 - `reading-call` renders a Teams call record as a clean call line (started or ended, with duration and participant names), never as raw participant IDs, meeting IDs, or the internal call URL.
+- `reading-rhythm` spaces the timeline the OpenCode way: wide room around own bubbles and day dividers, tighter room inside a joined run of own bubbles.
+- `own-bubble-menu` offers Like, Reply, Copy message, Edit, and Delete for own messages from a small corner button shown on hover, with the message time under the bubble.
+- `composer-card` shows the message composer as a card with a multi-line editor and a square send button at its end, dimmed while there is nothing to send.
 
 ## How to get to it (user POV)
 
@@ -34,11 +37,12 @@ Preconditions:
 - **Jump to latest.** No headless command scrolls the timeline. Report `reading-jump` as not verified in this run. The seeded conversation is short, so the pill would not show even in a GUI pass.
 - **Images and preview render.** Render the `images` and `image-preview` scenes, which use a synthetic fixture chat with three decoded pictures. `verify.sh scenes` covers both. The `images` tree contains `Screenshots attached`; the `image-preview` tree contains `Image`, `Zoom in`, `Zoom out`, and `Zoom to fit`. Clicking a tile, zooming, panning, stepping with the arrow keys, and closing with Escape or the backdrop are gestures no headless command drives, so report them as not verified until a GUI pass.
 - **Call messages render clean.** Render the `call` scene, which uses synthetic call-started and call-ended records. `verify.sh scenes` covers it. The `call` tree contains `Call started`, `Call ended`, and `2h 29m`, and contains none of the fixture orgid, iCalUid, internal call URL, or call ID.
+- **Composer card renders.** Render the `composer` scene, which adds a fixture session so the composer shows. `verify.sh scenes` covers it and captures that scene at virtual time 2s. The `composer` tree contains `Type a message` and `Send`, and the PNG shows the card at the foot of the conversation with the send button dimmed. Typing, multi-line growth, Enter to send, and the own-bubble corner menu are gestures no headless command drives, so report them as not verified until a GUI pass.
 
 ## Gotchas
 
 - The fixture persona sets the own user to Alex Example with id `fixture-oid`. A seeded message only renders as an own bubble when its sender id matches that value.
-- The composer does not render in fixture scenes, because there is no session. That is expected headless behaviour, not a reading failure.
+- The composer renders only in the `composer` fixture scene, because the other scenes carry no session. That scene's fixture session starts a doomed fetch at a fixture host, so a refresh-failed status can show in its capture. It is layout-only evidence, like `signin-done`.
 - Sending, reacting, replying, editing, and deleting are write paths. They need a real account and a GUI typing pass, so this skill never verifies them.
 - Message actions on hover, including Copy, are gesture-only. They are not verified by a snapshot.
 - Tables flatten to text, mentions render plain, and custom emoji reactions show their text key instead of a glyph. A snapshot can prove the text is present. It cannot prove rich rendering that the app does not do.

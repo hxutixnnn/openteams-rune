@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, mpsc::{Receiver, Sender, TryRecvError, channel}};
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
-use rune::{Anim, AppSpec, Chrome, Color, Cursor, Cx, El, Key, KeyEvent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SpringPair, SurfaceFit, TextEdit, TextStyle, Transition, Tx, WindowSpec, col, el, icon, oklch, row, text};
+use rune::{Anim, AppSpec, Chrome, Color, Cursor, Cx, El, Key, KeyEvent, MotionIntent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SpringPair, SurfaceFit, TextEdit, TextStyle, Transition, Tx, WindowSpec, col, el, icon, oklch, row, text};
 use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, TabTearOut, TearOutSpec, Toolbar};
 use rune_theme_opencode::icons as ic;
 use rune_kit::{Button, ControlSize, CopyButton, ImageZoom, Kit, Markdown, Menu, MenuItem, Preview, ScrollBar, ScrollBarStyle, Spinner, TextInput, context_menu};
@@ -46,6 +46,15 @@ const SIGNIN_NOTE: &str = "The page below is the real Microsoft sign-in.";
 const SIGNIN_NOTE: &str = "The embedded Teams sign-in page is macOS only in version 1. This build has no other sign-in path yet.";
 /// Sidebar action row text (`text-[13px] leading-[var(--line-height-compact)]`).
 const ACTION_STYLE: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
+const CONTENT_W: f32 = 696.0;
+const BUBBLE_MAX: f32 = 570.5;
+const COMPOSER_MAX_H: f32 = 180.0;
+const COMPOSER_RADIUS: f32 = 10.0;
+const PROMPT_STYLE: TextStyle = TextStyle::new(13.0, 440.0).lh(20.0);
+const PROMPT_META: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.05);
+const MENU_INSET: f32 = 8.0 + (21.0 - 20.0) / 2.0;
+const RHYTHM_S: f32 = 16.0;
+const RHYTHM_L: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
@@ -167,6 +176,7 @@ struct State {
     fetch_failed: bool,
     far_from_bottom: bool,
     hover_msg: Option<String>,
+    msg_menu: Option<String>,
     own_id: String,
     own_name: String,
     images: HashMap<String, Pixels>,
@@ -339,6 +349,7 @@ fn init() -> State {
         fetch_failed: false,
         far_from_bottom: false,
         hover_msg: None,
+        msg_menu: None,
         own_id,
         own_name,
         images: HashMap::new(),
@@ -564,6 +575,16 @@ static SCENES: &[(&str, fn(&mut State))] = &[
     ("images", |s| fixture_images(s, false)),
     ("image-preview", |s| fixture_images(s, true)),
     ("call", fixture_call),
+    ("composer", |s| {
+        fixture_persona(s);
+        s.session = Some(Session {
+            account_id: "fixture-oid".to_string(),
+            display_name: "Alex Example".to_string(),
+            csa_base: "https://teams.cloud.microsoft/api/csa/fixture".to_string(),
+            csa_token: "fixture".to_string(),
+            ..Session::default()
+        });
+    }),
     ("collapsed", |s| {
         fixture_persona(s);
         s.sidebar.set_open(false);
@@ -847,11 +868,10 @@ fn msg_action_button(label: &str, k: &Kit, f: impl Fn(&mut State) + 'static) -> 
         .on_press(move |st: &mut State| f(st))
 }
 
-fn msg_actions(message: &Message, own: bool, k: &Kit) -> El {
+fn msg_actions(message: &Message, k: &Kit) -> El {
     let chat_id = message.chat_id.clone();
     let message_id = message.id.clone();
     let for_reply = message.clone();
-    let for_edit = message.clone();
     let mut r = row().key(format!("msg-actions-{}", message.id)).gap(4.0).center_y();
     let cid = chat_id.clone();
     let mid = message_id.clone();
@@ -870,26 +890,115 @@ fn msg_actions(message: &Message, own: bool, k: &Kit) -> El {
         st.editing_id = None;
     }));
     r = r.child(copy_button(message, k));
-    if own {
-        let mid_edit = message_id.clone();
-        r = r.child(msg_action_button("Edit", k, move |st: &mut State| {
-            st.editing_id = Some(mid_edit.clone());
-            st.composer_edit = TextEdit::new(html::one_line(&html::plain_text(&for_edit.html)));
-            st.replying_to = None;
-        }));
-        let cid_del = chat_id.clone();
-        let mid_del = message_id.clone();
-        r = r.child(msg_action_button("Delete", k, move |st: &mut State| {
-            spawn_write(
-                st,
-                WriteAction::Delete {
-                    chat_id: cid_del.clone(),
-                    message_id: mid_del.clone(),
-                },
-            );
-        }));
-    }
     r
+}
+
+fn own_bubble_menu(message: &Message, open: bool, overlay: &mut Vec<El>, k: &Kit) -> El {
+    let id = message.id.clone();
+    let toggle_id = id.clone();
+    let button = row()
+        .key(format!("msg-menu-{id}"))
+        .role("button")
+        .label("Message actions")
+        .size(20.0, 20.0)
+        .center()
+        .radius(4.0)
+        .focus_ring(2.0, -2.0, k.c.border_focus)
+        .on_press(move |st: &mut State| {
+            st.msg_menu = if st.msg_menu.as_deref() == Some(toggle_id.as_str()) {
+                None
+            } else {
+                Some(toggle_id.clone())
+            };
+        })
+        .child(icon(&ic::CHEVRON_DOWN, 16.0).color(k.c.icon_muted));
+    let button = if open {
+        button.fill(k.c.pressed)
+    } else {
+        button.hover(k.c.hover).press(k.c.pressed).hover_motion(Anim::INSTANT, Anim::INSTANT)
+    };
+    let for_reply = message.clone();
+    let for_edit = message.clone();
+    let cid = message.chat_id.clone();
+    let mid = message.id.clone();
+    let plain = html::plain_text(&message.html);
+    let mut menu = Menu::new(format!("msg-menu-popup-{id}"))
+        .label("Message actions")
+        .trigger(button)
+        .open(open)
+        .min_width(160.0)
+        .on_close(|st: &mut State| st.msg_menu = None);
+    let react_cid = cid.clone();
+    let react_mid = mid.clone();
+    menu = menu.item(
+        MenuItem::new("Like")
+            .key(format!("msg-like-{id}"))
+            .on_select(move |st: &mut State| {
+                spawn_write(
+                    st,
+                    WriteAction::React {
+                        chat_id: react_cid.clone(),
+                        message_id: react_mid.clone(),
+                        key: "like".to_string(),
+                    },
+                );
+            }),
+    );
+    menu = menu.item(
+        MenuItem::new("Reply")
+            .key(format!("msg-reply-{id}"))
+            .on_select(move |st: &mut State| {
+                st.replying_to = Some(for_reply.clone());
+                st.editing_id = None;
+            }),
+    );
+    menu = menu.item(
+        MenuItem::new("Copy message")
+            .key(format!("msg-copy-{id}"))
+            .on_select_tx(move |_st: &mut State, tx: &mut Tx| {
+                tx.copy(plain.clone());
+            }),
+    );
+    let edit_mid = mid.clone();
+    menu = menu.item(
+        MenuItem::new("Edit")
+            .key(format!("msg-edit-{id}"))
+            .on_select(move |st: &mut State| {
+                st.editing_id = Some(edit_mid.clone());
+                st.composer_edit = TextEdit::new(html::one_line(&html::plain_text(&for_edit.html)));
+                st.replying_to = None;
+            }),
+    );
+    let del_cid = cid.clone();
+    let del_mid = mid.clone();
+    menu = menu.item(
+        MenuItem::new("Delete")
+            .key(format!("msg-delete-{id}"))
+            .danger(true)
+            .on_select(move |st: &mut State| {
+                spawn_write(
+                    st,
+                    WriteAction::Delete {
+                        chat_id: del_cid.clone(),
+                        message_id: del_mid.clone(),
+                    },
+                );
+            }),
+    );
+    let trigger = menu.build(k, overlay);
+    let fill = k.c.layer_02;
+    let fade = el()
+        .key("menu-fade")
+        .w(16.0)
+        .h(20.0)
+        .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, fill.alpha(0.0)), (1.0, fill)]);
+    let under = el().key("menu-under").size(20.0, 20.0).fill(fill).child(trigger);
+    row()
+        .key(format!("msg-menu-corner-{id}"))
+        .pin(None, Some(MENU_INSET), Some(MENU_INSET), None)
+        .h(20.0)
+        .child(fade)
+        .child(under)
 }
 
 fn copy_button(message: &Message, k: &Kit) -> El {
@@ -897,6 +1006,55 @@ fn copy_button(message: &Message, k: &Kit) -> El {
         .control_size(ControlSize::Small)
         .build(k)
         .key(format!("copy-{}", message.id))
+}
+
+fn stop_glyph_swap() -> Transition {
+    Transition::scale(0.5)
+        .allow_small_scale()
+        .springs(SpringPair::new(Spring::new(0.2, 0.0), Spring::new(0.14, 0.0)))
+}
+
+fn submit_button_el(s: &State, dark: bool, k: &Kit) -> El {
+    let live = !s.composer_edit.text.trim().is_empty() && !s.write_inflight;
+    let label = if s.editing_id.is_some() { "Save" } else { "Send" };
+    let a = if live { 1.0 } else { 0.4 };
+    let dim = |c: Color| c.alpha(c.a * a);
+    let mut base = el()
+        .key("submit")
+        .role("button")
+        .label(label)
+        .size(28.0, 28.0)
+        .radius(6.0)
+        .center()
+        .fill(dim(k.c.bg_icon_button_contrast))
+        .gradient(Color::WHITE.alpha((if dark { 0.6 } else { 0.2 }) * a), Color::TRANSPARENT)
+        .motion(Spring::NONE)
+        .motion_intent(MotionIntent::CUT);
+    for layer in &k.elevation.button_contrast {
+        base = base.box_shadow(Shadow {
+            y: layer.y,
+            blur: layer.blur,
+            spread: layer.spread,
+            color: dim(layer.color),
+            inset: layer.inset,
+            ..Shadow::default()
+        });
+    }
+    let glyph = icon(&ic::ARROW_UP, 16.0)
+        .key("send-glyph")
+        .color(dim(k.c.submit_fg))
+        .transition(stop_glyph_swap());
+    if live {
+        base.hover(k.c.contrast_hover)
+            .press(k.c.contrast_pressed)
+            .focus_ring(2.0, -2.0, k.c.border_focus)
+            .help(label)
+            .help_above()
+            .on_press(|st: &mut State, _tx: &mut Tx| submit_composer(st))
+            .child(glyph)
+    } else {
+        base.disabled(true).focusable(false).hit().cursor(Cursor::NotAllowed).child(glyph)
+    }
 }
 
 const BENTO_BASE: f32 = 360.0;
@@ -1190,7 +1348,7 @@ fn image_viewer(s: &State, cx: &Cx<State>, k: &Kit) -> Vec<El> {
     vec![scrim, preview]
 }
 
-fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, images: &HashMap<String, Pixels>, failed: &HashSet<String>, viewing_id: Option<&str>, strip: &[(String, String)], gallery_width: f32, t: &tok::Theme, k: &Kit) -> El {
+fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_below: bool, menu_open: bool, own: bool, hovered: bool, overlay: &mut Vec<El>, images: &HashMap<String, Pixels>, failed: &HashSet<String>, viewing_id: Option<&str>, strip: &[(String, String)], gallery_width: f32, t: &tok::Theme, k: &Kit) -> El {
     let name = if message.sender_name.is_empty() {
         "Unknown".to_string()
     } else {
@@ -1199,7 +1357,7 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, i
     let time = fmt_ts(&message.arrival);
     let mut chunks: Vec<El> = Vec::new();
     let src_chunks = body_chunks(message);
-    let effective_width = if own { gallery_width.min(536.0) } else { gallery_width };
+    let effective_width = if own { gallery_width.min(BUBBLE_MAX - 24.0) } else { gallery_width };
     let mut i = 0;
     while i < src_chunks.len() {
         match &src_chunks[i] {
@@ -1246,19 +1404,40 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, i
     };
     let id = message.id.clone();
     let root = if own {
-        let mut bubble = col().key(format!("msg-{}", message.id)).gap(6.0).radius(12.0).fill(t.control_track).px(12.0).py(8.0).max_w(560.0);
-        if show_header {
-            let mut head = row().gap(8.0).center_y().justify_end().w_full().child(text(time).font(type_::BODY).color(t.text_secondary));
-            if hovered {
-                head = head.child(msg_actions(message, own, k));
-            }
-            bubble = bubble.child(head);
-        }
+        let top = if joined_above { 4.0 } else { 10.0 };
+        let end = if joined_below { 4.0 } else { 10.0 };
+        let mut bubble = col()
+            .key(format!("msg-{}", message.id))
+            .gap(6.0)
+            .max_w(BUBBLE_MAX)
+            .shrink()
+            .px(12.0)
+            .py(8.0)
+            .corners([10.0, top, end, 10.0])
+            .fill(k.c.layer_02)
+            .hover_group_focus()
+            .hover_motion(Anim::INSTANT, Anim::INSTANT);
         bubble = bubble.children(chunks);
         if let Some(r) = reactions {
             bubble = bubble.child(r);
         }
-        row().key(format!("row-{}", message.id)).w_full().justify_end().child(bubble)
+        let corner = own_bubble_menu(message, menu_open, overlay, k);
+        let corner = if hovered || menu_open { corner } else { corner.group_opacity(0.0, 1.0) };
+        bubble = bubble.child(corner);
+        let face = row().w_full().justify_end().child(row().w_frac(0.82).justify_end().child(bubble));
+        let mut stack = col().key(format!("row-{}", message.id)).w_full().child(face);
+        if !joined_below {
+            stack = stack.child(
+                row()
+                    .key(format!("msg-meta-{}", message.id))
+                    .w_full()
+                    .h(20.0)
+                    .mt(8.0)
+                    .justify_end()
+                    .child(text(time).font(PROMPT_META).color(k.c.text_faint)),
+            );
+        }
+        stack
     } else {
         let mut body = col().key(format!("msg-{}", message.id)).w_full().gap(6.0);
         if show_header {
@@ -1266,7 +1445,7 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, i
                 .child(text(name.clone()).font(type_::BODY).color(t.text))
                 .child(text(time).font(type_::BODY).color(t.text_secondary).truncate());
             if hovered {
-                head = head.child(msg_actions(message, own, k));
+                head = head.child(msg_actions(message, k));
             }
             body = body.child(head);
         }
@@ -1618,6 +1797,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             st.status.clear();
             st.far_from_bottom = false;
             st.hover_msg = None;
+            st.msg_menu = None;
             st.viewing = None;
             st.needs_fetch = true;
         })
@@ -2342,17 +2522,22 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 };
                 let image_strip = chat_image_strip(&selected_messages);
                 let viewing_id: Option<String> = s.viewing.as_ref().and_then(|v| v.place()).map(|(id, _)| id.clone());
-                let gallery_width = cx.layout_size("timeline").map(|[w, _]| (w - 16.0).clamp(BENTO_BASE, 696.0)).unwrap_or(640.0);
+                let gallery_width = cx.layout_size("timeline").map(|[w, _]| w.clamp(BENTO_BASE, CONTENT_W)).unwrap_or(640.0);
                 let mut rows: Vec<El> = Vec::new();
                 let mut last_day = String::new();
+                let mut prev_own: Option<bool> = None;
+                let mut prev_day = String::new();
+                let mut after_divider = false;
                 for (i, m) in selected_messages.iter().enumerate() {
                     let day = day_key(&m.arrival);
                     if !day.is_empty() && day != last_day {
+                        let gap = if rows.is_empty() { 8.0 } else { RHYTHM_L };
                         rows.push(
                             row()
                                 .key(format!("day-{day}"))
                                 .w_full()
                                 .center()
+                                .pt(gap)
                                 .child(
                                     el()
                                         .radius(10.0)
@@ -2363,6 +2548,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                                 ),
                         );
                         last_day = day.clone();
+                        prev_own = None;
+                        after_divider = true;
                     }
                     let own = is_own(s, m);
                     let show_header = match selected_messages.get(i.wrapping_sub(1)).filter(|_| i > 0) {
@@ -2373,7 +2560,44 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             !same_sender || is_own(s, p) != own || day_key(&p.arrival) != day
                         }
                     };
-                    rows.push(message_row(m, show_header, own, s.hover_msg.as_deref() == Some(m.id.as_str()), &s.images, &s.image_failed, viewing_id.as_deref(), &image_strip, gallery_width, &t, k));
+                    let joined_above = own && prev_own == Some(true) && prev_day == day && !after_divider;
+                    let joined_below = own
+                        && selected_messages
+                            .get(i + 1)
+                            .map(|n| is_own(s, n) && day_key(&n.arrival) == day)
+                            .unwrap_or(false);
+                    let gap = if joined_above {
+                        4.0
+                    } else if after_divider {
+                        RHYTHM_S
+                    } else if prev_own.is_none() {
+                        8.0
+                    } else if own || prev_own == Some(true) {
+                        RHYTHM_L
+                    } else {
+                        RHYTHM_S
+                    };
+                    let row_el = message_row(
+                        m,
+                        show_header,
+                        joined_above,
+                        joined_below,
+                        s.msg_menu.as_deref() == Some(m.id.as_str()),
+                        own,
+                        s.hover_msg.as_deref() == Some(m.id.as_str()),
+                        &mut overlay,
+                        &s.images,
+                        &s.image_failed,
+                        viewing_id.as_deref(),
+                        &image_strip,
+                        gallery_width,
+                        &t,
+                        k,
+                    );
+                    rows.push(el().key(format!("gap-{}", m.id)).w_full().pt(gap).child(row_el));
+                    prev_own = Some(own);
+                    prev_day = day.clone();
+                    after_divider = false;
                 }
                 if selected_messages.is_empty() && s.fetching {
                     rows.push(
@@ -2392,8 +2616,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
-                    .padding(8.0)
-                    .gap(14.0)
+                    .px(8.0)
+                    .gap(0.0)
                     .scroll(ScrollSpec { stick_bottom: true })
                     .on_scroll_tail_gap_if(120.0, |st: &mut State, far: bool| {
                         let changed = st.far_from_bottom != far;
@@ -2428,36 +2652,113 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     }
                 }
                 let composer_el = if s.session.is_some() {
-                    let mut ccol = col().key("composer").w_full().gap(6.0);
+                    let fill = if dark { k.c.layer_01 } else { k.c.bg_base };
+                    let mut card = col()
+                        .key("composer")
+                        .role("form")
+                        .w_full()
+                        .min_h(88.0)
+                        .corners([COMPOSER_RADIUS; 4])
+                        .preserve_focus_on_press(true)
+                        .press_on_down()
+                        .on_press(|st: &mut State, tx: &mut Tx| {
+                            if !st.composer_edit.focused {
+                                let end = st.composer_edit.text.len();
+                                st.composer_edit.set_selection(end, end);
+                                st.composer_edit.focused = true;
+                            }
+                            tx.focus("prompt", false);
+                        });
                     if let Some(rep) = &s.replying_to {
                         let rtext = format!("Replying to {}: {}", rep.sender_name, html::one_line(&html::plain_text(&rep.html)));
-                        ccol = ccol.child(
+                        card = card.child(
                             row()
                                 .key("reply-bar")
                                 .gap(8.0)
                                 .center_y()
                                 .w_full()
+                                .px(16.0)
+                                .pt(10.0)
                                 .child(text(rtext).font(type_::BODY).color(t.text_secondary).truncate().grow(1.0))
-                                .child(small_button("×", dark, |st: &mut State| st.replying_to = None)),
+                                .child(
+                                    row()
+                                        .key("reply-clear")
+                                        .role("button")
+                                        .label("Cancel reply")
+                                        .size(20.0, 20.0)
+                                        .center()
+                                        .radius(4.0)
+                                        .hover(k.c.hover)
+                                        .press(k.c.pressed)
+                                        .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                                        .focus_ring(2.0, -2.0, k.c.border_focus)
+                                        .on_press(|st: &mut State| st.replying_to = None)
+                                        .child(icon(&ic::XMARK_SMALL, 16.0).color(k.c.icon_muted)),
+                                ),
                         );
                     }
-                    ccol.child(
-                        row()
-                            .key("composer-row")
-                            .gap(8.0)
-                            .center_y()
-                            .w_full()
-                            .child(
-                                TextInput::new(&s.composer_edit)
-                                    .placeholder(if s.editing_id.is_some() { "Edit message" } else { "Type a message" })
-                                    .on_edit(|st: &mut State| &mut st.composer_edit)
-                                    .on_submit(|st: &mut State, _tx: &mut Tx| submit_composer(st))
-                                    .build(k)
-                                    .key("composer-input")
-                                    .grow(1.0),
+                    let fade = !s.composer_edit.text.is_empty();
+                    let field = rune::text_input(&s.composer_edit, PROMPT_STYLE)
+                        .key("prompt")
+                        .pl(16.0)
+                        .pr(4.0)
+                        .pt(16.0)
+                        .pb(8.0)
+                        .color(k.c.text_base)
+                        .w_full()
+                        .min_h(44.0)
+                        .animate_edit_layout()
+                        .placeholder(if s.editing_id.is_some() { "Edit message" } else { "Type a message" }, k.c.text_faint)
+                        .caret(k.c.text_base, k.c.hover)
+                        .dir(rune::Direction::Auto)
+                        .dir_by_paragraph()
+                        .on_edit(|st: &mut State| &mut st.composer_edit)
+                        .on_submit(|st: &mut State, tx: &mut Tx| {
+                            if !tx.key_repeat() {
+                                submit_composer(st);
+                            }
+                        });
+                    let mut clip = col().key("prompt-clip").w_full();
+                    if fade {
+                        clip = clip.clip_fade_linear(0.0, 0.0, 0.0, 8.0);
+                    }
+                    let mut vp = col()
+                        .key("editor-scroll")
+                        .w_full()
+                        .max_h(COMPOSER_MAX_H)
+                        .shrink()
+                        .scroll(ScrollSpec::default())
+                        .scroll_fade(rune::ScrollFade::feather(16.0).end_only())
+                        .scroll_margin(16.0);
+                    if fade {
+                        vp = vp.clip_fade_linear(0.0, 16.0, 0.0, 0.0);
+                    }
+                    let editor = col()
+                        .key("editor")
+                        .w_full()
+                        .shrink()
+                        .child(
+                            vp.child(
+                                col()
+                                    .key("editor-pad")
+                                    .w_full()
+                                    .pr(8.0)
+                                    .child(clip.child(field)),
                             )
-                            .child(small_button(if s.editing_id.is_some() { "Save" } else { "Send" }, dark, submit_composer)),
-                    )
+                            .scroll_bar_styled(ScrollBarStyle::from_kit(k)),
+                        );
+                    let toolbar = row()
+                        .key("toolbar")
+                        .h(44.0)
+                        .px(8.0)
+                        .gap(2.0)
+                        .center_y()
+                        .w_full()
+                        .child(rune::spacer().key("room").h(28.0).min_w(0.0).grow(1.0))
+                        .child(el().key("submit-slot").size(28.0, 28.0).child(submit_button_el(s, dark, k)));
+                    card = card.child(editor).child(toolbar);
+                    let card = k.elevate(card.fill(fill).clip_soft(0.0), &k.elevation.raised);
+                    col().key("composer-dock").w_full().center().child(card)
                 } else {
                     el()
                 };
@@ -2467,8 +2768,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .min_w(0.0)
                     .h_full()
                     .gap(8.0)
-                    .px(20.0)
-                    .py(16.0)
+                    .px(12.0)
+                    .pt(16.0)
+                    .pb(12.0)
                     .child(text(subtitle).font(type_::BODY).color(t.text_secondary).truncate())
                     .child(wrap)
                     .child(composer_el)
