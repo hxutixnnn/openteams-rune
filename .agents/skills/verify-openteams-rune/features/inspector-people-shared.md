@@ -39,7 +39,7 @@ Preconditions:
 
 ## Gotchas
 
-- People shows names only. There are no photo avatars and no presence dots in this app, by design or by missing API. A snapshot can prove names rendered. It cannot prove richer people data that does not exist.
+- People rows show a profile photo when one loads, falling back to initials. There are no presence dots in this app. A snapshot can prove names rendered and, in the avatars scene, a seeded photo rendered. Live photo fetching needs a signed-in session and is not exercised headlessly.
 - Bots appear with the literal name `Bot` when the server gives no better name.
 - Shared files and links open in the default browser. There is no in-app file preview to verify. Media rows are the exception: they open the image preview.
 - Hiding the inspector with the `no-panel` scene proves the closed layout only. It does not prove the `Command-Option-B` toggle.

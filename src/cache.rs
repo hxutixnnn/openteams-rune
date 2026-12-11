@@ -69,7 +69,7 @@ pub struct PanePrefs {
     #[serde(default)]
     pub pinned_chats: Vec<String>,
     #[serde(default)]
-    pub closed_chats: Vec<String>,
+    pub collapsed_sections: Vec<String>,
     #[serde(default)]
     pub chat_order: Vec<String>,
     #[serde(default)]

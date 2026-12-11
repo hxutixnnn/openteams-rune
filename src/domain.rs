@@ -129,6 +129,8 @@ pub struct Session {
     #[serde(default)]
     pub directory_expiry: Option<String>,
     #[serde(default)]
+    pub directory_base: String,
+    #[serde(default)]
     pub graph_token: String,
     #[serde(default)]
     pub graph_expiry: Option<String>,

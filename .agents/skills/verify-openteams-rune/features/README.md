@@ -43,7 +43,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 ## Features
 
 - [Reading a conversation](reading-conversation.md) covers the populated timeline, sender grouping, own bubbles, and jump-to-latest affordance.
-- [Chat list and tabs](chat-list-and-tabs.md) covers sidebar sections, quick views, unread state, and the collapsed layout. Pin, close, reorder, and tear-out gestures are reported as not verified headlessly.
+- [Chat list and tabs](chat-list-and-tabs.md) covers sidebar sections, section folding, profile photos, quick views, unread state, and the collapsed layout. Pin, row-menu, keyboard-navigation, reorder, and tear-out gestures are reported as not verified headlessly.
 - [Search](search.md) covers the sidebar chat search box, inspector search tabs, and the Everything server search entry. Query typing and hit navigation are reported as not verified headlessly.
 - [Inspector People and Shared](inspector-people-shared.md) covers the People list and the Shared All, Files, Links, and Media tabs.
 - [Sign-in and settings](sign-in-and-settings.md) covers the welcome step, embedded sign-in screen states, and the settings account screen, as shipped today.

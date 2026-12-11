@@ -34,7 +34,7 @@ use rune_theme_opencode::icons as ic;
 use rune_kit::{Button, ControlSize, CopyButton, ImageZoom, Kit, Markdown, Menu, MenuItem, Preview, ScrollBar, ScrollBarStyle, Spinner, TextInput, context_menu};
 
 use client::TeamsRead;
-use domain::{Chat, Folder, Message, Session};
+use domain::{Chat, Folder, Message, Person, Session};
 
 /// Docked sidebar width (`SIDEBAR_W` in opencode-rune).
 const SIDEBAR_W: f32 = 240.0;
@@ -121,26 +121,12 @@ enum SharedTab {
     Media,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum QuickView {
-    Mentions,
-    Saved,
-}
-
 fn toggle_mentions(s: &mut State) {
-    s.quick_view = if s.quick_view == Some(QuickView::Mentions) {
-        None
-    } else {
-        Some(QuickView::Mentions)
-    };
+    s.quick_mentions = !s.quick_mentions;
 }
 
 fn toggle_saved(s: &mut State) {
-    s.quick_view = if s.quick_view == Some(QuickView::Saved) {
-        None
-    } else {
-        Some(QuickView::Saved)
-    };
+    s.quick_saved = !s.quick_saved;
 }
 
 struct ImageViewing {
@@ -212,7 +198,11 @@ struct State {
     hierarchy_started: bool,
     hierarchy_tx: Sender<HierarchyMsg>,
     hierarchy_rx: Receiver<HierarchyMsg>,
-    quick_view: Option<QuickView>,
+    quick_mentions: bool,
+    quick_saved: bool,
+    collapsed_sections: HashSet<String>,
+    chat_menu: Option<(String, PointerPress)>,
+    avatar_scan: Option<u64>,
     search_server: bool,
     server_hits: Vec<domain::SearchHit>,
     server_loading: bool,
@@ -223,7 +213,6 @@ struct State {
     search_tx: Sender<SearchMsg>,
     search_rx: Receiver<SearchMsg>,
     pinned_chats: HashSet<String>,
-    closed_chats: HashSet<String>,
     chat_order: Vec<String>,
     tab_drag: TabDragState,
     notif_seen: HashMap<String, (String, i64)>,
@@ -305,7 +294,7 @@ fn init() -> State {
         inspector_width: inspector.width(),
         inspector_open: inspector.is_open(),
         pinned_chats: prefs.pinned_chats.clone(),
-        closed_chats: prefs.closed_chats.clone(),
+        collapsed_sections: prefs.collapsed_sections.clone(),
         chat_order: prefs.chat_order.clone(),
         notifications_enabled: prefs.notifications_enabled,
         inspector_tabs: Some(inspector_tabs.iter().map(|t| t.id().to_string()).collect()),
@@ -387,7 +376,11 @@ fn init() -> State {
         hierarchy_started: false,
         hierarchy_tx,
         hierarchy_rx,
-        quick_view: None,
+        quick_mentions: false,
+        quick_saved: false,
+        collapsed_sections: prefs.collapsed_sections.iter().cloned().collect(),
+        chat_menu: None,
+        avatar_scan: None,
         search_server: false,
         server_hits: Vec::new(),
         server_loading: false,
@@ -398,7 +391,6 @@ fn init() -> State {
         search_tx,
         search_rx,
         pinned_chats: prefs.pinned_chats.iter().cloned().collect(),
-        closed_chats: prefs.closed_chats.iter().cloned().collect(),
         chat_order: prefs.chat_order.clone(),
         tab_drag: TabDragState::new(),
         notif_seen: HashMap::new(),
@@ -430,9 +422,12 @@ fn disconnect(s: &mut State) {
     s.messages.clear();
     s.teams.clear();
     s.hierarchy_started = false;
-    s.quick_view = None;
+    s.quick_mentions = false;
+    s.quick_saved = false;
+    s.collapsed_sections.clear();
+    s.chat_menu = None;
+    s.avatar_scan = None;
     s.pinned_chats.clear();
-    s.closed_chats.clear();
     s.chat_order.clear();
     s.inspector_menu = None;
     s.inspector_add_open = false;
@@ -642,6 +637,65 @@ fn fixture_emoji(s: &mut State) {
     );
 }
 
+fn fixture_avatars(s: &mut State) {
+    fixture_persona(s);
+    let sam = "3f2a1c90-9b11-4d2e-a7c4-0f8e6b1d2a33";
+    let jo = "7a1b2c3d-4e5f-4a5b-8c9d-0e1f2a3b4c5d";
+    let sam_person = domain::Person {
+        id: format!("8:orgid:{sam}"),
+        name: "Sam Sample".to_string(),
+    };
+    let jo_person = domain::Person {
+        id: format!("8:orgid:{jo}"),
+        name: "Jo Sample".to_string(),
+    };
+    let self_person = domain::Person {
+        id: "fixture-oid".to_string(),
+        name: "Alex Example".to_string(),
+    };
+    let dm = Chat {
+        id: "fixture-avatar-dm".to_string(),
+        title: "Sam Sample".to_string(),
+        preview: "Quarterly plan is ready".to_string(),
+        members: vec![self_person.clone(), sam_person.clone()],
+        ..Default::default()
+    };
+    let group = Chat {
+        id: "fixture-avatar-group".to_string(),
+        title: "Jo Sample, Sam Sample".to_string(),
+        preview: "Draft budget attached".to_string(),
+        members: vec![self_person, sam_person.clone(), jo_person],
+        ..Default::default()
+    };
+    if let Some(key) = chat_avatar_key(&dm, &s.own_id, &s.own_name) {
+        s.images.insert(key, fixture_pixels(48, 48, [61, 90, 115], [22, 34, 46]));
+    }
+    if let Some(key) = chat_avatar_key(&group, &s.own_id, &s.own_name) {
+        s.images.insert(key, fixture_pixels(48, 48, [107, 74, 58], [76, 51, 40]));
+    }
+    if let Some(key) = person_photo_key(&sam_person.id) {
+        s.images.insert(key, fixture_pixels(48, 48, [70, 95, 80], [30, 45, 38]));
+    }
+    s.chats = vec![dm, group];
+    s.folders.clear();
+    s.selected = Some("fixture-avatar-group".to_string());
+    s.messages.insert(
+        "fixture-avatar-group".to_string(),
+        vec![Message {
+            id: "fixture-avatar-msg".to_string(),
+            chat_id: "fixture-avatar-group".to_string(),
+            sender_name: "Sam Sample".to_string(),
+            sender_id: sam_person.id.clone(),
+            html: "<p>Quarterly plan is ready</p>".to_string(),
+            arrival: "2026-12-11T09:00:00".to_string(),
+            ..Default::default()
+        }],
+    );
+    s.image_failed.clear();
+    s.image_pending.clear();
+    s.image_queue.clear();
+}
+
 static SCENES: &[(&str, fn(&mut State))] = &[
     ("signed-out", |_| {}),
     ("populated", fixture_persona),
@@ -649,6 +703,7 @@ static SCENES: &[(&str, fn(&mut State))] = &[
     ("image-preview", |s| fixture_images(s, true)),
     ("call", fixture_call),
     ("emoji", fixture_emoji),
+    ("avatars", fixture_avatars),
     ("composer", |s| {
         fixture_persona(s);
         s.emoji_open = true;
@@ -819,6 +874,72 @@ fn avatar_el(name: &str, size: f32, k: &Kit) -> El {
         .child(text(initials(name)).font(k.ty.small_medium).color(Color::WHITE))
 }
 
+fn photo_avatar_el(px: &Pixels, size: f32) -> El {
+    el()
+        .size(size, size)
+        .radius(if size <= 16.0 { 4.0 } else { size / 2.0 })
+        .label("Profile photo")
+        .pixels_fit(px, SurfaceFit::Fill)
+}
+
+fn person_photo_key(person_id: &str) -> Option<String> {
+    client::oid_of(person_id).map(|oid| format!("photo:{oid}"))
+}
+
+fn is_self_person(own_id: &str, own_name: &str, person: &Person) -> bool {
+    (!own_id.is_empty()
+        && (person.id == own_id
+            || person.id.ends_with(own_id)
+            || client::oid_of(&person.id).as_deref() == client::oid_of(own_id).as_deref()
+                && client::oid_of(own_id).is_some()))
+        || (!own_name.is_empty() && person.name == own_name)
+}
+
+fn chat_avatar_key(chat: &Chat, own_id: &str, own_name: &str) -> Option<String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut others: Vec<(String, String)> = Vec::new();
+    for person in &chat.members {
+        if is_self_person(own_id, own_name, person) {
+            continue;
+        }
+        let Some(oid) = client::oid_of(&person.id) else {
+            continue;
+        };
+        if !seen.insert(oid.clone()) {
+            continue;
+        }
+        others.push((oid, person.name.clone()));
+    }
+    if chat.members.len() >= 3 && others.len() >= 2 {
+        let named: Vec<(String, String)> = others
+            .iter()
+            .filter(|(_, name)| !name.is_empty())
+            .cloned()
+            .collect();
+        if named.len() >= 2 {
+            return Some(format!("groupphoto:{}", client::merged_users_json(&named)));
+        }
+    }
+    others
+        .into_iter()
+        .next()
+        .map(|(oid, _)| format!("photo:{oid}"))
+}
+
+fn person_avatar_el(person_id: &str, name: &str, size: f32, k: &Kit, images: &HashMap<String, Pixels>) -> El {
+    match person_photo_key(person_id).and_then(|key| images.get(&key)) {
+        Some(px) => photo_avatar_el(px, size),
+        None => avatar_el(name, size, k),
+    }
+}
+
+fn chat_avatar_el(chat: &Chat, own_id: &str, own_name: &str, size: f32, k: &Kit, images: &HashMap<String, Pixels>) -> El {
+    match chat_avatar_key(chat, own_id, own_name).and_then(|key| images.get(&key)) {
+        Some(px) => photo_avatar_el(px, size),
+        None => avatar_el(&chat.title, size, k),
+    }
+}
+
 fn is_own(s: &State, message: &Message) -> bool {
     (!s.own_id.is_empty() && (message.sender_id == s.own_id || message.sender_id.ends_with(&s.own_id)))
         || (!s.own_name.is_empty() && message.sender_name == s.own_name)
@@ -827,15 +948,15 @@ fn is_own(s: &State, message: &Message) -> bool {
 fn current_prefs(s: &State) -> cache::PanePrefs {
     let mut pinned_chats: Vec<String> = s.pinned_chats.iter().cloned().collect();
     pinned_chats.sort();
-    let mut closed_chats: Vec<String> = s.closed_chats.iter().cloned().collect();
-    closed_chats.sort();
+    let mut collapsed_sections: Vec<String> = s.collapsed_sections.iter().cloned().collect();
+    collapsed_sections.sort();
     cache::PanePrefs {
         sidebar_width: s.sidebar.width(),
         sidebar_open: s.sidebar.is_open(),
         inspector_width: s.inspector.width(),
         inspector_open: s.inspector.is_open(),
         pinned_chats,
-        closed_chats,
+        collapsed_sections,
         chat_order: s.chat_order.clone(),
         notifications_enabled: s.notifications_enabled,
         inspector_tabs: Some(s.inspector_tabs.iter().map(|t| t.id().to_string()).collect()),
@@ -843,22 +964,19 @@ fn current_prefs(s: &State) -> cache::PanePrefs {
     }
 }
 
-fn chat_matches(chat: &Chat, query: &str, unread_only: bool, quick: Option<QuickView>, messages: &HashMap<String, Vec<Message>>) -> bool {
+fn chat_matches(chat: &Chat, query: &str, unread_only: bool, mentions_only: bool, saved_only: bool, messages: &HashMap<String, Vec<Message>>) -> bool {
     if unread_only && !chat.unread {
         return false;
     }
-    match quick {
-        Some(QuickView::Mentions) => {
-            if messages.get(&chat.id).map(|ms| ms.iter().any(|m| m.mentions_me)) != Some(true) {
-                return false;
-            }
-        }
-        Some(QuickView::Saved) => {
-            if messages.get(&chat.id).map(|ms| ms.iter().any(|m| m.pinned)) != Some(true) {
-                return false;
-            }
-        }
-        None => {}
+    if mentions_only
+        && messages.get(&chat.id).map(|ms| ms.iter().any(|m| m.mentions_me)) != Some(true)
+    {
+        return false;
+    }
+    if saved_only
+        && messages.get(&chat.id).map(|ms| ms.iter().any(|m| m.pinned)) != Some(true)
+    {
+        return false;
     }
     let q = query.trim().to_lowercase();
     q.is_empty()
@@ -871,6 +989,39 @@ fn section_header(name: &str, t: &tok::Theme) -> El {
         .h(28.0)
         .px(8.0)
         .center_y()
+        .child(text(name.to_string()).font(type_::SECTION).color(t.text_secondary).truncate())
+}
+
+fn collapsible_section_header(key: &str, name: &str, collapsed: bool, t: &tok::Theme) -> El {
+    let toggle_key = key.to_string();
+    row()
+        .key(format!("section-head-{key}"))
+        .h(28.0)
+        .w_full()
+        .px(8.0)
+        .gap(4.0)
+        .center_y()
+        .radius(6.0)
+        .hover(t.hover)
+        .press(t.press)
+        .role("button")
+        .label(name.to_string())
+        .on_press(move |st: &mut State| {
+            if !st.collapsed_sections.remove(&toggle_key) {
+                st.collapsed_sections.insert(toggle_key.clone());
+            }
+        })
+        .child(
+            icon(
+                if collapsed {
+                    &ic::CHEVRON_RIGHT
+                } else {
+                    &ic::CHEVRON_DOWN
+                },
+                12.0,
+            )
+            .color(t.text_secondary),
+        )
         .child(text(name.to_string()).font(type_::SECTION).color(t.text_secondary).truncate())
 }
 
@@ -1582,7 +1733,7 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
     } else {
         let mut body = col().key(format!("msg-{}", message.id)).w_full().gap(6.0).hover_group();
         if show_header {
-            let mut head = row().gap(8.0).center_y().child(avatar_el(&name, 24.0, k))
+            let mut head = row().gap(8.0).center_y().child(person_avatar_el(&message.sender_id, &name, 24.0, k, images))
                 .child(text(name.clone()).font(type_::BODY).color(t.text))
                 .child(text(time).font(type_::BODY).color(t.text_secondary).truncate());
             head = head.child(msg_actions(message, k).group_opacity(0.0, 1.0));
@@ -1637,7 +1788,7 @@ fn action_row(label: &str, pressed: bool, t: &tok::Theme, f: fn(&mut State)) -> 
     if pressed { r.fill(t.press) } else { r }
 }
 
-fn sidebar_sections(s: &State) -> Vec<(String, Vec<String>)> {
+fn sidebar_sections(s: &State) -> Vec<(String, String, Vec<String>)> {
     let query = s.search_edit.text.clone();
     let in_folders: HashSet<&str> = s
         .folders
@@ -1645,7 +1796,8 @@ fn sidebar_sections(s: &State) -> Vec<(String, Vec<String>)> {
         .flat_map(|f| f.chat_ids.iter().map(|id| id.as_str()))
         .collect();
     let known_teams: HashSet<&str> = s.teams.iter().map(|t| t.name.as_str()).collect();
-    let matches = |c: &Chat| chat_matches(c, &query, s.unread_only, s.quick_view, &s.messages);
+    let matches =
+        |c: &Chat| chat_matches(c, &query, s.unread_only, s.quick_mentions, s.quick_saved, &s.messages);
     let sort_ids = |ids: &mut Vec<String>| {
         let server_pos: HashMap<&str, usize> = s.chats.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
         ids.sort_by_key(|id| {
@@ -1658,16 +1810,16 @@ fn sidebar_sections(s: &State) -> Vec<(String, Vec<String>)> {
             (rank, server_pos.get(id.as_str()).copied().unwrap_or(usize::MAX))
         });
     };
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    let mut out: Vec<(String, String, Vec<String>)> = Vec::new();
     let mut pinned: Vec<String> = s
         .chats
         .iter()
-        .filter(|c| s.pinned_chats.contains(&c.id) && !s.closed_chats.contains(&c.id) && matches(c))
+        .filter(|c| s.pinned_chats.contains(&c.id) && matches(c))
         .map(|c| c.id.clone())
         .collect();
     if !pinned.is_empty() {
         sort_ids(&mut pinned);
-        out.push(("Pinned".to_string(), pinned));
+        out.push(("pinned".to_string(), "Pinned".to_string(), pinned));
     }
     for folder in &s.folders {
         let mut ids: Vec<String> = folder
@@ -1677,15 +1829,41 @@ fn sidebar_sections(s: &State) -> Vec<(String, Vec<String>)> {
                 s.chats
                     .iter()
                     .find(|c| &c.id == *id)
-                    .map(|c| !s.pinned_chats.contains(&c.id) && !s.closed_chats.contains(&c.id) && matches(c))
+                    .map(|c| !s.pinned_chats.contains(&c.id) && matches(c))
                     == Some(true)
             })
             .cloned()
             .collect();
         if !ids.is_empty() {
             sort_ids(&mut ids);
-            let name = if folder.name.is_empty() { "Folder".to_string() } else { folder.name.clone() };
-            out.push((name, ids));
+            let name = if folder.name.is_empty() {
+                "Folder".to_string()
+            } else {
+                folder.name.clone()
+            };
+            let key = if folder.id.is_empty() {
+                format!("folder:{name}")
+            } else {
+                format!("folder:{}", folder.id)
+            };
+            out.push((key, name, ids));
+        }
+    }
+    for team in &s.teams {
+        let mut ids: Vec<String> = s
+            .chats
+            .iter()
+            .filter(|c| {
+                c.team_name == team.name
+                    && !in_folders.contains(c.id.as_str())
+                    && !s.pinned_chats.contains(&c.id)
+                    && matches(c)
+            })
+            .map(|c| c.id.clone())
+            .collect();
+        if !ids.is_empty() {
+            sort_ids(&mut ids);
+            out.push((format!("team:{}", team.name), team.name.clone(), ids));
         }
     }
     let mut recent: Vec<String> = s
@@ -1694,7 +1872,6 @@ fn sidebar_sections(s: &State) -> Vec<(String, Vec<String>)> {
         .filter(|c| {
             !in_folders.contains(c.id.as_str())
                 && !s.pinned_chats.contains(&c.id)
-                && !s.closed_chats.contains(&c.id)
                 && (c.team_name.is_empty() || !known_teams.contains(c.team_name.as_str()))
                 && matches(c)
         })
@@ -1702,38 +1879,43 @@ fn sidebar_sections(s: &State) -> Vec<(String, Vec<String>)> {
         .collect();
     if !recent.is_empty() {
         sort_ids(&mut recent);
-        out.push(("Recent".to_string(), recent));
-    }
-    for team in &s.teams {
-        let mut ids: Vec<String> = s
-            .chats
-            .iter()
-            .filter(|c| c.team_name == team.name && !in_folders.contains(c.id.as_str()) && !s.pinned_chats.contains(&c.id) && !s.closed_chats.contains(&c.id) && matches(c))
-            .map(|c| c.id.clone())
-            .collect();
-        if !ids.is_empty() {
-            sort_ids(&mut ids);
-            out.push((team.name.clone(), ids));
-        }
-    }
-    let mut closed: Vec<String> = s
-        .chats
-        .iter()
-        .filter(|c| s.closed_chats.contains(&c.id) && matches(c))
-        .map(|c| c.id.clone())
-        .collect();
-    if !closed.is_empty() {
-        sort_ids(&mut closed);
-        out.push(("Closed".to_string(), closed));
+        out.push(("recent".to_string(), "Recent".to_string(), recent));
     }
     out
 }
 
-fn close_chat_tab(s: &mut State, id: &str, _tx: &mut Tx) {
-    s.closed_chats.insert(id.to_string());
-    if s.selected.as_deref() == Some(id) {
-        s.selected = sidebar_sections(s).into_iter().flat_map(|(_, ids)| ids).next();
-        s.needs_fetch = true;
+fn select_chat(s: &mut State, id: &str) {
+    s.screen = Screen::Main;
+    s.selected = Some(id.to_string());
+    s.status.clear();
+    s.far_from_bottom = false;
+    s.msg_menu = None;
+    s.chat_menu = None;
+    s.emoji_open = false;
+    s.viewing = None;
+    s.needs_fetch = true;
+}
+
+fn move_selection(s: &mut State, delta: i32) {
+    let flat: Vec<String> = sidebar_sections(s)
+        .into_iter()
+        .filter(|(key, _, _)| !s.collapsed_sections.contains(key))
+        .flat_map(|(_, _, ids)| ids)
+        .collect();
+    if flat.is_empty() {
+        return;
+    }
+    let idx = match s
+        .selected
+        .as_ref()
+        .and_then(|id| flat.iter().position(|x| x == id))
+    {
+        Some(i) => (i as i32 + delta).clamp(0, flat.len() as i32 - 1) as usize,
+        None => 0,
+    };
+    let id = flat[idx].clone();
+    if s.selected.as_deref() != Some(id.as_str()) {
+        select_chat(s, &id);
     }
 }
 
@@ -1805,7 +1987,7 @@ fn reorder_inspector_tab(s: &mut State, r: TabReorder, _tx: &mut Tx) {
 }
 
 fn reorder_chat_tab(s: &mut State, r: TabReorder, _tx: &mut Tx) {
-    let mut flat: Vec<String> = sidebar_sections(s).into_iter().flat_map(|(_, ids)| ids).collect();
+    let mut flat: Vec<String> = sidebar_sections(s).into_iter().flat_map(|(_, _, ids)| ids).collect();
     if r.from >= flat.len() || r.to >= flat.len() || flat.get(r.from).map(|x| x != &r.id) == Some(true) {
         return;
     }
@@ -1857,12 +2039,20 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mentions_label = format!("Mentions ({mention_chats})");
     let saved_label = format!("Saved ({saved_chats})");
 
+    let mut overlay: Vec<El> = Vec::new();
     let sections = sidebar_sections(s);
     let mut visible: Vec<&Chat> = Vec::new();
     let mut breaks: Vec<TabBreak> = Vec::new();
-    for (idx, (name, ids)) in sections.iter().enumerate() {
-        if !(idx == 0 && name == "Recent") {
-            breaks.push(TabBreak::new(format!("section-{idx}-{name}"), visible.len(), section_header(name, &t), 28.0));
+    for (key, name, ids) in sections.iter() {
+        let collapsed = s.collapsed_sections.contains(key);
+        breaks.push(TabBreak::new(
+            format!("section-{key}"),
+            visible.len(),
+            collapsible_section_header(key, name, collapsed, &t),
+            28.0,
+        ));
+        if collapsed {
+            continue;
         }
         for id in ids {
             if let Some(c) = s.chats.iter().find(|c| &c.id == id) {
@@ -1877,10 +2067,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .breaks(breaks)
         .tabs(visible.iter().map(|c| {
             let is_sel = s.selected.as_deref() == Some(c.id.as_str());
+            let menu_id = c.id.clone();
             let mut item = TabItem::new(c.id.clone(), c.title.clone())
-                .closable(!s.closed_chats.contains(&c.id))
+                .closable(false)
                 .pinned(s.pinned_chats.contains(&c.id))
-                .avatar(avatar_el(&c.title, 16.0, k));
+                .avatar(chat_avatar_el(c, &s.own_id, &s.own_name, 16.0, k, &s.images))
+                .decorate(move |el, _| {
+                    el.on_secondary_press(move |st: &mut State, ev: PointerPress, _tx: &mut Tx| {
+                        st.chat_menu = Some((menu_id.clone(), ev));
+                    })
+                });
             if !c.preview.is_empty() {
                 item = item.subtitle(html::one_line(&c.preview));
             }
@@ -1920,19 +2116,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }))
         .drag_state(&s.tab_drag, |s: &mut State| &mut s.tab_drag)
         .tear_out(Some(TearOutSpec { detach_distance: 48.0, reattach_distance: 24.0, lone: false }))
-        .close_icon(&ic::XMARK_SMALL)
-        .on_select(|st: &mut State, id, _tx| {
-            st.closed_chats.remove(id);
-            st.screen = Screen::Main;
-            st.selected = Some(id.to_string());
-            st.status.clear();
-            st.far_from_bottom = false;
-            st.msg_menu = None;
-            st.emoji_open = false;
-            st.viewing = None;
-            st.needs_fetch = true;
-        })
-        .on_close(close_chat_tab)
+        .on_select(|st: &mut State, id, _tx| select_chat(st, id))
         .on_reorder(reorder_chat_tab)
         .on_tear_out(tear_out_chat)
         .on_double_click(toggle_pin_chat)
@@ -1940,6 +2124,78 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .key("chat-list")
         .w_full()
         .grow(1.0);
+    let mut chat_tab_menu = context_menu("chat-tab-menu", sidebar_body, s.chat_menu.as_ref().map(|(_, p)| *p))
+        .label("Chat")
+        .min_width(180.0)
+        .on_close(|st: &mut State| st.chat_menu = None);
+    if let Some((menu_chat_id, _)) = s.chat_menu.clone() {
+        if let Some(menu_chat) = s.chats.iter().find(|c| c.id == menu_chat_id).cloned() {
+            let pinned = s.pinned_chats.contains(&menu_chat.id);
+            let pin_id = menu_chat.id.clone();
+            chat_tab_menu = chat_tab_menu.item(
+                MenuItem::new(if pinned { "Unpin chat" } else { "Pin chat" })
+                    .key("chat-menu-pin")
+                    .on_select(move |st: &mut State| {
+                        if !st.pinned_chats.remove(&pin_id) {
+                            st.pinned_chats.insert(pin_id.clone());
+                        }
+                        st.chat_menu = None;
+                    }),
+            );
+            let mark_id = menu_chat.id.clone();
+            let mark_message = s
+                .messages
+                .get(&menu_chat.id)
+                .and_then(|ms| ms.iter().max_by_key(|m| client::arrival_ms(&m.arrival).unwrap_or(0)).cloned())
+                .unwrap_or(Message {
+                    chat_id: menu_chat.id.clone(),
+                    arrival: menu_chat.ts.clone(),
+                    client_message_id: (!menu_chat.last_id.is_empty()
+                        && menu_chat.last_id.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| menu_chat.last_id.clone()),
+                    ..Default::default()
+                });
+            chat_tab_menu = chat_tab_menu.item(
+                MenuItem::new("Mark as read")
+                    .key("chat-menu-mark-read")
+                    .disabled(!menu_chat.unread)
+                    .on_select(move |st: &mut State| {
+                        st.chat_menu = None;
+                        if let Some(c) = st.chats.iter_mut().find(|c| c.id == mark_id) {
+                            c.unread = false;
+                            c.unread_count = 0;
+                        }
+                        spawn_write(
+                            st,
+                            WriteAction::MarkRead {
+                                chat_id: mark_id.clone(),
+                                message: mark_message.clone(),
+                            },
+                        );
+                    }),
+            );
+            let tear_id = menu_chat.id.clone();
+            chat_tab_menu = chat_tab_menu.item(
+                MenuItem::new("Open in new window")
+                    .key("chat-menu-tear-out")
+                    .on_select_tx(move |st: &mut State, tx: &mut Tx| {
+                        st.chat_menu = None;
+                        tear_out_chat(
+                            st,
+                            TabTearOut {
+                                id: tear_id.clone(),
+                                index: 0,
+                                offset: [0.0, 0.0],
+                                window_point: None,
+                                screen_point: None,
+                            },
+                            tx,
+                        );
+                    }),
+            );
+        }
+    }
+    let sidebar_body = chat_tab_menu.build(k, &mut overlay).w_full().h_full().grow(1.0);
 
     let sidebar_contents = col()
         .key("sidebar-contents")
@@ -1996,8 +2252,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .w_full()
                 .mt(10.0)
                 .child(section_header("Quick views", &t))
-                .child(action_row(&mentions_label, s.quick_view == Some(QuickView::Mentions), &t, toggle_mentions))
-                .child(action_row(&saved_label, s.quick_view == Some(QuickView::Saved), &t, toggle_saved)),
+                .child(action_row(&mentions_label, s.quick_mentions, &t, toggle_mentions))
+                .child(action_row(&saved_label, s.quick_saved, &t, toggle_saved)),
         )
         .child(
             col()
@@ -2027,7 +2283,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .unwrap_or_default();
     selected_messages.sort_by_key(|m| client::arrival_ms(&m.arrival).unwrap_or(0));
 
-    let mut overlay: Vec<El> = Vec::new();
     let inspector: Option<El> = if s.screen == Screen::Main && selected_chat.is_some() {
         let chat = selected_chat.unwrap();
         let add_trigger = el()
@@ -2178,7 +2433,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         chat.members
                             .iter()
                             .filter(|p| seen_names.insert(p.name.clone()))
-                            .map(|p| text(p.name.clone()).font(type_::BODY).color(t.text).truncate()),
+                            .map(|p| {
+                                row()
+                                    .gap(8.0)
+                                    .center_y()
+                                    .child(person_avatar_el(&p.id, &p.name, 20.0, k, &s.images))
+                                    .child(text(p.name.clone()).font(type_::BODY).color(t.text).truncate())
+                            }),
                     )
                 };
             }
@@ -3074,6 +3335,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    let m = ev.mods;
+    if m.alt && !m.cmd && !m.ctrl && !m.logo && !m.shift && matches!(ev.key, Key::Up | Key::Down) {
+        if s.screen == Screen::Main {
+            move_selection(s, if ev.key == Key::Up { -1 } else { 1 });
+            return true;
+        }
+        return false;
+    }
     if shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
         return true;
@@ -3083,6 +3352,10 @@ fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         return true;
     }
     if matches!(ev.key, Key::Escape) {
+        if s.chat_menu.is_some() {
+            s.chat_menu = None;
+            return true;
+        }
         let was_peeking = s.sidebar.is_peeking();
         s.sidebar.end_peek();
         return was_peeking;
@@ -3183,6 +3456,10 @@ enum WriteAction {
     Delete {
         chat_id: String,
         message_id: String,
+    },
+    MarkRead {
+        chat_id: String,
+        message: Message,
     },
 }
 
@@ -3564,6 +3841,48 @@ fn media_worker(
         media_send_ready(&tx, &url, &bytes);
         return;
     }
+    if url.starts_with("photo:") || url.starts_with("groupphoto:") {
+        let Some(sess0) = session else {
+            fail(&tx);
+            return;
+        };
+        let mut sess = renew_if_stale(&sess0).unwrap_or_else(|_| sess0.clone());
+        if sess.directory_token != sess0.directory_token {
+            let _ = tx.send(MediaMsg::Session(Box::new(sess.clone())));
+        }
+        let fetch = |sess: &Session| {
+            if let Some(oid) = url.strip_prefix("photo:") {
+                client::fetch_profile_photo(sess, oid)
+            } else {
+                client::fetch_group_photo(sess, url.strip_prefix("groupphoto:").unwrap_or(""))
+            }
+        };
+        match fetch(&sess) {
+            Ok(bytes) => {
+                let _ = cache.save_image(&url, &bytes);
+                media_send_ready(&tx, &url, &bytes);
+            }
+            Err(e) if e.contains("401") || e.contains("403") => {
+                if let Ok(r) = renew_if_stale(&sess) {
+                    let _ = tx.send(MediaMsg::Session(Box::new(r.clone())));
+                    sess = r;
+                } else if let Ok(r) = client::renew_session(&sess) {
+                    let _ = keychain::save_session(&r);
+                    let _ = tx.send(MediaMsg::Session(Box::new(r.clone())));
+                    sess = r;
+                }
+                match fetch(&sess) {
+                    Ok(bytes) => {
+                        let _ = cache.save_image(&url, &bytes);
+                        media_send_ready(&tx, &url, &bytes);
+                    }
+                    Err(_) => fail(&tx),
+                }
+            }
+            Err(_) => fail(&tx),
+        }
+        return;
+    }
     let Some(mut sess) = session else {
         fail(&tx);
         return;
@@ -3722,6 +4041,9 @@ fn write_worker(action: WriteAction, session: Session, tx: Sender<WriteMsg>) {
             WriteAction::React { chat_id, message_id, key } => client::set_reaction(sess, chat_id, message_id, key),
             WriteAction::Edit { chat_id, message, text } => client::edit_message(sess, chat_id, message, text),
             WriteAction::Delete { chat_id, message_id } => client::delete_message(sess, chat_id, message_id),
+            WriteAction::MarkRead { chat_id, message } => {
+                client::HttpTeamsRead::new(sess.clone()).mark_read(chat_id, message)
+            }
         }
     };
     let Ok(mut sess) = renew_if_stale(&session) else {
@@ -3800,6 +4122,35 @@ fn submit_composer(s: &mut State) {
         });
         spawn_write(s, WriteAction::Send { chat_id, text, reply });
     }
+}
+
+fn avatar_fingerprint(state: &State) -> u64 {
+    let mut hash: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut mix = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    mix(state.own_id.as_bytes());
+    mix(state.own_name.as_bytes());
+    if let Some(selected) = &state.selected {
+        mix(selected.as_bytes());
+        if let Some(msgs) = state.messages.get(selected) {
+            for message in msgs {
+                mix(message.sender_id.as_bytes());
+                mix(message.sender_name.as_bytes());
+            }
+        }
+    }
+    for chat in &state.chats {
+        mix(chat.id.as_bytes());
+        for person in &chat.members {
+            mix(person.id.as_bytes());
+            mix(person.name.as_bytes());
+        }
+    }
+    hash
 }
 
 fn scan_fingerprint(state: &State) -> Option<(String, u64)> {
@@ -3907,7 +4258,11 @@ fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
         match s.media_rx.try_recv() {
             Ok(MediaMsg::Ready { url, width, height, rgba }) => {
                 if s.images.len() >= 512 {
-                    s.images.retain(|held, _| held.contains("/personal-expressions/"));
+                    s.images.retain(|held, _| {
+                        held.contains("/personal-expressions/")
+                            || held.starts_with("photo:")
+                            || held.starts_with("groupphoto:")
+                    });
                 }
                 let px = Pixels::new();
                 px.set(width, height, rgba);
@@ -3978,6 +4333,31 @@ fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
         if s.emoji_open {
             for (key, _) in emoji::PICKER {
                 urls.push(emoji::cdn_url(key));
+            }
+        }
+        let avatar_fp = avatar_fingerprint(s);
+        if s.avatar_scan != Some(avatar_fp) {
+            s.avatar_scan = Some(avatar_fp);
+            for chat in &s.chats {
+                if let Some(key) = chat_avatar_key(chat, &s.own_id, &s.own_name) {
+                    urls.push(key);
+                }
+            }
+            if let Some(sel) = s.selected.clone() {
+                if let Some(msgs) = s.messages.get(&sel) {
+                    for message in msgs {
+                        if let Some(key) = person_photo_key(&message.sender_id) {
+                            urls.push(key);
+                        }
+                    }
+                }
+                if let Some(chat) = s.chats.iter().find(|c| c.id == sel) {
+                    for person in &chat.members {
+                        if let Some(key) = person_photo_key(&person.id) {
+                            urls.push(key);
+                        }
+                    }
+                }
             }
         }
         for url in urls {

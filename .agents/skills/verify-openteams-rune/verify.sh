@@ -104,7 +104,7 @@ messages = [
 prefs = {
     "sidebar_width": 240, "sidebar_open": True,
     "inspector_width": 320, "inspector_open": True,
-    "pinned_chats": [], "closed_chats": [], "chat_order": [],
+    "pinned_chats": [], "collapsed_sections": [], "chat_order": [],
     "notifications_enabled": False,
 }
 (root / "chats.json").write_text(json.dumps(envelope(chats)))
@@ -244,7 +244,7 @@ scenes() {
   seed_cache "$scratch/cache"
   local out_dir="$EVIDENCE_ROOT/scenes"
   local scene
-  for scene in composer emoji signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview call; do
+  for scene in composer emoji avatars signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview call; do
     if [ "$scene" = composer ]; then
       OPENTEAMS_RUNE_CACHE_DIR="$scratch/cache" "$BIN" \
         --scene "$scene" \
@@ -259,6 +259,8 @@ scenes() {
   done
   assert_tree_contains "$out_dir/populated.tree.json" \
     "Verify Team Chat" "Quarterly plan is ready"
+  assert_tree_contains "$out_dir/avatars.tree.json" \
+    "Sam Sample" "Jo Sample, Sam Sample" "Quarterly plan is ready" "Profile photo"
   assert_tree_contains "$out_dir/settings.tree.json" "Settings"
   assert_tree_contains "$out_dir/images.tree.json" "Screenshots attached"
   assert_tree_contains "$out_dir/image-preview.tree.json" "Image" "Zoom in" "Zoom out" "Zoom to fit"

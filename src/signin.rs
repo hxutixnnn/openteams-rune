@@ -68,7 +68,7 @@ const SESSION_SCRIPT: &str = r#"(() => {
           }
         } catch (_) {}
       }
-      return JSON.stringify({csaBaseURL: route.chatSvcAggAfd, accessToken: token.secret, expiresAt: Number(token.expiresOn), messaging, search: searchDir.search, directory: searchDir.directory, refreshToken, oid: claims.oid, tid: claims.tid, name: claims.name || ''});
+      return JSON.stringify({csaBaseURL: route.chatSvcAggAfd, accessToken: token.secret, expiresAt: Number(token.expiresOn), messaging, search: searchDir.search, directory: searchDir.directory, directoryBaseURL: route.middleTier, refreshToken, oid: claims.oid, tid: claims.tid, name: claims.name || ''});
     } catch (_) {}
   }
   return '';
@@ -107,6 +107,7 @@ pub fn session_from_json(text: &str) -> Option<Session> {
         search_expiry,
         directory_token,
         directory_expiry,
+        directory_base: g("directoryBaseURL"),
         graph_token: String::new(),
         graph_expiry: None,
         refresh_token: g("refreshToken"),
