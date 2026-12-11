@@ -27,10 +27,10 @@ use std::sync::{Arc, Mutex, mpsc::{Receiver, Sender, TryRecvError, channel}};
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
-use rune::{Anim, AppSpec, Chrome, Color, Cx, El, Key, KeyEvent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SurfaceFit, TextEdit, TextStyle, Tx, WindowSpec, col, el, icon, oklch, row, text};
+use rune::{Anim, AppSpec, Chrome, Color, Cursor, Cx, El, Key, KeyEvent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SpringPair, SurfaceFit, TextEdit, TextStyle, Transition, Tx, WindowSpec, col, el, icon, oklch, row, text};
 use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, TabTearOut, TearOutSpec, Toolbar};
 use rune_theme_opencode::icons as ic;
-use rune_kit::{Button, ControlSize, CopyButton, Kit, Markdown, Menu, MenuItem, ScrollBar, ScrollBarStyle, Spinner, TextInput, context_menu};
+use rune_kit::{Button, ControlSize, CopyButton, ImageZoom, Kit, Markdown, Menu, MenuItem, Preview, ScrollBar, ScrollBarStyle, Spinner, TextInput, context_menu};
 
 use client::TeamsRead;
 use domain::{Chat, Folder, Message, Session};
@@ -124,6 +124,17 @@ fn toggle_saved(s: &mut State) {
     };
 }
 
+struct ImageViewing {
+    strip: Vec<(String, String)>,
+    at: usize,
+}
+
+impl ImageViewing {
+    fn place(&self) -> Option<&(String, String)> {
+        self.strip.get(self.at)
+    }
+}
+
 struct State {
     screen: Screen,
     tab: InspectorTab,
@@ -163,7 +174,8 @@ struct State {
     image_pending: HashSet<String>,
     image_queue: VecDeque<String>,
     image_inflight: u32,
-    expanded_images: HashSet<String>,
+    viewing: Option<ImageViewing>,
+    zoom: ImageZoom,
     media_tx: Sender<MediaMsg>,
     media_rx: Receiver<MediaMsg>,
     skype_cred: Arc<Mutex<Option<client::SkypeCred>>>,
@@ -334,7 +346,8 @@ fn init() -> State {
         image_pending: HashSet::new(),
         image_queue: VecDeque::new(),
         image_inflight: 0,
-        expanded_images: HashSet::new(),
+        viewing: None,
+        zoom: ImageZoom::new(),
         media_tx,
         media_rx,
         skype_cred: Arc::new(Mutex::new(None)),
@@ -398,6 +411,7 @@ fn disconnect(s: &mut State) {
     s.chat_order.clear();
     s.inspector_menu = None;
     s.inspector_add_open = false;
+    s.viewing = None;
     s.notif_seen.clear();
     s.notif_seeded = false;
     notify::set_badge(None);
@@ -446,9 +460,71 @@ fn fixture_persona(s: &mut State) {
     s.own_name = "Alex Example".to_string();
 }
 
+fn fixture_pixels(width: u32, height: u32, top: [u8; 3], bottom: [u8; 3]) -> Pixels {
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        let mix = if height > 1 { y as f32 / (height - 1) as f32 } else { 0.0 };
+        for x in 0..width {
+            let shade = (x as f32 / width.max(1) as f32 * 40.0) as u8;
+            rgba.push(((top[0] as f32 + (bottom[0] as f32 - top[0] as f32) * mix) as u8).saturating_add(shade / 8));
+            rgba.push(((top[1] as f32 + (bottom[1] as f32 - top[1] as f32) * mix) as u8).saturating_add(shade / 8));
+            rgba.push(((top[2] as f32 + (bottom[2] as f32 - top[2] as f32) * mix) as u8).saturating_add(shade / 8));
+            rgba.push(255);
+        }
+    }
+    let px = Pixels::new();
+    px.set(width, height, rgba);
+    px
+}
+
+fn fixture_images(s: &mut State, open: bool) {
+    fixture_persona(s);
+    let chat_id = "fixture-images".to_string();
+    let a = "https://fixture.invalid/images/hero.png".to_string();
+    let b = "https://fixture.invalid/images/second.png".to_string();
+    let c = "https://fixture.invalid/images/third.png".to_string();
+    s.chats = vec![Chat {
+        id: chat_id.clone(),
+        title: "Verify Team Chat".to_string(),
+        members: vec![
+            domain::Person { id: "fixture-oid".to_string(), name: "Alex Example".to_string() },
+            domain::Person { id: "sam".to_string(), name: "Sam Sample".to_string() },
+        ],
+        ..Default::default()
+    }];
+    s.folders.clear();
+    s.selected = Some(chat_id.clone());
+    let html = format!("<p>Screenshots attached</p><p><img src=\"{a}\"><img src=\"{b}\"><img src=\"{c}\"></p>");
+    let message = Message {
+        id: "fixture-img-msg".to_string(),
+        chat_id: chat_id.clone(),
+        sender_name: "Sam Sample".to_string(),
+        sender_id: "sam".to_string(),
+        html,
+        arrival: "2026-12-11T09:00:00".to_string(),
+        ..Default::default()
+    };
+    s.messages.insert(chat_id.clone(), vec![message]);
+    s.images.insert(a.clone(), fixture_pixels(800, 600, [61, 90, 115], [22, 34, 46]));
+    s.images.insert(b.clone(), fixture_pixels(600, 600, [107, 74, 58], [76, 51, 40]));
+    s.images.insert(c.clone(), fixture_pixels(900, 500, [70, 95, 80], [30, 45, 38]));
+    s.image_failed.clear();
+    s.image_pending.clear();
+    s.image_queue.clear();
+    if open {
+        let strip = chat_image_strip(s.messages.get(&chat_id).cloned().unwrap_or_default().as_slice());
+        s.zoom.reset();
+        s.viewing = Some(ImageViewing { strip, at: 0 });
+    } else {
+        s.viewing = None;
+    }
+}
+
 static SCENES: &[(&str, fn(&mut State))] = &[
     ("signed-out", |_| {}),
     ("populated", fixture_persona),
+    ("images", |s| fixture_images(s, false)),
+    ("image-preview", |s| fixture_images(s, true)),
     ("collapsed", |s| {
         fixture_persona(s);
         s.sidebar.set_open(false);
@@ -784,7 +860,298 @@ fn copy_button(message: &Message, k: &Kit) -> El {
         .key(format!("copy-{}", message.id))
 }
 
-fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, images: &HashMap<String, Pixels>, expanded: &HashSet<String>, t: &tok::Theme, k: &Kit) -> El {
+const BENTO_BASE: f32 = 360.0;
+const BENTO_MAX_ROW: f32 = 420.0;
+const BENTO_GAP: f32 = 4.0;
+const BENTO_RADIUS: f32 = 10.0;
+
+fn bento_rows(n: usize) -> Vec<(usize, usize)> {
+    let pairs = match n % 3 { _ if n <= 2 => 1, 0 => 0, 1 => 2, _ => 1 };
+    let mut out = Vec::new();
+    let mut at = 0;
+    for _ in 0..pairs.min(n / 2) {
+        out.push((at, 2));
+        at += 2;
+    }
+    while at < n {
+        let take = (n - at).min(3);
+        out.push((at, take));
+        at += take;
+    }
+    out
+}
+
+struct BentoBlock {
+    width: f32,
+}
+
+impl BentoBlock {
+    fn h(&self, at_base: f32) -> f32 {
+        (at_base * self.width / BENTO_BASE).min(BENTO_MAX_ROW)
+    }
+
+    fn justified(&self, aspects: &[f32], y: f32, out: &mut Vec<[f32; 4]>) -> f32 {
+        let room = self.width - BENTO_GAP * (aspects.len() - 1) as f32;
+        let sum: f32 = aspects.iter().sum();
+        let ceiling = self.h(if aspects.len() == 2 { 240.0 } else { 170.0 });
+        let h = (room / sum).clamp(self.h(96.0), ceiling).round();
+        let mut x = 0.0;
+        for (i, a) in aspects.iter().enumerate() {
+            let w = if i + 1 == aspects.len() { self.width - x } else { (room * a / sum).round() };
+            out.push([x, y, w, h]);
+            x += w + BENTO_GAP;
+        }
+        h
+    }
+
+    fn hero(&self, a: &[f32]) -> ((f32, f32), Vec<[f32; 4]>) {
+        let width = self.width;
+        if a[0] < 1.0 {
+            let h = self.h(280.0).round();
+            let big = (h * a[0]).clamp(width * 0.5, width * 0.62).round();
+            let (x, w, half) = (big + BENTO_GAP, width - big - BENTO_GAP, ((h - BENTO_GAP) / 2.0).round());
+            ((width, h), vec![[0.0, 0.0, big, h], [x, 0.0, w, half], [x, half + BENTO_GAP, w, h - half - BENTO_GAP]])
+        } else {
+            let top = (width / a[0]).clamp(self.h(150.0), self.h(220.0)).round();
+            let mut tiles = vec![[0.0, 0.0, width, top]];
+            let below = self.justified(&a[1..], top + BENTO_GAP, &mut tiles);
+            ((width, top + BENTO_GAP + below), tiles)
+        }
+    }
+}
+
+fn bento_tiles(sizes: &[(f32, f32)], width: f32) -> ((f32, f32), Vec<[f32; 4]>) {
+    let aspect = |&(w, h): &(f32, f32)| (w / h.max(1.0)).clamp(0.4, 2.5);
+    let aspects: Vec<f32> = sizes.iter().map(aspect).collect();
+    let b = BentoBlock { width: width.max(BENTO_BASE) };
+    match sizes {
+        [] => ((0.0, 0.0), Vec::new()),
+        [(w, h)] => ((*w, *h), vec![[0.0, 0.0, *w, *h]]),
+        [_, _, _] => b.hero(&aspects),
+        _ => {
+            let mut tiles = Vec::new();
+            let mut y = 0.0;
+            for (start, n) in bento_rows(aspects.len()) {
+                let h = b.justified(&aspects[start..start + n], y, &mut tiles);
+                y += h + BENTO_GAP;
+            }
+            ((b.width, y - BENTO_GAP), tiles)
+        }
+    }
+}
+
+fn thumb_size(px: &Pixels) -> (f32, f32) {
+    let (w, h) = px.size();
+    let (w, h) = (w as f32 / 2.0, h as f32 / 2.0);
+    let k = (320.0 / w.max(1.0)).min(240.0 / h.max(1.0)).min(1.0);
+    ((w * k).max(24.0), (h * k).max(24.0))
+}
+
+fn image_flight() -> Spring {
+    Spring::new(0.2, 0.0)
+}
+
+fn tile_ring(name: &str, color: Color) -> El {
+    el()
+        .key(name.to_string())
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .radius(BENTO_RADIUS)
+        .box_shadow(Shadow { spread: 0.5, color, inset: true, ..Shadow::default() })
+        .inert()
+        .a11y_hidden()
+}
+
+fn tile_bordered(tile: El, interactive: bool, k: &Kit) -> El {
+    if interactive {
+        tile.hover_group()
+            .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            .child(tile_ring("border", k.c.border_muted).group_opacity(1.0, 0.0))
+            .child(tile_ring("hover-border", k.c.border_strong).group_opacity(0.0, 1.0))
+    } else {
+        tile.child(tile_ring("border", k.c.border_muted))
+    }
+}
+
+fn image_place_id(message_id: &str, chunk_index: usize) -> String {
+    format!("img-{message_id}-{chunk_index}")
+}
+
+fn chat_image_strip(messages: &[Message]) -> Vec<(String, String)> {
+    let mut strip = Vec::new();
+    for m in messages {
+        for (i, chunk) in body_chunks(m).iter().enumerate() {
+            if let Chunk::Image(url) = chunk {
+                strip.push((image_place_id(&m.id, i), url.clone()));
+            }
+        }
+    }
+    strip
+}
+
+fn shared_image_strip(messages: &[Message]) -> Vec<(String, String)> {
+    let mut strip: Vec<(String, String)> = Vec::new();
+    for m in messages {
+        for chunk in body_chunks(m) {
+            if let Chunk::Image(url) = chunk {
+                if !strip.iter().any(|(_, u)| u == &url) {
+                    strip.push((format!("shared-media:{url}"), url.clone()));
+                }
+            }
+        }
+    }
+    strip
+}
+
+fn open_image_viewing(s: &mut State, tx: &mut Tx, strip: Vec<(String, String)>, at: usize) {
+    s.zoom.reset();
+    s.viewing = Some(ImageViewing { strip, at });
+    tx.animated();
+    tx.focus(rune_kit::image_zoom::CLOSE_KEY, false);
+}
+
+fn close_image_viewing(s: &mut State, tx: &mut Tx) {
+    s.viewing = None;
+    tx.animated();
+}
+
+fn step_image_viewing(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let m = ev.mods;
+    if m.cmd || m.ctrl || m.alt || m.logo || m.shift || !matches!(ev.key, Key::Left | Key::Right) {
+        return false;
+    }
+    if s.zoom.owns_escape() {
+        return true;
+    }
+    let Some(viewing) = &s.viewing else { return true };
+    let loaded = |j: usize| viewing.strip.get(j).is_some_and(|(_, url)| s.images.contains_key(url));
+    let next = if ev.key == Key::Left {
+        (0..viewing.at).rev().find(|&j| loaded(j))
+    } else {
+        (viewing.at + 1..viewing.strip.len()).find(|&j| loaded(j))
+    };
+    if let Some(j) = next {
+        tx.instant();
+        s.zoom.reset();
+        if let Some(v) = &mut s.viewing {
+            v.at = j;
+        }
+    }
+    true
+}
+
+fn image_gallery(message: &Message, run: &[(usize, String)], images: &HashMap<String, Pixels>, failed: &HashSet<String>, viewing_id: Option<&str>, strip: &[(String, String)], gallery_width: f32, t: &tok::Theme, k: &Kit) -> El {
+    let sizes: Vec<(f32, f32)> = run
+        .iter()
+        .map(|(_, url)| images.get(url).map(thumb_size).unwrap_or((160.0, 120.0)))
+        .collect();
+    let width = if run.len() > 1 { gallery_width } else { 0.0 };
+    let ((bw, bh), tiles) = bento_tiles(&sizes, width);
+    let mut block = el().key(format!("images-{}-{}", message.id, run[0].0)).size(bw, bh);
+    for ((chunk_idx, url), [x, y, w, h]) in run.iter().zip(tiles) {
+        let place_id = image_place_id(&message.id, *chunk_idx);
+        let tile_key = format!("img-{}-{chunk_idx}", message.id);
+        if viewing_id == Some(place_id.as_str()) {
+            block = block.child(el().key("image-viewer-held").size(w, h).absolute(x, y));
+            continue;
+        }
+        if let Some(px) = images.get(url) {
+            let at = strip.iter().position(|(id, _)| id == &place_id).unwrap_or(0);
+            let strip_owned: Vec<(String, String)> = if strip.is_empty() { vec![(place_id.clone(), url.clone())] } else { strip.to_vec() };
+            let thumb = el()
+                .key(tile_key)
+                .label("Image")
+                .size(w, h)
+                .radius(BENTO_RADIUS)
+                .fill(t.control_track)
+                .pixels_fit(px, SurfaceFit::Fill)
+                .absolute(x, y)
+                .matched(place_id)
+                .token_motion(image_flight())
+                .cursor(Cursor::ZoomIn)
+                .on_press(move |st: &mut State, tx: &mut Tx| {
+                    open_image_viewing(st, tx, strip_owned.clone(), at);
+                });
+            block = block.child(tile_bordered(thumb, true, k));
+        } else if failed.contains(url) {
+            let url_key = url.clone();
+            let tile = el()
+                .key(tile_key)
+                .label("Retry image")
+                .size(w, h)
+                .radius(BENTO_RADIUS)
+                .fill(t.control_track)
+                .center()
+                .absolute(x, y)
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .on_press(move |st: &mut State| {
+                    st.image_failed.remove(&url_key);
+                })
+                .child(icon(&ic::OUTLINE_PHOTO, 20.0).color(t.text_secondary));
+            block = block.child(tile_bordered(tile, true, k));
+        } else {
+            let tile = el()
+                .key(tile_key)
+                .label("Image")
+                .size(w, h)
+                .radius(BENTO_RADIUS)
+                .fill(t.control_track)
+                .absolute(x, y);
+            block = block.child(tile_bordered(tile, false, k));
+        }
+    }
+    block
+}
+
+fn image_viewer(s: &State, cx: &Cx<State>, k: &Kit) -> Vec<El> {
+    let Some(viewing) = &s.viewing else { return Vec::new() };
+    let Some((place_id, url)) = viewing.place() else { return Vec::new() };
+    let Some(px) = s.images.get(url) else { return Vec::new() };
+    let window = cx
+        .layout_size(rune_kit::image_zoom::KEY)
+        .or_else(|| cx.layout_size("shell-root"))
+        .unwrap_or([1280.0, 820.0]);
+    let fade = SpringPair::new(Spring::new(0.15, 0.0), Spring::new(0.12, 0.0));
+    let scrim = el()
+        .key("image-viewer-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(k.c.scrim)
+        .transition(Transition::opacity().springs(fade));
+    let (nw, nh) = px.size();
+    let natural = [nw.max(1) as f32, nh.max(1) as f32];
+    let picture = el()
+        .key("image-viewer-picture")
+        .w_full()
+        .h_full()
+        .radius(k.radius.md * s.zoom.view().scale)
+        .matched(place_id.clone())
+        .token_motion(image_flight())
+        .pixels_fit(px, SurfaceFit::Fill)
+        .transition(Transition::scale(0.96).springs(fade));
+    let picture = if s.zoom.gliding() { picture } else { picture.animated_changes() };
+    let image = el()
+        .key("image-viewer")
+        .role("img")
+        .label("Image")
+        .transition(Transition::none())
+        .child(picture);
+    let preview = Preview::new(|st: &mut State| &mut st.zoom, natural, image)
+        .icons(&ic::MINUS, &ic::PLUS)
+        .labels("Zoom out", "Zoom to fit", "Zoom in", "Close")
+        .format_level(|n| format!("{n}%"))
+        .controls_transition(Transition::opacity().springs(fade))
+        .pan_cursors(false)
+        .on_close(|st: &mut State, tx: &mut Tx| close_image_viewing(st, tx))
+        .on_key(step_image_viewing)
+        .build(&s.zoom, k, window, cx.is_reduced_motion())
+        .role("dialog")
+        .label("Image");
+    vec![scrim, preview]
+}
+
+fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, images: &HashMap<String, Pixels>, failed: &HashSet<String>, viewing_id: Option<&str>, strip: &[(String, String)], gallery_width: f32, t: &tok::Theme, k: &Kit) -> El {
     let name = if message.sender_name.is_empty() {
         "Unknown".to_string()
     } else {
@@ -792,44 +1159,26 @@ fn message_row(message: &Message, show_header: bool, own: bool, hovered: bool, i
     };
     let time = fmt_ts(&message.arrival);
     let mut chunks: Vec<El> = Vec::new();
-    for (i, chunk) in body_chunks(message).iter().enumerate() {
-        match chunk {
-            Chunk::Md(src) => chunks.push(markdown_el(src.clone(), format!("md-{}-{i}", message.id), k)),
-            Chunk::Image(url) => {
-                if let Some(px) = images.get(url) {
-                    let url_key = url.clone();
-                    let img_el = if expanded.contains(url) {
-                        el().pixels(px).w(560.0)
+    let src_chunks = body_chunks(message);
+    let effective_width = if own { gallery_width.min(536.0) } else { gallery_width };
+    let mut i = 0;
+    while i < src_chunks.len() {
+        match &src_chunks[i] {
+            Chunk::Md(src) => {
+                chunks.push(markdown_el(src.clone(), format!("md-{}-{i}", message.id), k));
+                i += 1;
+            }
+            Chunk::Image(_) => {
+                let mut run: Vec<(usize, String)> = Vec::new();
+                while i < src_chunks.len() {
+                    if let Chunk::Image(url) = &src_chunks[i] {
+                        run.push((i, url.clone()));
+                        i += 1;
                     } else {
-                        el().pixels_fit(px, SurfaceFit::Fit).w(440.0).h(300.0)
-                    };
-                    chunks.push(
-                        img_el
-                            .key(format!("img-{}-{i}", message.id))
-                            .radius(8.0)
-                            .on_press(move |st: &mut State| {
-                                if !st.expanded_images.remove(&url_key) {
-                                    st.expanded_images.insert(url_key.clone());
-                                }
-                            }),
-                    );
-                } else {
-                    chunks.push(
-                        row()
-                            .key(format!("img-{}-{i}", message.id))
-                            .gap(8.0)
-                            .center_y()
-                            .child(el().w(120.0).h(72.0).radius(6.0).fill(t.control_track))
-                            .child(
-                                col()
-                                    .grow(1.0)
-                                    .min_w(0.0)
-                                    .gap(1.0)
-                                    .child(text("Image").font(type_::BODY).color(t.text))
-                                    .child(text(url.clone()).font(type_::BODY).color(t.text_secondary).truncate()),
-                            ),
-                    );
+                        break;
+                    }
                 }
+                chunks.push(image_gallery(message, &run, images, failed, viewing_id, strip, effective_width, t, k));
             }
         }
     }
@@ -1230,6 +1579,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             st.status.clear();
             st.far_from_bottom = false;
             st.hover_msg = None;
+            st.viewing = None;
             st.needs_fetch = true;
         })
         .on_close(close_chat_tab)
@@ -1589,6 +1939,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     );
                 let q = s.shared_edit.text.trim().to_lowercase();
                 if s.shared_tab == SharedTab::Media {
+                    let media_strip = shared_image_strip(&selected_messages);
                     let mut seen = HashSet::new();
                     let mut rows: Vec<El> = Vec::new();
                     for m in &selected_messages {
@@ -1603,8 +1954,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                                 }
                                 let sub = format!("{name} · {}", fmt_ts(&m.arrival));
                                 let url_key = url.clone();
+                                let strip_for_row = media_strip.clone();
+                                let at_for_row = media_strip.iter().position(|(_, u)| u == &url).unwrap_or(0);
                                 let thumb = if let Some(px) = s.images.get(&url) {
-                                    el().key(format!("media-thumb-{}", m.id)).pixels_fit(px, SurfaceFit::Fit).w(56.0).h(40.0).radius(4.0)
+                                    el().key(format!("media-thumb-{}", m.id)).pixels_fit(px, SurfaceFit::Fit).w(56.0).h(40.0).radius(4.0).cursor(Cursor::ZoomIn)
                                 } else {
                                     el().key(format!("media-thumb-{}", m.id)).w(56.0).h(40.0).radius(4.0).fill(t.control_track)
                                 };
@@ -1615,8 +1968,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                                         .center_y()
                                         .child(thumb)
                                         .child(text(sub).font(type_::BODY).color(t.text_secondary).truncate())
-                                        .on_press(move |_st: &mut State, tx: &mut Tx| {
-                                            let _ = tx.open_url(&client::fullsize_image_url(&url_key));
+                                        .on_press(move |st: &mut State, tx: &mut Tx| {
+                                            if st.images.contains_key(&url_key) {
+                                                open_image_viewing(st, tx, strip_for_row.clone(), at_for_row);
+                                            }
                                         }),
                                 );
                             }
@@ -1946,6 +2301,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 } else {
                     names.join(", ")
                 };
+                let image_strip = chat_image_strip(&selected_messages);
+                let viewing_id: Option<String> = s.viewing.as_ref().and_then(|v| v.place()).map(|(id, _)| id.clone());
+                let gallery_width = cx.layout_size("timeline").map(|[w, _]| (w - 16.0).clamp(BENTO_BASE, 696.0)).unwrap_or(640.0);
                 let mut rows: Vec<El> = Vec::new();
                 let mut last_day = String::new();
                 for (i, m) in selected_messages.iter().enumerate() {
@@ -1976,7 +2334,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             !same_sender || is_own(s, p) != own || day_key(&p.arrival) != day
                         }
                     };
-                    rows.push(message_row(m, show_header, own, s.hover_msg.as_deref() == Some(m.id.as_str()), &s.images, &s.expanded_images, &t, k));
+                    rows.push(message_row(m, show_header, own, s.hover_msg.as_deref() == Some(m.id.as_str()), &s.images, &s.image_failed, viewing_id.as_deref(), &image_strip, gallery_width, &t, k));
                 }
                 if selected_messages.is_empty() && s.fetching {
                     rows.push(
@@ -2160,21 +2518,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         split = split.inspector(&s.inspector, |st: &mut State| &mut st.inspector, ins);
     }
     let split_el = split.build(k);
-    match side_toggle {
-        Some(toggle) => {
-            let mut root = el()
-                .key("shell-root")
-                .w_full()
-                .h_full()
-                .child(split_el)
-                .child(toggle.paint_order(1));
-            if !overlay.is_empty() {
-                root = root.children(overlay);
-            }
-            root
-        }
-        None => split_el,
+    let viewer_els = image_viewer(s, cx, k);
+    if side_toggle.is_none() && overlay.is_empty() && viewer_els.is_empty() {
+        return split_el;
     }
+    let mut root = el().key("shell-root").w_full().h_full().child(split_el);
+    if let Some(toggle) = side_toggle {
+        root = root.child(toggle.paint_order(1));
+    }
+    if !overlay.is_empty() {
+        root = root.children(overlay);
+    }
+    if !viewer_els.is_empty() {
+        root = root.children(viewer_els);
+    }
+    root
 }
 
 fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
@@ -2906,8 +3264,12 @@ fn submit_composer(s: &mut State) {
     }
 }
 
-fn poll(s: &mut State, _dt: f64, _tx: &mut rune::Tx) -> bool {
+fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
+
+    if s.viewing.is_some() {
+        changed |= s.zoom.poll(tx.clock(), tx);
+    }
 
     if s.screen == Screen::SignIn && s.session.is_none() {
         signin::ensure_attached(&s.slot);

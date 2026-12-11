@@ -10,6 +10,8 @@ Reading a conversation lets a user open the selected chat and see grouped messag
 - `reading-react` shows reaction chips with an emoji glyph and a count.
 - `reading-people` lists chat members in the inspector People tab.
 - `reading-jump` offers a jump-to-latest pill when the timeline is scrolled away from the tail.
+- `reading-images` shows message images as bento tiles, one image at its own shape and several in a justified block with a hairline border.
+- `image-preview` opens a clicked tile in a full-window preview with a scrim and zoom bar, zoom and pan gestures, and arrow-key stepping through the chat's loaded images.
 
 ## How to get to it (user POV)
 
@@ -29,6 +31,7 @@ Preconditions:
 - **Date divider.** Read the PNG. The timeline shows a `Today` divider above the seeded messages, because their arrival stamps fall on the render day in the seed.
 - **People list.** Read the tree labels. Run `grep -F "Sam Sample" target/verify-artifacts/reading/populated.tree.json` and `grep -F "Alex Example" target/verify-artifacts/reading/populated.tree.json`. Both names appear as members as well as senders.
 - **Jump to latest.** No headless command scrolls the timeline. Report `reading-jump` as not verified in this run. The seeded conversation is short, so the pill would not show even in a GUI pass.
+- **Images and preview render.** Render the `images` and `image-preview` scenes, which use a synthetic fixture chat with three decoded pictures. `verify.sh scenes` covers both. The `images` tree contains `Screenshots attached`; the `image-preview` tree contains `Image`, `Zoom in`, `Zoom out`, and `Zoom to fit`. Clicking a tile, zooming, panning, stepping with the arrow keys, and closing with Escape or the backdrop are gestures no headless command drives, so report them as not verified until a GUI pass.
 
 ## Gotchas
 
@@ -38,3 +41,4 @@ Preconditions:
 - Message actions on hover, including Copy, are gesture-only. They are not verified by a snapshot.
 - Tables flatten to text, mentions render plain, and custom emoji reactions show their text key instead of a glyph. A snapshot can prove the text is present. It cannot prove rich rendering that the app does not do.
 - Only the first 50 messages of a chat load. Older history has no load-more path in the current UI.
+- Image tiles have no right-click menu in this app. Copy, Save, and Reveal actions exist in OpenCode Rune's viewer but are not copied here.

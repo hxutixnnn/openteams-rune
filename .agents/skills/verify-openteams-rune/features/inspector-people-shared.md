@@ -9,7 +9,7 @@ The inspector lets a user see who is in the open chat, then find everything shar
 - `shared-items` lists server files and links with a sharer name, a date, and a kind label.
 - `shared-media` derives a media strip from images in loaded messages.
 - `shared-filter` narrows the item list by keyword.
-- `shared-open` opens the chosen item URL in the default browser.
+- `shared-open` opens a chosen file or link item URL in the default browser. A chosen media row opens that image in the in-app full-window preview instead.
 - `tab-close` closes a panel tab from its close button or a middle click. Closing the active tab selects its left neighbour, else its right. Closing the last tab closes the inspector; reopening it shows People, Search, and Shared rows to open one again.
 - `tab-reorder` drags a tab along the strip to a new position. The order is remembered across restarts.
 - `tab-add` opens the closed facets from the `+` at the strip's end. If none are closed, it lists all three and picking one selects it.
@@ -33,7 +33,7 @@ Preconditions:
 - **People tab renders members.** Render the populated scene and read its tree. Run `.agents/skills/verify-openteams-rune/verify.sh reading`. The tree contains `People`, `Alex Example`, and `Sam Sample`.
 - **Shared tab entry exists.** Render the populated scene and read its tree. Run `grep -F "Shared" target/verify-artifacts/reading/populated.tree.json`. The tree contains the `Shared` inspector tab label.
 - **Shared items from the server.** Fixture scenes have no session, so the server shared-items request never fires and no All, Files, or Links rows can render. Report `shared-items` as not verified. The seeded messages also contain no links, so the loaded-message fallback list is empty by construction.
-- **Media strip.** The seed contains no image messages, so the Media derivation has nothing to show. Report `shared-media` as not verified until the seed grows an image message with a cached image file.
+- **Media strip.** The seed contains no image messages, so the Media derivation has nothing to show in the `populated` scene. The synthetic `images` scene proves timeline tiles and the preview render, but no headless command opens the Shared tab or chooses a media row. Report `shared-media` row behaviour as not verified until a GUI pass.
 - **Keyword filter and open item.** No headless command types the filter or chooses a row. Report both as not verified.
 - **Tab close, reorder, add menu, and right-click menu.** The populated scene's tree contains the `People`, `Search`, and `Shared` tabs and the `Add tab` button, but no headless command clicks, middle-clicks, drags, or opens a menu. Report `tab-close`, `tab-reorder`, `tab-add`, and `tab-menu` as not verified until a GUI pass drives them.
 
@@ -41,6 +41,6 @@ Preconditions:
 
 - People shows names only. There are no photo avatars and no presence dots in this app, by design or by missing API. A snapshot can prove names rendered. It cannot prove richer people data that does not exist.
 - Bots appear with the literal name `Bot` when the server gives no better name.
-- Shared files open in the default browser. There is no in-app file preview to verify.
+- Shared files and links open in the default browser. There is no in-app file preview to verify. Media rows are the exception: they open the image preview.
 - Hiding the inspector with the `no-panel` scene proves the closed layout only. It does not prove the `Command-Option-B` toggle.
 - At the default 320pt pane width the tab titles fade and truncate, as OpenCode's do at its own 320pt minimum pane width. The full labels stay in the accessibility tree. Widening the pane shows them in full.

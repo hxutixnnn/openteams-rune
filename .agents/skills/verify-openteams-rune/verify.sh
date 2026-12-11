@@ -232,7 +232,7 @@ scenes() {
   seed_cache "$scratch/cache"
   local out_dir="$EVIDENCE_ROOT/scenes"
   local scene
-  for scene in signed-out populated collapsed no-panel settings signin signin-timeout signin-done; do
+  for scene in signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview; do
     render_scene "$scratch/cache" "$scene" "$out_dir"
     assert_png_not_blank "$out_dir/$scene.png"
     echo "scene ok: $scene"
@@ -240,6 +240,8 @@ scenes() {
   assert_tree_contains "$out_dir/populated.tree.json" \
     "Verify Team Chat" "Quarterly plan is ready"
   assert_tree_contains "$out_dir/settings.tree.json" "Settings"
+  assert_tree_contains "$out_dir/images.tree.json" "Screenshots attached"
+  assert_tree_contains "$out_dir/image-preview.tree.json" "Image" "Zoom in" "Zoom out" "Zoom to fit"
   remove_current_scratch
   echo "scenes ok"
   echo "evidence: $out_dir"
