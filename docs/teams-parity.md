@@ -54,8 +54,8 @@ Reading the tables: **✓** means the surface exists in that app, **—** means 
 | Highlighted @mentions | ✓ | — | Rune renders mention text plain |
 | Rich text: bold, italic, lists, quotes, links, code | ✓ | ✓ | Teams HTML → kit Markdown in Rune |
 | Tables | ✓ | — | Rune flattens table text |
-| Reactions with emoji glyph and count | ✓ | ✓ | Common keys map to emoji in Rune |
-| Custom emoji reactions as glyphs | ✓ | — | Rune shows the raw reaction name as text |
+| Reactions with emoji picture and count | ✓ | ✓ | Teams pack images fetched from the Teams CDN in Rune |
+| Custom emoji reactions as pictures | ✓ | — | Rune shows the raw reaction name as text for non-pack keys |
 | Hover actions (react, reply, more) | ✓ | — | Not captured this pass; Rune hover offers Copy only |
 | Inline fetched images | ✓ | — | Rune shows labelled rows with the URL, truncated |
 | File attachments | ✓ | — | No file preview in Rune |

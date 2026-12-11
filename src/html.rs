@@ -243,6 +243,15 @@ pub fn plain_text(html: &str) -> String {
                 tag.push(tc);
             }
             let lower = tag.to_lowercase();
+            if lower.starts_with("img") {
+                let is_emoji = attr(&tag, "itemtype").map(|v| v.contains("Emoji")).unwrap_or(false);
+                if is_emoji {
+                    if let Some(alt) = attr(&tag, "alt").filter(|a| !a.is_empty()) {
+                        line.push_str(&alt);
+                    }
+                }
+                continue;
+            }
             if lower.starts_with("br/") || lower == "br" || lower.starts_with("/p") || lower.starts_with("/div") || lower.starts_with("/li") {
                 let done = std::mem::take(&mut line);
                 if !done.trim().is_empty() {
@@ -261,6 +270,53 @@ pub fn plain_text(html: &str) -> String {
 
 pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn emoji_alt(tag: &str) -> Option<String> {
+    let is_emoji = attr(tag, "itemtype").map(|v| v.contains("Emoji")).unwrap_or(false);
+    if is_emoji {
+        attr(tag, "alt").filter(|a| !a.trim().is_empty())
+    } else {
+        None
+    }
+}
+
+fn emoji_inline(tag: &str) -> Option<(String, String)> {
+    let is_emoji = attr(tag, "itemtype").map(|v| v.contains("Emoji")).unwrap_or(false);
+    if !is_emoji {
+        return None;
+    }
+    let itemid = attr(tag, "itemid").filter(|k| crate::emoji::is_pack_key(k));
+    if let Some(key) = itemid {
+        return Some((key.clone(), crate::emoji::cdn_url(&key)));
+    }
+    let src = attr(tag, "src")?;
+    if let Some(key) = crate::emoji::url_key(&src) {
+        return Some((key.clone(), crate::emoji::cdn_url(&key)));
+    }
+    Some((crate::emoji::custom_name(&src), src))
+}
+
+/// Inline emoji pictures in document order as (shortcode name, fetch URL), for the image queue.
+pub fn inline_emojis(html: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut chars = html.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '<' {
+            continue;
+        }
+        let mut tag = String::new();
+        for tc in chars.by_ref() {
+            if tc == '>' {
+                break;
+            }
+            tag.push(tc);
+        }
+        if let Some(pair) = emoji_inline(&tag) {
+            out.push(pair);
+        }
+    }
+    out
 }
 
 /// Parse message HTML into display blocks.
@@ -342,15 +398,9 @@ pub fn blocks(html: &str) -> Vec<Block> {
             "br" => cur.push('\n'),
             "img" => {
                 close_link(&mut cur, &mut link_href, &mut link_open);
-                let is_emoji = attr(&tag, "itemtype").map(|v| v.contains("Emoji")).unwrap_or(false);
-                let face = if is_emoji {
-                    attr(&tag, "alt")
-                        .filter(|a| !a.trim().is_empty())
-                        .or_else(|| attr(&tag, "itemid").and_then(|id| crate::emoji::reaction_emoji(&id)))
-                } else {
-                    None
-                };
-                if let Some(face) = face {
+                if let Some((name, _)) = emoji_inline(&tag) {
+                    cur.push_str(&format!(":{name}:"));
+                } else if let Some(face) = emoji_alt(&tag) {
                     cur.push_str(&face);
                 } else {
                     flush(mode, &mut cur, &mut out);

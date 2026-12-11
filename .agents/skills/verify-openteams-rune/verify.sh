@@ -265,8 +265,8 @@ scenes() {
   assert_tree_contains "$out_dir/call.tree.json" "Call started" "Call ended" "2h 29m" "Sam Sample" "Alex Example"
   assert_tree_not_contains "$out_dir/call.tree.json" "orgid:fixture" "04000000FIXTURE" "fixture.invalid/call" "fixture-call-id" "wasGcpBotInvited"
   assert_tree_contains "$out_dir/composer.tree.json" "Type a message" "Send" "Insert emoji" "🤣" "🔥"
-  assert_tree_contains "$out_dir/emoji.tree.json" "Great work" "😄" "🥹" "🗿" "😆 2" "😄 3" "🤣 1"
-  assert_tree_not_contains "$out_dir/emoji.tree.json" "1f5ff_moyai 1" "grinningfacewithsmilingeyes 3"
+  assert_tree_contains "$out_dir/emoji.tree.json" "Great work" "grinningfacewithsmilingeyes" "faceholdingbacktears" "1f5ff_moyai" "laugh" "heart" "rofl"
+  assert_tree_not_contains "$out_dir/emoji.tree.json" "😄" "🥹" "🗿" "1f5ff_moyai 1" "grinningfacewithsmilingeyes 3"
   remove_current_scratch
   echo "scenes ok"
   echo "evidence: $out_dir"

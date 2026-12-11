@@ -56,14 +56,14 @@ const PROMPT_META: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.0
 const MENU_INSET: f32 = 8.0 + (21.0 - 20.0) / 2.0;
 const RHYTHM_S: f32 = 16.0;
 const RHYTHM_L: f32 = 32.0;
-const QUICK_REACTIONS: [(&str, &str, &str); 7] = [
-    ("like", "👍", "Like"),
-    ("heart", "❤️", "Love"),
-    ("laugh", "😆", "Laugh"),
-    ("surprised", "😮", "Surprised"),
-    ("sad", "😢", "Sad"),
-    ("angry", "😡", "Angry"),
-    ("fire", "🔥", "Fire"),
+const QUICK_REACTIONS: [(&str, &str); 7] = [
+    ("like", "Like"),
+    ("heart", "Love"),
+    ("laugh", "Laugh"),
+    ("surprised", "Surprised"),
+    ("sad", "Sad"),
+    ("angry", "Angry"),
+    ("fire", "Fire"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -598,6 +598,16 @@ fn fixture_emoji(s: &mut State) {
     let grin = "<img itemscope=\"\" itemtype=\"http://schema.skype.com/Emoji\" itemid=\"grinningfacewithsmilingeyes\" src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/grinningfacewithsmilingeyes/default/20_f.png\" alt=\"😄\" style=\"width:20px; height:20px\">";
     let tears = "<img itemscope=\"\" itemtype=\"http://schema.skype.com/Emoji\" itemid=\"faceholdingbacktears\" src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/faceholdingbacktears/default/20_f.png\" alt=\"🥹\" style=\"width:20px; height:20px\">";
     let moai = "<img itemscope=\"\" itemtype=\"http://schema.skype.com/Emoji\" itemid=\"1f5ff_moyai\" src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/1f5ff_moyai/default/20_f.png\" style=\"width:20px; height:20px\">";
+    for (key, top, bottom) in [
+        ("grinningfacewithsmilingeyes", [220, 80, 80], [160, 40, 40]),
+        ("faceholdingbacktears", [80, 140, 220], [40, 80, 160]),
+        ("1f5ff_moyai", [150, 150, 150], [90, 90, 90]),
+        ("laugh", [240, 200, 60], [200, 150, 30]),
+        ("heart", [220, 60, 120], [170, 30, 90]),
+        ("rofl", [90, 200, 120], [50, 150, 80]),
+    ] {
+        s.images.insert(emoji::cdn_url(key), fixture_pixels(40, 40, top, bottom));
+    }
     s.messages.insert(
         chat_id.clone(),
         vec![
@@ -640,6 +650,10 @@ static SCENES: &[(&str, fn(&mut State))] = &[
     ("composer", |s| {
         fixture_persona(s);
         s.emoji_open = true;
+        for (at, (key, _)) in emoji::PICKER.iter().enumerate() {
+            let shade = (at * 37 % 200 + 30) as u8;
+            s.images.insert(emoji::cdn_url(key), fixture_pixels(40, 40, [shade, 160, 220], [shade / 2, 100, 150]));
+        }
         s.session = Some(Session {
             account_id: "fixture-oid".to_string(),
             display_name: "Alex Example".to_string(),
@@ -913,9 +927,22 @@ fn body_chunks(message: &Message) -> Vec<Chunk> {
     out
 }
 
-fn markdown_el(src: String, key: String, k: &Kit) -> El {
-    Markdown::new(src)
-        .selectable(true)
+fn emoji_pixels(message: &Message, images: &HashMap<String, Pixels>) -> HashMap<String, Pixels> {
+    html::inline_emojis(&message.html)
+        .into_iter()
+        .filter_map(|(name, url)| images.get(&url).map(|px| (name, px.clone())))
+        .collect()
+}
+
+fn markdown_el(src: String, key: String, k: &Kit, emoji_px: HashMap<String, Pixels>) -> El {
+    let md = Markdown::new(src);
+    let md = if emoji_px.is_empty() {
+        md
+    } else {
+        let map = std::rc::Rc::new(emoji_px);
+        md.emoji(move |name| map.get(name).cloned())
+    };
+    md.selectable(true)
         .on_link_tx(|_s: &mut State, url: &str, tx: &mut Tx| {
             let _ = tx.open_url(url);
         })
@@ -938,7 +965,7 @@ fn msg_actions(message: &Message, k: &Kit) -> El {
     let mut r = row().key(format!("msg-actions-{}", message.id)).gap(4.0).center_y();
     let cid = chat_id.clone();
     let mid = message_id.clone();
-    r = r.child(msg_action_button("👍", k, move |st: &mut State| {
+    r = r.child(msg_action_button("Like", k, move |st: &mut State| {
         spawn_write(
             st,
             WriteAction::React {
@@ -991,12 +1018,12 @@ fn own_bubble_menu(message: &Message, open: bool, overlay: &mut Vec<El>, k: &Kit
         .open(open)
         .min_width(160.0)
         .on_close(|st: &mut State| st.msg_menu = None);
-    for (key, face, name) in QUICK_REACTIONS {
+    for (key, name) in QUICK_REACTIONS {
         let react_cid = cid.clone();
         let react_mid = mid.clone();
         let react_key = key.to_string();
         menu = menu.item(
-            MenuItem::new(format!("{face} {name}"))
+            MenuItem::new(name.to_string())
                 .key(format!("msg-react-{key}-{id}"))
                 .on_select(move |st: &mut State| {
                     spawn_write(
@@ -1439,7 +1466,7 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
     while i < src_chunks.len() {
         match &src_chunks[i] {
             Chunk::Md(src) => {
-                chunks.push(markdown_el(src.clone(), format!("md-{}-{i}", message.id), k));
+                chunks.push(markdown_el(src.clone(), format!("md-{}-{i}", message.id), k, emoji_pixels(message, images)));
                 i += 1;
             }
             Chunk::Image(_) => {
@@ -1460,17 +1487,35 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
         None
     } else {
         Some(row().gap(6.0).children(message.reactions.iter().map(|r| {
-            let label = match emoji::reaction_emoji(&r.key) {
-                Some(face) => format!("{face} {}", r.count),
-                None => format!("{} {}", r.key, r.count),
-            };
-            el()
+            let mut chip = el()
                 .key(format!("rx-{}-{}", message.id, r.key))
                 .radius(10.0)
                 .fill(t.control_track)
                 .px(8.0)
-                .py(2.0)
-                .child(text(label).font(type_::BODY).color(t.text))
+                .py(2.0);
+            if emoji::is_pack_key(&r.key) {
+                let url = emoji::cdn_url(&r.key);
+                let count = text(r.count.to_string()).font(type_::BODY).color(t.text);
+                let inner = if let Some(px) = images.get(&url) {
+                    row()
+                        .gap(4.0)
+                        .center_y()
+                        .child(el().key("rx-face").size(16.0, 16.0).radius(3.0).label(r.key.clone()).pixels_fit(px, SurfaceFit::Fill))
+                        .child(count)
+                } else if failed.contains(&url) {
+                    row().gap(4.0).center_y().child(text(r.key.clone()).font(type_::BODY).color(t.text)).child(count)
+                } else {
+                    row()
+                        .gap(4.0)
+                        .center_y()
+                        .child(el().key("rx-face").size(16.0, 16.0).radius(3.0).fill(t.text_secondary.alpha(0.3)))
+                        .child(count)
+                };
+                chip = chip.child(inner);
+            } else {
+                chip = chip.child(text(format!("{} {}", r.key, r.count)).font(type_::BODY).color(t.text));
+            }
+            chip
         })))
     };
     let id = message.id.clone();
@@ -2833,7 +2878,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .hover_motion(Anim::INSTANT, Anim::INSTANT)
                         .focus_ring(2.0, -2.0, k.c.border_focus)
                         .on_press(|st: &mut State| st.emoji_open = !st.emoji_open)
-                        .child(text("😀".to_string()).font(emoji_face));
+                        .child(match s.images.get(&emoji::cdn_url("grinningfacewithsmilingeyes")) {
+                            Some(px) => el().size(18.0, 18.0).pixels_fit(px, SurfaceFit::Fill),
+                            None => text("😄".to_string()).font(emoji_face),
+                        });
                     let toolbar = row()
                         .key("toolbar")
                         .h(44.0)
@@ -2849,8 +2897,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         let mut panel_rows: Vec<El> = Vec::new();
                         for (row_at, chunk) in emoji::PICKER.chunks(12).enumerate() {
                             let mut cells: Vec<El> = Vec::new();
-                            for (cell_at, ch) in chunk.iter().enumerate() {
-                                let ch: &'static str = ch;
+                            for (cell_at, entry) in chunk.iter().enumerate() {
+                                let (pack_key, ch): (&'static str, &'static str) = *entry;
+                                let url = emoji::cdn_url(pack_key);
+                                let face = match s.images.get(&url) {
+                                    Some(px) => el().size(20.0, 20.0).pixels_fit(px, SurfaceFit::Fill),
+                                    None => el().size(20.0, 20.0).radius(4.0).fill(k.c.hover),
+                                };
                                 cells.push(
                                     el()
                                         .key(format!("emoji-{}-{cell_at}", row_at * 12 + cell_at))
@@ -2863,7 +2916,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                                         .press(k.c.pressed)
                                         .hover_motion(Anim::INSTANT, Anim::INSTANT)
                                         .on_press(move |st: &mut State| insert_emoji(st, ch))
-                                        .child(text(ch.to_string()).font(emoji_face)),
+                                        .child(face),
                                 );
                             }
                             panel_rows.push(row().key(format!("emoji-row-{row_at}")).gap(2.0).children(cells));
@@ -3813,8 +3866,8 @@ fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
     loop {
         match s.media_rx.try_recv() {
             Ok(MediaMsg::Ready { url, width, height, rgba }) => {
-                if s.images.len() >= 80 {
-                    s.images.clear();
+                if s.images.len() >= 512 {
+                    s.images.retain(|held, _| held.contains("/personal-expressions/"));
                 }
                 let px = Pixels::new();
                 px.set(width, height, rgba);
@@ -3838,18 +3891,35 @@ fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
         }
     }
     if s.screen == Screen::Main {
+        let mut urls: Vec<String> = Vec::new();
         if let Some(sel) = s.selected.clone() {
             if let Some(msgs) = s.messages.get(&sel) {
                 for m in msgs {
                     for chunk in body_chunks(m) {
                         if let Chunk::Image(url) = chunk {
-                            if !s.images.contains_key(&url) && !s.image_pending.contains(&url) && !s.image_failed.contains(&url) {
-                                s.image_pending.insert(url.clone());
-                                s.image_queue.push_back(url);
-                            }
+                            urls.push(url);
+                        }
+                    }
+                    for (_name, url) in html::inline_emojis(&m.html) {
+                        urls.push(url);
+                    }
+                    for r in &m.reactions {
+                        if emoji::is_pack_key(&r.key) {
+                            urls.push(emoji::cdn_url(&r.key));
                         }
                     }
                 }
+            }
+        }
+        if s.emoji_open {
+            for (key, _) in emoji::PICKER {
+                urls.push(emoji::cdn_url(key));
+            }
+        }
+        for url in urls {
+            if !s.images.contains_key(&url) && !s.image_pending.contains(&url) && !s.image_failed.contains(&url) {
+                s.image_pending.insert(url.clone());
+                s.image_queue.push_back(url);
             }
         }
         spawn_image_workers(s);
