@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
 use rune::{AppSpec, Chrome, Color, Cx, El, Key, KeyEvent, NativeView, Pixels, ScrollSpec, Shadow, Spring, SurfaceFit, TextEdit, TextStyle, Tx, WindowSpec, col, el, oklch, row, text};
-use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabReorder, TabStrip, TabTearOut, TearOutSpec, Toolbar};
+use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, TabTearOut, TearOutSpec, Toolbar};
 use rune_theme_opencode::icons as ic;
 use rune_kit::{Button, ControlSize, CopyButton, IconButton, IconButtonVariant, Kit, Markdown, ScrollBar, ScrollBarStyle, Spinner, TextInput};
 
@@ -1029,7 +1029,6 @@ fn tear_out_chat(s: &mut State, t: TabTearOut, _tx: &mut Tx) {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
-    let accent = tok::accent(0, dark);
     let k = kit(dark);
     let mention_chats = s.messages.values().filter(|ms| ms.iter().any(|m| m.mentions_me)).count();
     let saved_chats = s.messages.values().filter(|ms| ms.iter().any(|m| m.pinned)).count();
@@ -1205,34 +1204,33 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     let inspector: Option<El> = if s.screen == Screen::Main && selected_chat.is_some() {
         let chat = selected_chat.unwrap();
-        let tabs = row()
-            .gap(6.0)
-            .children(
+        let active_tab_id = match s.tab {
+            InspectorTab::People => "people",
+            InspectorTab::Search => "search",
+            InspectorTab::Shared => "shared",
+        };
+        let tabs = TabStrip::new("inspector-tabs", TabOrientation::Horizontal)
+            .label("Inspector")
+            .fill(t.bg)
+            .overflow(TabOverflow::Scroll { fade_width: 16.0 })
+            .active(Some(active_tab_id))
+            .tabs(
                 [
-                    ("People", InspectorTab::People),
-                    ("Search", InspectorTab::Search),
-                    ("Shared", InspectorTab::Shared),
+                    ("people", "People", &ic::BULLET_LIST),
+                    ("search", "Search", &ic::MAGNIFYING_GLASS),
+                    ("shared", "Shared", &ic::OUTLINE_SHARE),
                 ]
                 .iter()
-                .map(|(name, tab)| {
-                    let on = s.tab == *tab;
-                    row()
-                        .key(format!("tab-{name}"))
-                        .px(10.0)
-                        .h(28.0)
-                        .center_y()
-                        .radius(6.0)
-                        .fill(if on { t.control_track } else { Color::TRANSPARENT })
-                        .child(
-                            text(*name)
-                                .font(type_::BODY)
-                                .color(if on { t.text } else { t.text_secondary }),
-                        )
-                        .role("tab")
-                        .label(*name)
-                        .on_press(move |st: &mut State| st.tab = *tab)
-                }),
-            );
+                .map(|(id, name, icon)| TabItem::new(*id, *name).icon(*icon).closable(false)),
+            )
+            .on_select(|st: &mut State, id, _tx| {
+                st.tab = match id {
+                    "search" => InspectorTab::Search,
+                    "shared" => InspectorTab::Shared,
+                    _ => InspectorTab::People,
+                };
+            })
+            .build(k);
         let mut body = col().key("inspector-body").w_full().gap(6.0);
         let mut search_field: Option<El> = None;
         match s.tab {
@@ -1476,7 +1474,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .px(16.0)
                 .py(16.0)
                 .child(tabs)
-                .child(el().w_full().h(2.0).radius(1.0).fill(accent))
                 .child(search_field.unwrap_or_else(el))
                 .child(
                     col()
