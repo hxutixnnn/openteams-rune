@@ -15,7 +15,7 @@ use std::hash::{Hash, Hasher};
 use opencode_kit::model::{SessionInfo, Transcript};
 use opencode_plugin_runtime::icons as plugin_icons;
 use opencode_plugin_spec::SlotName;
-use rune::{El, Tx, icon, row};
+use rune::{El, TextStyle, Tx, icon, row, text};
 
 use crate::App;
 use crate::palette::Pal;
@@ -125,6 +125,21 @@ pub(super) fn header_actions(
     precomputed: Option<ContextSnapshot>,
 ) -> Vec<El> {
     if crate::teams::enabled() {
+        if crate::teams::auth_ui_active(s) {
+            let font = TextStyle::new(12.0, 530.0).lh(16.0);
+            return vec![row()
+                .key("teams-header-signin")
+                .role("button")
+                .label("Sign in to Microsoft Teams")
+                .h(26.0)
+                .px(10.0)
+                .center()
+                .radius(6.0)
+                .fill(p.layer2)
+                .hover(p.hover)
+                .on_press(|s: &mut App, tx: &mut Tx| crate::teams::open_signin(s, tx))
+                .child(text("Sign in").font(font).color(p.text))];
+        }
         return Vec::new();
     }
     let ctx_el = (!crate::teams::enabled() && native_enabled(s, "context"))

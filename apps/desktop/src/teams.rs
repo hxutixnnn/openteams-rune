@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use opencode_kernel::Slot;
 use rune::TextStyle;
-use rune::{El, Tx, col, el, row, text};
+use rune::{Cx, El, NativeView, Tx, col, el, row, text};
 
 use teams_core::cache::Cache;
 use teams_core::client::{HttpTeamsRead, TeamsRead};
@@ -29,14 +29,27 @@ pub struct TeamsSlot {
     pub inspector_tab: String,
     pub chat_by_session: HashMap<String, String>,
     pub shared_lines: HashMap<String, Vec<String>>,
+    pub native: NativeView,
+    pub next_renew_at: Option<Instant>,
+    pub renewing: bool,
+    pub auth_failed: bool,
+    pub silent_tried: bool,
+    pub silent_running: bool,
+    pub signin_sheet: bool,
+    pub signin_started: Option<Instant>,
+    pub signin_timed_out: bool,
+    pub just_signed_in: bool,
 }
 
 pub(crate) static TEAMS: Slot<TeamsSlot> = Slot::new();
+
+pub const SIGNIN_OVERLAY_ID: &str = "dialog.teams_signin";
 
 pub struct TeamsUpdate {
     pub json: String,
     pub shared: Option<(String, Vec<String>)>,
     pub session: Option<Session>,
+    pub renew_failed: bool,
 }
 
 struct FetchOk {
@@ -535,6 +548,23 @@ fn run_fetch(session: Session, cache: Cache, selected: Option<String>) -> Result
     }
 }
 
+fn spawn_renew(session: Session, tx: Sender<TeamsUpdate>) {
+    std::thread::spawn(move || {
+        let update = match teams_core::client::renew_session(&session) {
+            Ok(renewed) => {
+                let _ = teams_core::keychain::save_session(&renewed);
+                TeamsUpdate { json: String::new(), shared: None, session: Some(renewed), renew_failed: false }
+            }
+            Err(_) => TeamsUpdate { json: String::new(), shared: None, session: None, renew_failed: true },
+        };
+        let _ = tx.send(update);
+    });
+}
+
+fn auth_live_context(slot: &TeamsSlot) -> bool {
+    enabled() && !crate::headless() && !crate::demo::requested() && slot.cache.is_some() && slot.tx.is_some()
+}
+
 pub fn startup_fixture(app: &mut App) -> Option<String> {
     if !enabled() || crate::demo::requested() {
         return None;
@@ -544,25 +574,27 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
     } else {
         teams_core::keychain::load_session().filter(|s| s.is_signed_in())
     };
-    let (json, mapping, live_session, cache) = match session {
+    let (json, mapping, live_session, cache, auth_failed) = match session {
         Some(sess) => {
             let cache = Cache::for_session(&sess.account_id, &sess.tenant_id);
-            let (json, mapping) = match fixture_from_cache(&cache, Some(&sess)) {
-                Some(pair) => pair,
+            match fixture_from_cache(&cache, Some(&sess)) {
+                Some((json, mapping)) => (Some(json), mapping, Some(sess), cache, false),
                 None => match run_fetch(sess.clone(), cache.clone(), None) {
                     Ok(ok) => {
                         let messages: HashMap<String, Vec<Message>> = ok.messages.into_iter().collect();
-                        fixture_json(&ok.chats, &ok.folders, &messages, &sess.display_name, &sess.account_id)
+                        let (json, mapping) = fixture_json(&ok.chats, &ok.folders, &messages, &sess.display_name, &sess.account_id);
+                        (Some(json), mapping, Some(sess), cache, false)
                     }
-                    Err(_) => return None,
+                    Err(_) => (None, HashMap::new(), Some(sess), cache, true),
                 },
-            };
-            (json, mapping, Some(sess), cache)
+            }
         }
         None => {
             let cache = Cache::unpartitioned();
-            let (json, mapping) = fixture_from_cache(&cache, None)?;
-            (json, mapping, None, cache)
+            match fixture_from_cache(&cache, None) {
+                Some((json, mapping)) => (Some(json), mapping, None, cache, false),
+                None => (None, HashMap::new(), None, cache, false),
+            }
         }
     };
     let (tx, rx) = channel();
@@ -571,17 +603,132 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
     } else {
         Some(Instant::now())
     };
+    let renew_at_startup = live_session
+        .as_ref()
+        .is_some_and(|sess| !auth_failed && teams_core::client::proactive_renew_due(sess, teams_core::client::now_epoch_secs()));
     {
         let slot = app.kernel.slots.get_mut(&TEAMS);
-        slot.session = live_session;
+        slot.session = live_session.clone();
         slot.cache = Some(cache);
-        slot.tx = Some(tx);
+        slot.tx = Some(tx.clone());
         slot.rx = Some(rx);
         slot.chat_by_session = mapping;
         slot.last_fetch = last_fetch;
         slot.fetching = false;
+        slot.auth_failed = auth_failed;
+        slot.next_renew_at = if live_session.is_some() && !auth_failed {
+            Some(Instant::now() + Duration::from_secs(45 * 60))
+        } else {
+            None
+        };
+        slot.renewing = renew_at_startup;
     }
-    Some(json)
+    if renew_at_startup {
+        if let Some(sess) = live_session {
+            spawn_renew(sess, tx);
+        }
+    }
+    json
+}
+
+fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
+    let _ = teams_core::keychain::save_session(&sess);
+    teams_core::signin::silent_stop();
+    let cache = Cache::for_session(&sess.account_id, &sess.tenant_id);
+    let cached = fixture_from_cache(&cache, Some(&sess));
+    {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.session = Some(sess.clone());
+        slot.cache = Some(cache);
+        slot.auth_failed = false;
+        slot.silent_running = false;
+        slot.next_renew_at = Some(Instant::now() + Duration::from_secs(45 * 60));
+        slot.last_fetch = Instant::now().checked_sub(Duration::from_secs(31));
+        if via_sheet {
+            slot.just_signed_in = true;
+            slot.signin_timed_out = false;
+        } else {
+            slot.signin_sheet = false;
+            slot.just_signed_in = false;
+        }
+        if let Some((_, mapping)) = &cached {
+            slot.chat_by_session = mapping.clone();
+        }
+    }
+    if let Some((json, _)) = cached {
+        s.load_fixture(&json);
+    }
+    true
+}
+
+fn drive_auth(s: &mut App) -> bool {
+    let mut changed = false;
+    let (session, tx, live) = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        (slot.session.clone(), slot.tx.clone(), auth_live_context(slot))
+    };
+    if !live {
+        return false;
+    }
+    let Some(tx) = tx else { return false };
+    let expiring = session.as_ref().is_some_and(|sess| teams_core::client::proactive_renew_due(sess, teams_core::client::now_epoch_secs()));
+    let (spawn, silent_kick) = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        let periodic = slot.next_renew_at.is_some_and(|t| Instant::now() >= t);
+        let spawn = session.is_some() && !slot.renewing && !slot.auth_failed && (expiring || periodic);
+        if spawn {
+            slot.renewing = true;
+            slot.next_renew_at = Some(Instant::now() + Duration::from_secs(45 * 60));
+        }
+        let silent_kick = !slot.silent_tried && !slot.silent_running && (slot.session.is_none() || slot.auth_failed);
+        if silent_kick {
+            slot.silent_tried = true;
+            slot.silent_running = true;
+        }
+        (spawn, silent_kick)
+    };
+    if spawn {
+        if let Some(sess) = &session {
+            spawn_renew(sess.clone(), tx);
+        }
+    }
+    if silent_kick {
+        teams_core::signin::silent_start();
+    }
+    let silent_running = s.kernel.slots.get_mut(&TEAMS).silent_running;
+    if silent_running {
+        match teams_core::signin::silent_poll() {
+            teams_core::signin::SilentOutcome::Ready(sess) => changed |= adopt_session(s, sess, false),
+            teams_core::signin::SilentOutcome::Failed => {
+                teams_core::signin::silent_stop();
+                let slot = s.kernel.slots.get_mut(&TEAMS);
+                slot.silent_running = false;
+                slot.signin_sheet = true;
+                slot.signin_started = Some(Instant::now());
+                slot.signin_timed_out = false;
+                slot.just_signed_in = false;
+                changed = true;
+            }
+            teams_core::signin::SilentOutcome::Pending => {}
+        }
+    }
+    let (sheet_open, just_signed, native, started) = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        (slot.signin_sheet, slot.just_signed_in, slot.native.clone(), slot.signin_started)
+    };
+    if sheet_open && !just_signed {
+        teams_core::signin::ensure_attached(&native);
+        if let Some(sess) = teams_core::signin::poll_scrape(&native) {
+            changed |= adopt_session(s, sess, true);
+        } else if started.is_some_and(|t| t.elapsed() >= Duration::from_secs(300)) {
+            let slot = s.kernel.slots.get_mut(&TEAMS);
+            if !slot.signin_timed_out {
+                slot.signin_timed_out = true;
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
@@ -593,25 +740,35 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
         let update = slot.rx.as_ref().and_then(|rx| rx.try_recv().ok());
         if update.is_some() {
             slot.fetching = false;
+            slot.renewing = false;
         }
         update
     };
     if let Some(update) = update {
-        if !update.json.is_empty() {
-            {
-                let slot = s.kernel.slots.get_mut(&TEAMS);
-                if let Some(sess) = &update.session {
-                    slot.session = Some(sess.clone());
-                }
-                if let Some((sid, lines)) = &update.shared {
-                    slot.shared_lines.insert(sid.clone(), lines.clone());
-                }
+        let applied = update.session.is_some() || update.renew_failed;
+        {
+            let slot = s.kernel.slots.get_mut(&TEAMS);
+            if update.renew_failed {
+                slot.auth_failed = true;
             }
+            if let Some(sess) = &update.session {
+                slot.session = Some(sess.clone());
+                slot.auth_failed = false;
+                slot.next_renew_at = Some(Instant::now() + Duration::from_secs(45 * 60));
+            }
+            if let Some((sid, lines)) = &update.shared {
+                slot.shared_lines.insert(sid.clone(), lines.clone());
+            }
+        }
+        if !update.json.is_empty() {
             s.load_fixture(&update.json);
             return true;
         }
-        return false;
+        if applied && update.session.is_some() {
+            return true;
+        }
     }
+    let changed = drive_auth(s);
     let (session, cache, selected, tx, due) = {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         let route_chat = match &*s.route {
@@ -649,15 +806,20 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
                             &session.display_name,
                             &session.account_id,
                         );
-                        TeamsUpdate { json, shared: ok.shared, session: ok.session }
+                        TeamsUpdate { json, shared: ok.shared, session: ok.session, renew_failed: false }
                     }
-                    Err(_) => TeamsUpdate { json: String::new(), shared: None, session: None },
+                    Err(e) => TeamsUpdate {
+                        json: String::new(),
+                        shared: None,
+                        session: None,
+                        renew_failed: e.contains("401") || e.contains("403") || e.contains("renewal"),
+                    },
                 };
                 let _ = tx.send(update);
             });
         }
     }
-    false
+    changed
 }
 
 pub fn send_fixture(s: &App, session_id: &str, text: &str) -> bool {
@@ -676,7 +838,7 @@ pub fn send_fixture(s: &App, session_id: &str, text: &str) -> bool {
     let text = text.to_string();
     std::thread::spawn(move || {
         if teams_core::client::send_message(&session, &chat_id, &text, None).is_err() {
-            let _ = tx.send(TeamsUpdate { json: String::new(), shared: None, session: None });
+            let _ = tx.send(TeamsUpdate { json: String::new(), shared: None, session: None, renew_failed: false });
             return;
         }
         let client = HttpTeamsRead::new(session.clone());
@@ -684,8 +846,8 @@ pub fn send_fixture(s: &App, session_id: &str, text: &str) -> bool {
             let _ = cache.save_messages(&chat_id, &msgs);
         }
         let _ = tx.send(match fixture_from_cache(&cache, Some(&session)) {
-            Some((json, _)) => TeamsUpdate { json, shared: None, session: None },
-            None => TeamsUpdate { json: String::new(), shared: None, session: None },
+            Some((json, _)) => TeamsUpdate { json, shared: None, session: None, renew_failed: false },
+            None => TeamsUpdate { json: String::new(), shared: None, session: None, renew_failed: false },
         });
     });
     true
@@ -850,4 +1012,145 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
         )
         .child(el().key("teams-inspector-rule").w_full().h(1.0).fill(p.border))
         .child(col().key("teams-inspector-body").w_full().grow(1.0).shrink().min_h(0.0).children(content))
+}
+
+pub fn account_label(s: &App) -> Option<String> {
+    let slot = s.kernel.slots.untracked(&TEAMS);
+    slot.session.as_ref().map(|sess| {
+        if sess.display_name.is_empty() {
+            sess.account_id.clone()
+        } else {
+            sess.display_name.clone()
+        }
+    })
+}
+
+pub fn auth_ui_active(s: &App) -> bool {
+    if !enabled() || crate::headless() || crate::demo::requested() {
+        return false;
+    }
+    let slot = s.kernel.slots.untracked(&TEAMS);
+    slot.cache.is_some() && slot.session.is_none()
+}
+
+pub fn open_signin(s: &mut App, _tx: &mut Tx) {
+    let native = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.signin_sheet = true;
+        slot.signin_started = Some(Instant::now());
+        slot.signin_timed_out = false;
+        slot.just_signed_in = false;
+        slot.native.clone()
+    };
+    teams_core::signin::reload(&native);
+}
+
+pub fn close_signin(s: &mut App) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.signin_sheet = false;
+    slot.just_signed_in = false;
+    slot.signin_timed_out = false;
+}
+
+pub fn sign_out(s: &mut App) {
+    teams_core::signin::silent_stop();
+    let _ = teams_core::keychain::delete_session();
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.session = None;
+    slot.next_renew_at = None;
+    slot.renewing = false;
+    slot.auth_failed = false;
+    slot.silent_tried = true;
+    slot.silent_running = false;
+    slot.signin_sheet = false;
+    slot.just_signed_in = false;
+    slot.signin_timed_out = false;
+}
+
+pub fn force_signin_sheet(s: &mut App) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.signin_sheet = true;
+    slot.signin_started = Some(Instant::now());
+    slot.signin_timed_out = false;
+    slot.just_signed_in = false;
+}
+
+fn sheet_button(p: &Pal, key: &str, label: &str, primary: bool, on_press: impl Fn(&mut App, &mut Tx) + 'static) -> El {
+    row()
+        .key(key.to_string())
+        .role("button")
+        .label(label.to_string())
+        .h(32.0)
+        .px(14.0)
+        .center()
+        .radius(6.0)
+        .fill(if primary { p.text } else { p.layer2 })
+        .hover(p.hover)
+        .on_press(on_press)
+        .child(text(label.to_string()).font(BODY_MED).color(if primary { p.bg_base } else { p.text }))
+}
+
+pub fn signin_dialog(s: &App, p: &Pal, _cx: &Cx<App>) -> Vec<El> {
+    if !enabled() || crate::demo::requested() {
+        return Vec::new();
+    }
+    let (open, just_signed, timed_out, name, native) = {
+        let slot = s.kernel.slots.get(&TEAMS);
+        (
+            slot.signin_sheet,
+            slot.just_signed_in,
+            slot.signin_timed_out,
+            slot.session.as_ref().map(|sess| sess.display_name.clone()),
+            slot.native.clone(),
+        )
+    };
+    if !open {
+        return Vec::new();
+    }
+    let (title, subtitle) = if just_signed {
+        ("Signed in".to_string(), format!("Signed in as {}. Your session is saved in this app's item in your Mac Keychain.", name.unwrap_or_default()))
+    } else if timed_out {
+        ("Sign in to Microsoft Teams".to_string(), "The sign-in page did not finish in time. Retry loads it again.".to_string())
+    } else {
+        (
+            "Sign in to Microsoft Teams".to_string(),
+            "Finish signing in in the page below, including any MFA prompt. This sheet continues on its own when Microsoft hands back your session. Tick \"Stay signed in\" if Microsoft offers it.".to_string(),
+        )
+    };
+    let mut buttons: Vec<El> = Vec::new();
+    if just_signed {
+        buttons.push(sheet_button(p, "teams-signin-continue", "Continue", true, |s: &mut App, _tx: &mut Tx| {
+            close_signin(s);
+        }));
+    } else {
+        if timed_out {
+            buttons.push(sheet_button(p, "teams-signin-retry", "Retry", true, |s: &mut App, tx: &mut Tx| {
+                open_signin(s, tx);
+            }));
+        }
+        buttons.push(sheet_button(p, "teams-signin-cancel", "Cancel", false, |s: &mut App, _tx: &mut Tx| {
+            close_signin(s);
+        }));
+    }
+    let mut body = col()
+        .key("teams-signin-card")
+        .w(760.0)
+        .padding(20.0)
+        .gap(12.0)
+        .child(text(title).font(TextStyle::new(16.0, 530.0).lh(20.0)).color(p.text))
+        .child(text(subtitle).font(BODY).color(p.muted).wrap());
+    if !just_signed {
+        body = body.child(
+            el()
+                .key("teams-signin-slot")
+                .w_full()
+                .h(420.0)
+                .radius(6.0)
+                .fill(p.layer2)
+                .native_view(&native),
+        );
+    }
+    body = body.child(row().key("teams-signin-buttons").w_full().gap(8.0).justify_end().children(buttons));
+    let card = opencode_ui::widgets::dialog_card(p, opencode_ui::widgets::DialogKind::Form).child(body);
+    opencode_ui::widgets::modal("teams-signin", p, card, None)
 }

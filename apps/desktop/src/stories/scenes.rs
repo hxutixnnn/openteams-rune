@@ -142,6 +142,10 @@ rune_register::register!(SCENE_LIST: Scene = [
         open_settled(s);
         s.open_switcher();
     }),
+    ("teams-signin", |s| {
+        open_settled(s);
+        crate::teams::force_signin_sheet(s);
+    }),
     ("streaming", streaming_scene),
     // The open session's turn still running, so Enter steers and ⌘⏎ queues.
     ("busy", busy_scene),

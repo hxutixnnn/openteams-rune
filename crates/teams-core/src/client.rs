@@ -697,14 +697,46 @@ pub fn renew_session(session: &Session) -> Result<Session, String> {
     Ok(out)
 }
 
-pub fn token_stale(expiry: &Option<String>) -> bool {
-    let now = std::time::SystemTime::now()
+pub fn now_epoch_secs() -> f64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0);
+        .unwrap_or(0.0)
+}
+
+pub fn token_expiring_within(expiry: &Option<String>, within_secs: f64, now_secs: f64) -> bool {
     match expiry {
         None => true,
-        Some(s) => s.parse::<f64>().map(|exp| exp <= now + 60.0).unwrap_or(true),
+        Some(s) => s.parse::<f64>().map(|exp| exp <= now_secs + within_secs).unwrap_or(true),
+    }
+}
+
+pub fn token_stale(expiry: &Option<String>) -> bool {
+    token_expiring_within(expiry, 60.0, now_epoch_secs())
+}
+
+pub fn proactive_renew_due(session: &Session, now_secs: f64) -> bool {
+    !session.refresh_token.is_empty() && token_expiring_within(&session.csa_expiry, 600.0, now_secs)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthTier {
+    Live,
+    ProactiveRenew,
+    SilentWebAuth,
+    VisibleSignIn,
+}
+
+pub fn auth_tier(session: Option<&Session>, now_secs: f64) -> AuthTier {
+    let Some(session) = session.filter(|s| s.is_signed_in()) else {
+        return AuthTier::SilentWebAuth;
+    };
+    if proactive_renew_due(session, now_secs) {
+        AuthTier::ProactiveRenew
+    } else if token_expiring_within(&session.csa_expiry, 600.0, now_secs) {
+        AuthTier::SilentWebAuth
+    } else {
+        AuthTier::Live
     }
 }
 
@@ -1319,4 +1351,51 @@ pub fn delete_message(session: &Session, chat_id: &str, message_id: &str) -> Res
         None,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signed_in(expiry: Option<f64>, refresh: &str) -> Session {
+        Session {
+            csa_base: "https://teams.cloud.microsoft/api/csa/emea".to_string(),
+            csa_token: "token".to_string(),
+            csa_expiry: expiry.map(|v| v.to_string()),
+            refresh_token: refresh.to_string(),
+            ..Session::default()
+        }
+    }
+
+    #[test]
+    fn expiry_within_window() {
+        let now = 1_000_000.0;
+        assert!(token_expiring_within(&None, 600.0, now));
+        assert!(token_expiring_within(&Some("garbage".to_string()), 600.0, now));
+        assert!(token_expiring_within(&Some((now + 599.0).to_string()), 600.0, now));
+        assert!(token_expiring_within(&Some((now + 600.0).to_string()), 600.0, now));
+        assert!(!token_expiring_within(&Some((now + 601.0).to_string()), 600.0, now));
+        assert!(!token_expiring_within(&Some((now + 3600.0).to_string()), 600.0, now));
+    }
+
+    #[test]
+    fn proactive_due_needs_refresh_token() {
+        let now = 1_000_000.0;
+        assert!(proactive_renew_due(&signed_in(Some(now + 60.0), "refresh"), now));
+        assert!(!proactive_renew_due(&signed_in(Some(now + 3600.0), "refresh"), now));
+        assert!(!proactive_renew_due(&signed_in(Some(now + 60.0), ""), now));
+        assert!(proactive_renew_due(&signed_in(None, "refresh"), now));
+    }
+
+    #[test]
+    fn tier_transitions() {
+        let now = 1_000_000.0;
+        assert_eq!(auth_tier(None, now), AuthTier::SilentWebAuth);
+        assert_eq!(auth_tier(Some(&Session::default()), now), AuthTier::SilentWebAuth);
+        assert_eq!(auth_tier(Some(&signed_in(Some(now + 3600.0), "refresh")), now), AuthTier::Live);
+        assert_eq!(auth_tier(Some(&signed_in(Some(now + 300.0), "refresh")), now), AuthTier::ProactiveRenew);
+        assert_eq!(auth_tier(Some(&signed_in(Some(now - 10.0), "refresh")), now), AuthTier::ProactiveRenew);
+        assert_eq!(auth_tier(Some(&signed_in(Some(now + 300.0), "")), now), AuthTier::SilentWebAuth);
+        assert_eq!(auth_tier(Some(&signed_in(None, "")), now), AuthTier::SilentWebAuth);
+    }
 }

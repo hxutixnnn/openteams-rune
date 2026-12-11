@@ -268,6 +268,36 @@ fn build_general_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) 
     super::section(p, "settings-general-section", Some(t!("settings.general.section.general")), list(p, "settings-list", rows))
 }
 
+fn teams_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
+    let account = s.teams_account();
+    let signed_in = account.is_some();
+    let description = match &account {
+        Some(name) => format!("Signed in as {name}."),
+        None => "Not signed in.".to_string(),
+    };
+    let label = if signed_in { "Sign out" } else { "Sign in" };
+    let control = row()
+        .key("settings-teams-account-button")
+        .role("button")
+        .label(label)
+        .h(28.0)
+        .px(12.0)
+        .center()
+        .radius(6.0)
+        .fill(p.layer2)
+        .hover(p.hover)
+        .on_press(move |s: &mut H, tx: &mut Tx| {
+            if signed_in {
+                s.teams_sign_out();
+            } else {
+                s.teams_sign_in(tx);
+            }
+        })
+        .child(text(label).font(UI).color(p.text));
+    let rows = vec![setting(p, "teams-account", "Microsoft Teams account", &description, control)];
+    super::section(p, "settings-teams-section", Some("Microsoft Teams"), list(p, "settings-teams-list", rows))
+}
+
 pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     let pal_key = (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp());
     let shared_inputs = (
@@ -288,11 +318,13 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     // Isolate native Preferences and Timeline sections from contributed plugin sections so
     // background plugin updates (e.g. `plugin:updater`) rebuild only their own small card.
     let general = rune::region_with("settings-general-section", general_inputs, || build_general_section(s, p));
+    let teams = s.teams_mode().then(|| teams_section(s, p));
     let timeline = rune::region_with("settings-timeline-section", shared_inputs, || super::timeline::section(s, p));
     let body = col()
         .w_full()
         .gap(32.0)
         .child(general)
+        .children(teams)
         .child(timeline)
         .children(s.plugin_sections_for_page(p, "general"));
     page_with(

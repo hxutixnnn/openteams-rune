@@ -219,6 +219,9 @@ doctor() {
   assert_tree_contains "$out_dir/main.tree.json" \
     "Verify Team Chat" "Sam Sample" "Quarterly plan is ready" "Message"
   assert_tree_not_contains "$out_dir/main.tree.json" "Claude Opus" "anthropic"
+  render_fixture_scene signin teams-signin "$out_dir"
+  assert_png_not_blank "$out_dir/signin.png"
+  assert_tree_contains "$out_dir/signin.tree.json" "Sign in to Microsoft Teams"
   echo "doctor ok"
   echo "evidence: $out_dir/main.png"
   echo "evidence: $out_dir/main.tree.json"

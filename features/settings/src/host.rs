@@ -46,6 +46,14 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn teams_mode(&self) -> bool {
         false
     }
+    /// Signed-in Teams account name in Teams mode, when a session exists.
+    fn teams_account(&self) -> Option<String> {
+        None
+    }
+    /// Open the Teams sign-in sheet (Tier 3 visible re-auth).
+    fn teams_sign_in(&mut self, _tx: &mut Tx) {}
+    /// Drop the Teams session and its stored refresh token.
+    fn teams_sign_out(&mut self) {}
     /// State of the `env_secrets` server flag for `server`: `None` while loading, `Some(true)`
     /// when enabled, `Some(false)` when disabled/unsupported (`opencode#68325`).
     fn env_secrets_flag(&self, _server: &ServerKey) -> Option<bool> {

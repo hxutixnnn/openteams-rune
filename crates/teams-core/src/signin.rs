@@ -116,9 +116,17 @@ pub fn session_from_json(text: &str) -> Option<Session> {
     session.is_signed_in().then_some(session)
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum SilentOutcome {
+    Pending,
+    Ready(Session),
+    Failed,
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::cell::RefCell;
+    use std::time::Duration;
     use std::time::Instant;
 
     use objc2::rc::Retained;
@@ -127,12 +135,56 @@ mod mac {
     use objc2_app_kit::NSView;
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_foundation::{NSError, NSString, NSURL, NSURLRequest};
-    use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
+    use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
     use rune::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    use super::{SAFARI_UA, SESSION_SCRIPT, TEAMS_URL, session_from_json};
+    use super::{SAFARI_UA, SESSION_SCRIPT, TEAMS_URL, SilentOutcome, session_from_json};
     use crate::domain::Session;
     use rune::NativeView;
+
+    fn make_webview(mtm: MainThreadMarker, frame: CGRect) -> Retained<WKWebView> {
+        // SAFETY: all calls run on the main thread with a live marker.
+        unsafe {
+            let config = WKWebViewConfiguration::new(mtm);
+            config.setWebsiteDataStore(&WKWebsiteDataStore::defaultDataStore(mtm));
+            let web = WKWebView::initWithFrame_configuration(mtm.alloc(), frame, &config);
+            web.setCustomUserAgent(Some(&NSString::from_str(SAFARI_UA)));
+            web
+        }
+    }
+
+    fn load_teams(web: &WKWebView) {
+        if let Some(url) = NSURL::URLWithString(&NSString::from_str(TEAMS_URL)) {
+            let request = NSURLRequest::requestWithURL(&url);
+            // SAFETY: request is a valid URL request for the Teams page.
+            unsafe {
+                web.loadRequest(&request);
+            }
+        }
+    }
+
+    fn eval_text(result: *mut AnyObject) -> Option<String> {
+        if result.is_null() {
+            return None;
+        }
+        // SAFETY: result is a live ObjC object in this callback.
+        let obj: &AnyObject = unsafe { &*result };
+        let class_name = obj.class().name().to_string_lossy();
+        if !class_name.contains("String") && !class_name.contains("string") {
+            return None;
+        }
+        // SAFETY: class check above proves an NSString here.
+        let text_obj: &NSString = unsafe { &*(result.cast::<NSString>()) };
+        Some(text_obj.to_string())
+    }
+
+    fn is_login_url(web: &WKWebView) -> bool {
+        // SAFETY: web view is live on the main thread.
+        let url = unsafe { web.URL() };
+        let Some(url) = url else { return false };
+        let text = url.absoluteString().map(|s| s.to_string()).unwrap_or_default();
+        text.contains("login.microsoftonline.com") || text.contains("login.microsoft.com") || text.contains("login.live.com")
+    }
 
     struct Host {
         web: Option<Retained<WKWebView>>,
@@ -196,25 +248,9 @@ mod mac {
                 origin: CGPoint { x: 0.0, y: 0.0 },
                 size: CGSize { width: bounds.size.width, height: bounds.size.height },
             };
-            // SAFETY: all calls run on the main thread with a live marker.
-            let (config, web) = unsafe {
-                let config = WKWebViewConfiguration::new(mtm);
-                let web = WKWebView::initWithFrame_configuration(mtm.alloc(), frame, &config);
-                (config, web)
-            };
-            let _ = &config;
-            // SAFETY: main thread, web view is live, UA is a static string.
-            unsafe {
-                web.setCustomUserAgent(Some(&NSString::from_str(SAFARI_UA)));
-            }
+            let web = make_webview(mtm, frame);
             box_view.addSubview(&web);
-            if let Some(url) = NSURL::URLWithString(&NSString::from_str(TEAMS_URL)) {
-                let request = NSURLRequest::requestWithURL(&url);
-                // SAFETY: request is a valid URL request for the Teams page.
-                unsafe {
-                    web.loadRequest(&request);
-                }
-            }
+            load_teams(&web);
             host.web = Some(web);
             host.attached = true;
         });
@@ -241,27 +277,14 @@ mod mac {
             let script = NSString::from_str(SESSION_SCRIPT);
             let completion = block2::RcBlock::new(
                 |result: *mut AnyObject, _error: *mut NSError| {
-                    if result.is_null() {
-                        HOST.with(|h| h.borrow_mut().awaiting = false);
-                        return;
-                    }
                     // JavaScript null arrives as NSNull, not a null pointer,
                     // and the script returns it whenever no session exists
                     // yet. Only a real NSString may be read as text; every
                     // other result class means "keep waiting".
-                    // SAFETY: result is a live ObjC object in this callback.
-                    let obj: &AnyObject = unsafe { &*result };
-                    let class_name = obj.class().name().to_string_lossy();
-                    if !class_name.contains("String") && !class_name.contains("string") {
-                        HOST.with(|h| h.borrow_mut().awaiting = false);
-                        return;
-                    }
-                    // SAFETY: class check above proves an NSString here.
-                    let text_obj: &NSString = unsafe { &*(result.cast::<NSString>()) };
-                    let text = text_obj.to_string();
+                    let text = eval_text(result);
                     HOST.with(|h| {
                         let mut h = h.borrow_mut();
-                        h.pending = Some(text);
+                        h.pending = text;
                         h.awaiting = false;
                     });
                 },
@@ -282,14 +305,106 @@ mod mac {
             host.awaiting = false;
             host.last_poll = None;
             let Some(web) = host.web.clone() else { return };
-            if let Some(url) = NSURL::URLWithString(&NSString::from_str(TEAMS_URL)) {
-                let request = NSURLRequest::requestWithURL(&url);
-                // SAFETY: request is a valid URL request for the Teams page.
-                unsafe {
-                    web.loadRequest(&request);
+            load_teams(&web);
+        });
+    }
+
+    struct SilentHost {
+        web: Option<Retained<WKWebView>>,
+        started: Option<Instant>,
+        last_poll: Option<Instant>,
+        pending: Option<String>,
+        awaiting: bool,
+    }
+
+    impl Default for SilentHost {
+        fn default() -> Self {
+            Self {
+                web: None,
+                started: None,
+                last_poll: None,
+                pending: None,
+                awaiting: false,
+            }
+        }
+    }
+
+    thread_local! {
+        static SILENT: RefCell<SilentHost> = RefCell::new(SilentHost::default());
+    }
+
+    pub fn silent_start() {
+        SILENT.with(|host| {
+            let mut host = host.borrow_mut();
+            if host.web.is_some() {
+                return;
+            }
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            let frame = CGRect {
+                origin: CGPoint { x: -1600.0, y: -1600.0 },
+                size: CGSize { width: 800.0, height: 600.0 },
+            };
+            let web = make_webview(mtm, frame);
+            load_teams(&web);
+            host.web = Some(web);
+            host.started = Some(Instant::now());
+            host.last_poll = None;
+            host.pending = None;
+            host.awaiting = false;
+        });
+    }
+
+    pub fn silent_stop() {
+        SILENT.with(|host| {
+            *host.borrow_mut() = SilentHost::default();
+        });
+    }
+
+    pub fn silent_poll() -> SilentOutcome {
+        SILENT.with(|host| {
+            let mut host = host.borrow_mut();
+            let Some(web) = host.web.clone() else {
+                return SilentOutcome::Failed;
+            };
+            if let Some(text) = host.pending.take() {
+                host.awaiting = false;
+                if let Some(session) = session_from_json(&text) {
+                    return SilentOutcome::Ready(session);
                 }
             }
-        });
+            if host.started.is_some_and(|t| t.elapsed() >= Duration::from_secs(15)) {
+                return SilentOutcome::Failed;
+            }
+            if is_login_url(&web) {
+                return SilentOutcome::Failed;
+            }
+            if host.awaiting {
+                return SilentOutcome::Pending;
+            }
+            let due = host.last_poll.is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
+            if !due {
+                return SilentOutcome::Pending;
+            }
+            host.last_poll = Some(Instant::now());
+            host.awaiting = true;
+            let script = NSString::from_str(SESSION_SCRIPT);
+            let completion = block2::RcBlock::new(
+                |result: *mut AnyObject, _error: *mut NSError| {
+                    let text = eval_text(result);
+                    SILENT.with(|h| {
+                        let mut h = h.borrow_mut();
+                        h.pending = text;
+                        h.awaiting = false;
+                    });
+                },
+            );
+            // SAFETY: completion block only touches the thread-local host,
+            // and WebKit retains it until the callback fires.
+            unsafe {
+                web.evaluateJavaScript_completionHandler(&script, Some(&completion));
+            }
+            SilentOutcome::Pending
+        })
     }
 }
 
@@ -318,3 +433,29 @@ pub fn reload(_slot: &NativeView) {
 
 #[cfg(not(target_os = "macos"))]
 pub fn reload(_slot: &NativeView) {}
+
+#[cfg(target_os = "macos")]
+pub fn silent_start() {
+    mac::silent_start();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn silent_start() {}
+
+#[cfg(target_os = "macos")]
+pub fn silent_stop() {
+    mac::silent_stop();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn silent_stop() {}
+
+#[cfg(target_os = "macos")]
+pub fn silent_poll() -> SilentOutcome {
+    mac::silent_poll()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn silent_poll() -> SilentOutcome {
+    SilentOutcome::Failed
+}

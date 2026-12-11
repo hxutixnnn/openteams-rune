@@ -128,6 +128,15 @@ impl SettingsHost for App {
     fn teams_mode(&self) -> bool {
         crate::teams::enabled()
     }
+    fn teams_account(&self) -> Option<String> {
+        crate::teams::account_label(self)
+    }
+    fn teams_sign_in(&mut self, tx: &mut Tx) {
+        crate::teams::open_signin(self, tx);
+    }
+    fn teams_sign_out(&mut self) {
+        crate::teams::sign_out(self);
+    }
     crate::kernel::impl_app_field_methods!(settings => get: settings, mut: settings_mut -> Settings);
     crate::kernel::impl_app_slot_methods!(SETTINGS_PAGES => get: settings_pages, mut: settings_pages_mut -> pages::State);
     crate::kernel::delegate_app_host_methods!(

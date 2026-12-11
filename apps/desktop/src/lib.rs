@@ -250,7 +250,7 @@ mod tick;
 mod teams;
 #[cfg(target_arch = "wasm32")]
 mod teams {
-    use rune::{El, Tx, el};
+    use rune::{Cx, El, Tx, el};
 
     use crate::App;
     use crate::palette::Pal;
@@ -277,6 +277,28 @@ mod teams {
 
     pub fn inspector(_s: &App, _p: &Pal, _session_id: &str) -> El {
         el()
+    }
+
+    pub const SIGNIN_OVERLAY_ID: &str = "dialog.teams_signin";
+
+    pub fn account_label(_s: &App) -> Option<String> {
+        None
+    }
+
+    pub fn auth_ui_active(_s: &App) -> bool {
+        false
+    }
+
+    pub fn open_signin(_s: &mut App, _tx: &mut Tx) {}
+
+    pub fn close_signin(_s: &mut App) {}
+
+    pub fn sign_out(_s: &mut App) {}
+
+    pub fn force_signin_sheet(_s: &mut App) {}
+
+    pub fn signin_dialog(_s: &App, _p: &Pal, _cx: &Cx<App>) -> Vec<El> {
+        Vec::new()
     }
 }
 mod workspace;
