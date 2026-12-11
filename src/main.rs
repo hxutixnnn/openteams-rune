@@ -1211,7 +1211,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         };
         let tabs = TabStrip::new("inspector-tabs", TabOrientation::Horizontal)
             .label("Inspector")
-            .fill(t.bg)
+            .fill(k.c.bg_base)
             .overflow(TabOverflow::Scroll { fade_width: 16.0 })
             .active(Some(active_tab_id))
             .tabs(
@@ -1465,26 +1465,45 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }
             }
         }
+        let card = col()
+            .key("inspector-card")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .radius(10.0)
+            .fill(k.c.bg_base)
+            .child(
+                col()
+                    .key("inspector")
+                    .w_full()
+                    .h_full()
+                    .min_h(0.0)
+                    .gap(10.0)
+                    .px(16.0)
+                    .py(16.0)
+                    .clip_rounded(10.0)
+                    .child(tabs)
+                    .child(search_field.unwrap_or_else(el))
+                    .child(
+                        col()
+                            .key("inspector-scroll")
+                            .w_full()
+                            .grow(1.0)
+                            .min_h(0.0)
+                            .scroll(ScrollSpec::default())
+                            .child(body)
+                            .scroll_bar_styled(ScrollBarStyle::from_kit(k)),
+                    ),
+            );
         Some(
             col()
-                .key("inspector")
+                .key("inspector-frame")
                 .w_full()
                 .h_full()
-                .gap(10.0)
-                .px(16.0)
-                .py(16.0)
-                .child(tabs)
-                .child(search_field.unwrap_or_else(el))
-                .child(
-                    col()
-                        .key("inspector-scroll")
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .scroll(ScrollSpec::default())
-                        .child(body)
-                        .scroll_bar_styled(ScrollBarStyle::from_kit(k)),
-                ),
+                .pl(8.0)
+                .pr(8.0)
+                .pb(8.0)
+                .child(k.elevate(card, &k.elevation.raised)),
         )
     } else {
         None
