@@ -27,10 +27,10 @@ use std::sync::{Arc, Mutex, mpsc::{Receiver, Sender, TryRecvError, channel}};
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
-use rune::{AppSpec, Chrome, Color, Cx, El, Key, KeyEvent, NativeView, Pixels, ScrollSpec, Shadow, Spring, SurfaceFit, TextEdit, TextStyle, Tx, WindowSpec, col, el, oklch, row, text};
+use rune::{Anim, AppSpec, Chrome, Color, Cx, El, Key, KeyEvent, NativeView, Pixels, ScrollSpec, Shadow, Spring, SurfaceFit, TextEdit, TextStyle, Tx, WindowSpec, col, el, icon, oklch, row, text};
 use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, TabTearOut, TearOutSpec, Toolbar};
 use rune_theme_opencode::icons as ic;
-use rune_kit::{Button, ControlSize, CopyButton, IconButton, IconButtonVariant, Kit, Markdown, ScrollBar, ScrollBarStyle, Spinner, TextInput};
+use rune_kit::{Button, ControlSize, CopyButton, Kit, Markdown, ScrollBar, ScrollBarStyle, Spinner, TextInput};
 
 use client::TeamsRead;
 use domain::{Chat, Folder, Message, Session};
@@ -1851,19 +1851,48 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .map(|c| c.title.clone())
             .unwrap_or_else(|| "OpenTeams".to_string()),
     };
-    let mut toolbar = Toolbar::new().title(toolbar_title);
-    if s.screen == Screen::Main && selected_chat.is_some() {
-        toolbar = toolbar.trailing(
-            IconButton::new(&shell::INSPECTOR)
-                .variant(IconButtonVariant::GhostMuted)
-                .expanded(s.inspector.is_open())
-                .label(if s.inspector.is_open() { "Hide inspector" } else { "Show inspector" })
-                .shortcut("⌘⌥B")
+    let toolbar = Toolbar::new().title(toolbar_title);
+    let side_toggle: Option<El> = if s.screen == Screen::Main && selected_chat.is_some() {
+        let open = s.inspector.is_open();
+        let spring = Spring::new(0.3, 0.0);
+        Some(
+            el()
+                .key("side-toggle")
+                .pin(None, Some(18.0), Some(20.0), None)
+                .motion(spring)
+                .help("Toggle inspector")
+                .help_keys(["⌘", "⌥", "B"])
+                .size(28.0, 28.0)
+                .radius(6.0)
+                .center()
+                .hover(k.c.hover)
+                .press(k.c.pressed)
+                .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                .role("button")
+                .label("Toggle inspector")
+                .expanded(open)
+                .focus_ring(2.0, -2.0, k.c.border_focus)
                 .on_press(|st: &mut State| st.inspector.toggle())
-                .build(k)
-                .key("inspector-toggle"),
-        );
-    }
+                .child(
+                    icon(&ic::LAYOUT_RIGHT_FULL, 16.0)
+                        .color(k.c.icon_muted)
+                        .mirror_in_rtl()
+                        .absolute(6.0, 6.0)
+                        .opacity(if open { 1.0 } else { 0.0 })
+                        .opacity_motion(spring),
+                )
+                .child(
+                    icon(&ic::LAYOUT_RIGHT, 16.0)
+                        .color(k.c.icon_muted)
+                        .mirror_in_rtl()
+                        .absolute(6.0, 6.0)
+                        .opacity(if open { 0.0 } else { 1.0 })
+                        .opacity_motion(spring),
+                ),
+        )
+    } else {
+        None
+    };
     let any_unread = s.chats.iter().any(|c| c.unread);
     let mut split = SplitView::new(detail)
         .sidebar(&s.sidebar, |st: &mut State| &mut st.sidebar, sidebar_contents)
@@ -1894,7 +1923,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(ins) = inspector {
         split = split.inspector(&s.inspector, |st: &mut State| &mut st.inspector, ins);
     }
-    split.build(k)
+    let split_el = split.build(k);
+    match side_toggle {
+        Some(toggle) => el()
+            .key("shell-root")
+            .w_full()
+            .h_full()
+            .child(split_el)
+            .child(toggle.paint_order(1)),
+        None => split_el,
+    }
 }
 
 fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
