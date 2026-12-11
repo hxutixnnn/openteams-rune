@@ -16,13 +16,15 @@
 
 use teams_core::{cache, client, domain, emoji, html, keychain, notify, signin};
 
+mod app_shell;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, mpsc::{Receiver, Sender, TryRecvError, channel}};
 use std::time::{Duration, Instant};
 
 use rune::tok::{self, type_};
 use rune::{Anim, AppSpec, Chrome, Color, Cursor, Cx, El, Icon, Key, KeyEvent, MotionIntent, NativeView, Pixels, PointerPress, ScrollSpec, Shadow, Spring, SpringPair, SurfaceFit, TextEdit, TextStyle, Transition, Tx, col, el, icon, oklch, row, text};
-use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabReorder, TabStrip, Toolbar};
+use rune_kit::shell::{self, PaneMotion, PaneState, SidebarPeek, SidebarToggle, SplitView, TabBreak, TabDragState, TabItem, TabItemStatus, TabOrientation, TabReorder, TabStrip, Toolbar};
 use rune_theme_opencode::icons as ic;
 use rune_kit::{Button, ControlSize, CopyButton, ImageZoom, Kit, Markdown, MarkdownStyle, Menu, MenuItem, Preview, ScrollBar, ScrollBarStyle, Spinner, TextInput, context_menu};
 
@@ -178,7 +180,6 @@ struct State {
     screen: Screen,
     tab: InspectorTab,
     inspector_tabs: Vec<InspectorTab>,
-    inspector_tab_drag: TabDragState,
     inspector_menu: Option<(InspectorTab, PointerPress)>,
     inspector_add_open: bool,
     chats: Vec<Chat>,
@@ -372,7 +373,6 @@ fn init() -> State {
         screen: if signed_in { Screen::Main } else { Screen::Welcome },
         tab,
         inspector_tabs,
-        inspector_tab_drag: TabDragState::new(),
         inspector_menu: None,
         inspector_add_open: false,
         chats,
@@ -783,6 +783,16 @@ static SCENES: &[(&str, fn(&mut State))] = &[
     ("view-options", |s| {
         fixture_persona(s);
         s.view_menu_open = true;
+    }),
+    ("sidebar-sections", |s| {
+        fixture_persona(s);
+        s.inspector.set_open(false);
+        s.sidebar.set_open(true);
+    }),
+    ("inspector-search", |s| {
+        fixture_persona(s);
+        s.tab = InspectorTab::Search;
+        s.inspector.set_open(true);
     }),
     ("settings", |s| s.screen = Screen::Settings),
     ("signin", |s| {
@@ -2309,12 +2319,6 @@ fn remove_inspector_tab(s: &mut State, tab: InspectorTab) {
     }
 }
 
-fn close_inspector_tab(s: &mut State, id: &str, _tx: &mut Tx) {
-    if let Some(tab) = InspectorTab::from_id(id) {
-        remove_inspector_tab(s, tab);
-    }
-}
-
 fn close_other_inspector_tabs(s: &mut State, keep: InspectorTab) {
     s.inspector_tabs.retain(|t| *t == keep);
     s.tab = keep;
@@ -2329,17 +2333,6 @@ fn close_inspector_tabs_right(s: &mut State, keep: InspectorTab) {
         }
     }
     s.inspector_menu = None;
-}
-
-fn reorder_inspector_tab(s: &mut State, r: TabReorder, _tx: &mut Tx) {
-    if r.from >= s.inspector_tabs.len() || r.to >= s.inspector_tabs.len() {
-        return;
-    }
-    if s.inspector_tabs.get(r.from).map(|t| t.id() != r.id.as_str()) == Some(true) {
-        return;
-    }
-    let moved = s.inspector_tabs.remove(r.from);
-    s.inspector_tabs.insert(r.to, moved);
 }
 
 fn reorder_chat_tab(s: &mut State, r: TabReorder, _tx: &mut Tx) {
@@ -2453,101 +2446,6 @@ fn open_palette(s: &mut State) {
     s.view_menu_open = false;
 }
 
-fn palette_overlay(s: &State, width: f32, t: &tok::Theme, k: &Kit) -> Vec<El> {
-    if !s.palette_open {
-        return Vec::new();
-    }
-    let items = palette_items(s);
-    let active = if items.is_empty() { 0 } else { s.palette_index.min(items.len() - 1) };
-    let x = ((width - 560.0) / 2.0).max(8.0);
-    let scrim = el()
-        .key("palette-scrim")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .fill(k.c.scrim)
-        .on_press(|st: &mut State| {
-            st.palette_open = false;
-        });
-    let mut panel = col()
-        .key("palette-panel")
-        .absolute(x, 96.0)
-        .w(560.0)
-        .radius(12.0)
-        .fill(t.bg)
-        .px(8.0)
-        .py(8.0)
-        .gap(4.0)
-        .role("dialog")
-        .label("Search chats, people, and commands")
-        .child(
-            TextInput::new(&s.palette_edit)
-                .placeholder("Search chats, people, commands…")
-                .on_edit(|st: &mut State| &mut st.palette_edit)
-                .build(k)
-                .key("palette-input")
-                .w_full(),
-        );
-    if items.is_empty() {
-        panel = panel.child(
-            el()
-                .h(36.0)
-                .px(8.0)
-                .center_y()
-                .child(text("No matches.").font(type_::BODY).color(t.text_secondary)),
-        );
-    }
-    for (i, entry) in items.iter().enumerate() {
-        let label = palette_entry_label(s, entry);
-        let detail = match entry {
-            PaletteEntry::Chat(id) => s
-                .chats
-                .iter()
-                .find(|c| &c.id == id)
-                .map(|c| {
-                    let parts: Vec<String> = [
-                        if effective_unread(s, c) { "Unread".to_string() } else { String::new() },
-                        c.preview.clone(),
-                    ]
-                    .into_iter()
-                    .filter(|p| !p.is_empty())
-                    .collect();
-                    parts.join(" · ")
-                })
-                .unwrap_or_default(),
-            PaletteEntry::Command(_, _) => "Command".to_string(),
-        };
-        let row_el = row()
-            .key(format!("palette-row-{i}"))
-            .h(36.0)
-            .w_full()
-            .px(8.0)
-            .gap(8.0)
-            .center_y()
-            .radius(6.0)
-            .fill(if i == active { t.press } else { Color::TRANSPARENT })
-            .hover(t.hover)
-            .role("button")
-            .label(label.clone())
-            .on_press(move |st: &mut State| {
-                let items = palette_items(st);
-                if let Some(entry) = items.get(i).cloned() {
-                    activate_palette_entry(st, entry);
-                }
-            })
-            .child(text(label).font(type_::BODY).color(t.text).truncate())
-            .child(text(detail).font(type_::BODY).color(t.text_secondary).truncate());
-        panel = panel.child(row_el);
-    }
-    panel = panel.child(
-        el()
-            .h(24.0)
-            .px(8.0)
-            .center_y()
-            .child(text("↑↓ choose · Enter open · Esc close").font(type_::BODY).color(t.text_secondary)),
-    );
-    vec![scrim, panel]
-}
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
@@ -2815,7 +2713,6 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(action_row("Settings", s.screen == Screen::Settings, &t, |s| {
                     s.screen = if s.screen == Screen::Settings { Screen::Main } else { Screen::Settings }
                 }))
-                .child(action_row("Search chats…", s.palette_open, &t, open_palette)),
         )
         .child(el().key("tabs-gap").w_full().h(16.0))
         .child(
@@ -2922,50 +2819,54 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
         }
         let add_trigger = add_menu.build(k, &mut overlay);
-        let add_trigger = row()
-            .key("inspector-add-slot")
-            .w(52.0)
-            .h(28.0)
-            .center_y()
-            .child(add_trigger)
-            .child(el().key("inspector-add-toggle-gap").w(24.0).h(28.0));
-        let active_tab_id = if s.inspector_tabs.contains(&s.tab) { Some(s.tab.id()) } else { None };
-        let tabs = TabStrip::new("inspector-tabs", TabOrientation::Horizontal)
+        let tab_font = TextStyle::new(12.0, 500.0).lh(16.0);
+        let mut tabs_row = row()
+            .key("inspector-tabs")
+            .role("tablist")
             .label("Inspector")
-            .fill(k.c.bg_base)
-            .overflow(TabOverflow::ShrinkThenScroll {
-                min_width: 72.0,
-                max_width: 224.0,
-                pinned_width: 36.0,
-                fade_width: 24.0,
-            })
-            .gap(6.0)
-            .trailing_action(add_trigger)
-            .trailing_width(52.0)
-            .viewport_width(Some((s.inspector.width() - 40.0).max(0.0)))
-            .active(active_tab_id)
-            .tabs(s.inspector_tabs.iter().map(|tab| {
-                let tab = *tab;
-                TabItem::new(tab.id(), tab.name())
-                    .icon(tab.icon())
-                    .marked(s.inspector_menu.map(|(t, _)| t == tab).unwrap_or(false))
-                    .decorate(move |el, _| {
-                        el.on_secondary_press(move |st: &mut State, ev: PointerPress, _tx: &mut Tx| {
-                            st.inspector_menu = Some((tab, ev));
-                            st.inspector_add_open = false;
-                        })
+            .w_full()
+            .h(28.0)
+            .gap(6.0);
+        for tab in s.inspector_tabs.iter().copied() {
+            let active = s.tab == tab;
+            let marked = s
+                .inspector_menu
+                .map(|(menu_tab, _)| menu_tab == tab)
+                .unwrap_or(false);
+            tabs_row = tabs_row.child(
+                row()
+                    .key(format!("inspector-tab-{}", tab.id()))
+                    .role("tab")
+                    .label(tab.name())
+                    .h(28.0)
+                    .grow(1.0)
+                    .px(6.0)
+                    .center()
+                    .radius(6.0)
+                    .fill(if marked {
+                        t.press
+                    } else if active {
+                        t.control_track
+                    } else {
+                        Color::TRANSPARENT
                     })
-            }))
-            .drag_state(&s.inspector_tab_drag, |s: &mut State| &mut s.inspector_tab_drag)
-            .close_icon(&ic::XMARK_SMALL)
-            .on_select(|st: &mut State, id, _tx| {
-                if let Some(tab) = InspectorTab::from_id(id) {
-                    st.tab = tab;
-                }
-            })
-            .on_close(close_inspector_tab)
-            .on_reorder(reorder_inspector_tab)
-            .build(k);
+                    .hover(t.hover)
+                    .press(t.press)
+                    .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                    .on_press(move |st: &mut State| st.tab = tab)
+                    .on_secondary_press(move |st: &mut State, ev: PointerPress, _tx: &mut Tx| {
+                        st.inspector_menu = Some((tab, ev));
+                        st.inspector_add_open = false;
+                    })
+                    .child(
+                        text(tab.name().to_string())
+                            .font(tab_font)
+                            .color(if active { t.text } else { t.text_secondary })
+                            .truncate(),
+                    ),
+            );
+        }
+        let tabs = tabs_row.child(add_trigger);
         let mut tab_menu = context_menu("inspector-tab-menu", tabs, s.inspector_menu.map(|(_, p)| p))
             .label("Inspector tab")
             .min_width(160.0)
@@ -3606,183 +3507,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         );
                     }
                 }
-                let composer_el = if s.session.is_some() {
-                    let fill = if dark { k.c.layer_01 } else { k.c.bg_base };
-                    let mut card = col()
-                        .key("composer")
-                        .role("form")
-                        .w_full()
-                        .min_h(88.0)
-                        .corners([COMPOSER_RADIUS; 4])
-                        .preserve_focus_on_press(true)
-                        .press_on_down()
-                        .on_press(|st: &mut State, tx: &mut Tx| {
-                            if !st.composer_edit.focused {
-                                let end = st.composer_edit.text.len();
-                                st.composer_edit.set_selection(end, end);
-                                st.composer_edit.focused = true;
-                            }
-                            tx.focus("prompt", false);
-                        });
-                    if let Some(rep) = &s.replying_to {
-                        let rtext = format!("Replying to {}: {}", rep.sender_name, html::one_line(&html::plain_text(&rep.html)));
-                        card = card.child(
-                            row()
-                                .key("reply-bar")
-                                .gap(8.0)
-                                .center_y()
-                                .w_full()
-                                .px(16.0)
-                                .pt(10.0)
-                                .child(text(rtext).font(type_::BODY).color(t.text_secondary).truncate().grow(1.0))
-                                .child(
-                                    row()
-                                        .key("reply-clear")
-                                        .role("button")
-                                        .label("Cancel reply")
-                                        .size(20.0, 20.0)
-                                        .center()
-                                        .radius(4.0)
-                                        .hover(k.c.hover)
-                                        .press(k.c.pressed)
-                                        .hover_motion(Anim::INSTANT, Anim::INSTANT)
-                                        .focus_ring(2.0, -2.0, k.c.border_focus)
-                                        .on_press(|st: &mut State| st.replying_to = None)
-                                        .child(icon(&ic::XMARK_SMALL, 16.0).color(k.c.icon_muted)),
-                                ),
-                        );
-                    }
-                    let fade = !s.composer_edit.text.is_empty();
-                    let field = rune::text_input(&s.composer_edit, PROMPT_STYLE)
-                        .key("prompt")
-                        .pl(16.0)
-                        .pr(4.0)
-                        .pt(16.0)
-                        .pb(8.0)
-                        .color(k.c.text_base)
-                        .w_full()
-                        .min_h(44.0)
-                        .animate_edit_layout()
-                        .placeholder(if s.editing_id.is_some() { "Edit message" } else { "Type a message" }, k.c.text_faint)
-                        .caret(k.c.text_base, k.c.hover)
-                        .dir(rune::Direction::Auto)
-                        .dir_by_paragraph()
-                        .on_edit(|st: &mut State| &mut st.composer_edit)
-                        .on_submit(|st: &mut State, tx: &mut Tx| {
-                            if !tx.key_repeat() {
-                                submit_composer(st);
-                            }
-                        });
-                    let mut clip = col().key("prompt-clip").w_full();
-                    if fade {
-                        clip = clip.clip_fade_linear(0.0, 0.0, 0.0, 8.0);
-                    }
-                    let mut vp = col()
-                        .key("editor-scroll")
-                        .w_full()
-                        .max_h(COMPOSER_MAX_H)
-                        .shrink()
-                        .scroll(ScrollSpec::default())
-                        .scroll_fade(rune::ScrollFade::feather(16.0).end_only())
-                        .scroll_margin(16.0);
-                    if fade {
-                        vp = vp.clip_fade_linear(0.0, 16.0, 0.0, 0.0);
-                    }
-                    let editor = col()
-                        .key("editor")
-                        .w_full()
-                        .shrink()
-                        .child(
-                            vp.child(
-                                col()
-                                    .key("editor-pad")
-                                    .w_full()
-                                    .pr(8.0)
-                                    .child(clip.child(field)),
-                            )
-                            .scroll_bar_styled(ScrollBarStyle::from_kit(k)),
-                        );
-                    let emoji_face = TextStyle::new(16.0, 440.0).lh(20.0);
-                    let emoji_button = el()
-                        .key("emoji-button")
-                        .role("button")
-                        .label("Insert emoji")
-                        .expanded(s.emoji_open)
-                        .size(28.0, 28.0)
-                        .radius(6.0)
-                        .center()
-                        .hover(k.c.hover)
-                        .press(k.c.pressed)
-                        .hover_motion(Anim::INSTANT, Anim::INSTANT)
-                        .focus_ring(2.0, -2.0, k.c.border_focus)
-                        .on_press(|st: &mut State| st.emoji_open = !st.emoji_open)
-                        .child(match s.images.get(&emoji::cdn_url("grinningfacewithsmilingeyes")) {
-                            Some(px) => el().size(18.0, 18.0).pixels_fit(px, SurfaceFit::Fill),
-                            None => text("😄".to_string()).font(emoji_face),
-                        });
-                    let toolbar = row()
-                        .key("toolbar")
-                        .h(44.0)
-                        .px(8.0)
-                        .gap(2.0)
-                        .center_y()
-                        .w_full()
-                        .child(emoji_button)
-                        .child(rune::spacer().key("room").h(28.0).min_w(0.0).grow(1.0))
-                        .child(el().key("submit-slot").size(28.0, 28.0).child(submit_button_el(s, dark, k)));
-                    card = card.child(editor);
-                    if s.emoji_open {
-                        let mut panel_rows: Vec<El> = Vec::new();
-                        for (row_at, chunk) in emoji::PICKER.chunks(12).enumerate() {
-                            let mut cells: Vec<El> = Vec::new();
-                            for (cell_at, entry) in chunk.iter().enumerate() {
-                                let (pack_key, ch): (&'static str, &'static str) = *entry;
-                                let url = emoji::cdn_url(pack_key);
-                                let face = match s.images.get(&url) {
-                                    Some(px) => el().size(20.0, 20.0).pixels_fit(px, SurfaceFit::Fill),
-                                    None => el().size(20.0, 20.0).radius(4.0).fill(k.c.hover),
-                                };
-                                cells.push(
-                                    el()
-                                        .key(format!("emoji-{}-{cell_at}", row_at * 12 + cell_at))
-                                        .role("button")
-                                        .label(ch.to_string())
-                                        .size(28.0, 28.0)
-                                        .radius(6.0)
-                                        .center()
-                                        .hover(k.c.hover)
-                                        .press(k.c.pressed)
-                                        .hover_motion(Anim::INSTANT, Anim::INSTANT)
-                                        .on_press(move |st: &mut State| insert_emoji(st, ch))
-                                        .child(face),
-                                );
-                            }
-                            panel_rows.push(row().key(format!("emoji-row-{row_at}")).gap(2.0).children(cells));
-                        }
-                        card = card.child(
-                            col()
-                                .key("emoji-panel")
-                                .w_full()
-                                .px(8.0)
-                                .pt(8.0)
-                                .child(
-                                    col()
-                                        .key("emoji-scroll")
-                                        .w_full()
-                                        .max_h(150.0)
-                                        .gap(2.0)
-                                        .scroll(ScrollSpec::default())
-                                        .children(panel_rows)
-                                        .scroll_bar_styled(ScrollBarStyle::from_kit(k)),
-                                ),
-                        );
-                    }
-                    card = card.child(toolbar);
-                    let card = k.elevate(card.fill(fill).clip_soft(0.0), &k.elevation.raised);
-                    col().key("composer-dock").w_full().center().child(card)
-                } else {
-                    el()
-                };
+                let composer_el = app_shell::composer::composer(s, dark, &t, k);
                 col()
                     .key("conversation")
                     .grow(1.0)
@@ -3853,7 +3578,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut split = SplitView::new(detail)
         .sidebar(&s.sidebar, |st: &mut State| &mut st.sidebar, sidebar_contents)
         .toolbar(toolbar)
-        .titlebar_inset(cx.titlebar_inset())
+        .titlebar_inset(if s.screen == Screen::Main { 0.0 } else { cx.titlebar_inset() })
         .frame_inset(8.0)
         .toolbar_in_panel()
         .sidebar_padding(INSET_START, INSET_END)
@@ -3882,11 +3607,28 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let split_el = split.build(k);
     let viewer_els = image_viewer(s, cx, k);
     let shell_w = cx.layout_size("shell-root").unwrap_or([1280.0, 820.0])[0];
-    let palette_els = palette_overlay(s, shell_w, &t, k);
+    let palette_els = app_shell::palette_overlay(s, shell_w, &t, k);
+    let body_el = if s.screen == Screen::Main {
+        col()
+            .key("shell-root")
+            .w_full()
+            .h_full()
+            .child(app_shell::tab_strip::top_tab_bar(s, &t, k))
+            .child(
+                el()
+                    .key("split-wrap")
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .child(split_el),
+            )
+    } else {
+        el().key("shell-root").w_full().h_full().child(split_el)
+    };
     if side_toggle.is_none() && overlay.is_empty() && viewer_els.is_empty() && palette_els.is_empty() {
-        return split_el;
+        return body_el;
     }
-    let mut root = el().key("shell-root").w_full().h_full().child(split_el);
+    let mut root = body_el;
     if let Some(toggle) = side_toggle {
         root = root.child(toggle.paint_order(1));
     }
