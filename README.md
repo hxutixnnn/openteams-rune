@@ -1,132 +1,92 @@
-<p align="center">
-  <a href="https://opencode.ai">
-    <picture>
-      <source srcset="https://opencode.ai/brand/files/opencode-wordmark-transparent-dark.svg" media="(prefers-color-scheme: dark)">
-      <source srcset="https://opencode.ai/brand/files/opencode-wordmark-transparent-light.svg" media="(prefers-color-scheme: light)">
-      <img src="https://opencode.ai/brand/files/opencode-wordmark-transparent-light.svg" alt="OpenCode" height="44">
-    </picture>
-  </a>
-</p>
+<div align="center">
 
-<h3 align="center">OpenCode (Rune)</h3>
+# OpenTeams Rune
 
-<p align="center">
-  OpenCode Desktop, rewritten from scratch in Rust on <a href="https://github.com/anomalyco/rune">Rune</a>.<br>
-  10–100× faster and lighter. Native on macOS, Windows, and Linux — and the same app in the browser over WebGPU.
-</p>
+**A fast, native macOS Microsoft Teams chat client, built on the opencode-rune shell.**
 
-<p align="center">
-  <a href="https://opencode.ai"><picture><source srcset="https://opencode.ai/brand/badges/opencode-built-with-a-dark-20.svg" media="(prefers-color-scheme: dark)"><source srcset="https://opencode.ai/brand/badges/opencode-built-with-a-light-20.svg" media="(prefers-color-scheme: light)"><img src="https://opencode.ai/brand/badges/opencode-built-with-a-light-20.svg" alt="Built with OpenCode" height="20"></picture></a>
-  <img src="https://img.shields.io/badge/engine-Rune-242424?style=flat-square&labelColor=161616" alt="Engine: Rune" height="20">
-  <img src="https://img.shields.io/badge/backends-Metal%20%C2%B7%20DX12%20%C2%B7%20Vulkan%20%C2%B7%20WebGPU-242424?style=flat-square&labelColor=161616" alt="Backends: Metal, DX12, Vulkan, WebGPU" height="20">
-</p>
+The whole desktop shell is upstream [`anomalyco/opencode-rune`](https://github.com/anomalyco/opencode-rune) (`dev@6b3a5fa`, MIT) imported verbatim. The AI parts stay in the repo intact but are hidden and unreachable in the Teams UI. Inside the shell, `crates/teams-core` supplies the Teams data: sign-in session, Keychain storage, offline cache, polling, mark-read, and sending.
 
-<p align="center">
-  <picture>
-    <source srcset="docs/assets/app-hero-dark.png" media="(prefers-color-scheme: dark)">
-    <source srcset="docs/assets/app-hero-light.png" media="(prefers-color-scheme: light)">
-    <img src="docs/assets/app-hero-light.png" alt="OpenCode (Rune) session with native GPU generative UI, vector flowchart, and split diff review" width="100%">
-  </picture>
-</p>
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#run)
+[![Based on opencode-rune dev@6b3a5fa](https://img.shields.io/badge/opencode--rune-6b3a5fa-blueviolet.svg)](https://github.com/anomalyco/opencode-rune)
 
-## Try the `dev` build
+[Features](#features) · [Screenshots](#screenshots) · [Run](#run) · [Verify](#verify) · [Roadmap](#roadmap) · [License](#license)
 
-No Electron, no DOM, no Chromium at startup. Download the latest `dev` build:
+</div>
 
-| Platform | Download (`dev`) |
+> **Unofficial client.** This project uses the private Microsoft Teams web APIs and is not affiliated with Microsoft. Those APIs can change without notice. Screenshots in this repo use fixture chats (Alex Example, Sam Sample), not real account data.
+
+## Features
+
+- **Upstream shell, Teams inside** — top tab strip, sidebar, breadcrumb header, timeline, composer, right pane, and command palette are upstream opencode-rune's, with Teams data in their slots: Teams/folders become projects, chats become sessions/tabs, and the prompt box is the chat composer
+- **Live Teams data** — a signed-in session loads from the app's own macOS Keychain item (`OpenTeamsRune`); chats, folders, and messages refresh from the offline cache at startup, then poll every 30 seconds on a background thread. Opening a chat marks it read on the next poll
+- **Send** — the composer's send goes through `teams-core` (`send_message`) when a live session is present, then refreshes the chat from the server. In fixture or cache-only runs, sends stay local to the demo data
+- **Teams Inspector** — the right pane is People, Search, and Shared for the open chat, fed by chat members and shared-item fetches
+- **Chat search palette** — `⌘K` searches chats, people, and safe commands (`New chat`, `Previous chat`, `Next chat`); terminal, review, and browser commands are not offered
+- **No AI in the UI** — model picker, agent/subagent status, automations, diff/review panes, terminal, browser, and cost/tokens are hidden in Teams mode. The upstream code for them is kept intact in the repo (by decision, for later reuse) and stays unreachable; running without Teams mode shows the upstream app unchanged
+- **Settings** — only General, Appearance, Notifications, Shortcuts, and About are offered in Teams mode; Models, Providers, Roles, Servers, MCP/extensions, Projects, and Worktrees are hidden
+
+## Screenshots
+
+Fixture data only, rendered headlessly from the shipped shell (`--scene session`, `--scene home`, `--scene session --teams-inspector`, `--scene teams-palette`).
+
+| Main chat | Teams list |
 | --- | --- |
-| **macOS** | [Apple Silicon (`.dmg`)](https://anoma.ly/release/opencode/desktop-rune/dev/macos-arm64-dmg) · [Intel (`.dmg`)](https://anoma.ly/release/opencode/desktop-rune/dev/macos-x64-dmg) |
-| **Windows** | [x64 setup](https://anoma.ly/release/opencode/desktop-rune/dev/windows-x64-setup) · [arm64 setup](https://anoma.ly/release/opencode/desktop-rune/dev/windows-arm64-setup) |
-| **Linux x64** | [AppImage](https://anoma.ly/release/opencode/desktop-rune/dev/linux-x64-appimage) · [DEB](https://anoma.ly/release/opencode/desktop-rune/dev/linux-x64-deb) · [RPM](https://anoma.ly/release/opencode/desktop-rune/dev/linux-x64-rpm) |
-| **Linux arm64** | [AppImage](https://anoma.ly/release/opencode/desktop-rune/dev/linux-arm64-appimage) · [DEB](https://anoma.ly/release/opencode/desktop-rune/dev/linux-arm64-deb) · [RPM](https://anoma.ly/release/opencode/desktop-rune/dev/linux-arm64-rpm) |
+| ![Main chat](docs/assets/openteams-main.png) | ![Teams list](docs/assets/openteams-sidebar.png) |
+| **Inspector (People)** | **Chat search palette** |
+| ![Inspector](docs/assets/openteams-inspector.png) | ![Palette](docs/assets/openteams-palette.png) |
 
-<sub>Set <code>chmod +x</code> on Linux AppImage files. macOS and Windows <code>dev</code> builds auto-update in the background. Want to test a pull request alongside <code>dev</code>? See <a href="docs/trying-opencode-rune.md">docs/trying-opencode-rune.md</a>. Release channels and signing: <a href="docs/releasing.md">docs/releasing.md</a>.</sub>
-
-## What's inside
-
-<p align="center">
-  <img src="docs/assets/showcase-terminal.png" alt="Side tabs, session timeline, and Ghostty-VT terminal pane" width="49%">
-  <img src="docs/assets/showcase-diagram.png" alt="Native GPU vector sequence diagram in light mode" width="49%">
-</p>
-<p align="center">
-  <img src="docs/assets/showcase-appearance.png" alt="Settings Appearance showing Windfoil GPU outline text rendering" width="49%">
-  <img src="docs/assets/showcase-egg.png" alt="New-session wordmark Easter egg: 800-pin 3D GPU board and lodger" width="49%">
-</p>
-
-- **Windfoil GPU text.** Draws each glyph's exact coverage directly from its vector outline on the GPU, so text stays sharp while zooming or moving.
-- **Zero Chromium at startup.** The built-in browser pane (`⌃⌘B` / `Ctrl+Alt+B`) fetches an isolated CEF sidecar (`apps/browser-engine`) lazily on demand. If you never open it, you never pay for it.
-- **Real native engines.** **Ghostty-VT** (`libghostty-vt`) terminal tabs, virtualized syntax-highlighted code and split diffs (`opencode-code-view`), native GPU ```` ```ui ```` generative UI and vector diagrams (`rune-parts`), lazy-downloaded Word/Excel/PowerPoint previews (`apps/office-engine` + `office-protocol`), local **Hex** voice dictation (`hex-client`), crash-safe SQLite with an mmap draft journal (`opencode-storage`), and 63 locales with RTL.
-- **0 ms UI iteration.** Built-in Psychoscript JS plugins (`plugins/*`) reload live in place with `--plugin-hot` without touching `rustc`.
-- **Headless eyes, zero tests.** By policy, this repo has no automated tests or mocks (*"Application code is truth"*, see [AGENTS.md](AGENTS.md)). The binary renders any scene or 111-story playground view offscreen to PNG (`--snap`), dumps its live element tree (`--tree`), and replays scripted input (`--script`).
-- **Weird things built right in.** Pull on the final `e` of the wordmark on a new-session tab — something lives inside it, and pulling it out pops the letters into an 800-pin 3D GPU board and Brick Breaker with synthesized sound (`features/egg`). Press `⌘⇧⌥R` (`Dev › Rewind`) to freeze the last minute of layout frames and scrub a glitch frame by frame.
-
-## Run from source
+## Run
 
 ```sh
-cargo run -p opencode-desktop -- --live
+git clone https://github.com/hxutixnnn/openteams-rune.git
+cd openteams-rune
+cargo build --jobs 4 -p opencode-desktop
 ```
 
-For fast local iteration (skips debuginfo, Office fonts, and standalone story modules, and enables Psychoscript JS `--plugin-hot` live reload):
+Teams mode is on when the binary is named `openteams-rune`, with `--teams`, or with `OPENTEAMS_TEAMS=1`. `--no-teams` forces the upstream app.
 
 ```sh
-scripts/dev-fast.sh          # macOS / Linux
-pwsh scripts/dev-fast.ps1    # Windows
+# Demo with invented chats (no sign-in, no network):
+./target/debug/opencode-desktop --teams --fixture apps/desktop/assets/fixture.json
+
+# Live: a valid session must already be in the Keychain item OpenTeamsRune.
+# Startup reads the offline cache first, then polls the server.
+./target/debug/opencode-desktop --teams
 ```
 
-To scaffold a new Psychoscript JS plugin (`plugins/<id>/`) or decoupled Rust feature crate (`features/<id>/`), run `scripts/new-feature.sh` (or `pwsh scripts/new-feature.ps1`). See [docs/fast-builds.md](docs/fast-builds.md) for profiles, `sccache`, and fast linkers, and [`crates/opencode-plugin-spec/docs/writing-a-plugin.md`](crates/opencode-plugin-spec/docs/writing-a-plugin.md) for the plugin guide.
-
-### Other targets
-
-| Target | Command |
-| --- | --- |
-| **Standalone `session-view` playground** (no server) | `cargo run -p session-view --example read_only` |
-| **Local macOS `.app`** (`~/Applications/OpenCode (Rune).app`) | `apps/desktop/scripts/dev.sh` (or `--release`) |
-| **Browser `wasm32`/WebGPU** (`apps/web`) | `pwsh scripts/web.ps1` |
-
-> **Release builds:** `--profile release` is what ships — fat LTO, one codegen unit, plus the PGO profiles in `apps/desktop/pgo/` via `pwsh apps/desktop/scripts/release.ps1` (Windows x64) and `apps/desktop/scripts/build-app.sh` (Apple Silicon macOS). A plain `cargo build --release` omits the PGO profile and takes 25–60 minutes and ~10 GB RAM for one `rustc`. Use `--profile release-quick` or `--profile release-thin` for fast optimized iteration ([docs/fast-builds.md](docs/fast-builds.md)).
-
-## Architecture
-
-Organized by **progressive disclosure** across four tiers: start at Tier 1 and step down only when a feature needs lower-level metal. Full crate inventory, dependency graph, and wiring guide live in [ARCHITECTURE.md](ARCHITECTURE.md).
-
-<p align="center">
-  <picture>
-    <source srcset="docs/assets/architecture-dark.svg" media="(prefers-color-scheme: dark)">
-    <source srcset="docs/assets/architecture-light.svg" media="(prefers-color-scheme: light)">
-    <img src="docs/assets/architecture-light.svg" alt="OpenCode (Rune) four-tier progressive disclosure architecture" width="100%">
-  </picture>
-</p>
-
-| Tier | Path | Purpose |
-| --- | --- | --- |
-| **Tier 1** | `plugins/*` | Built-in Psychoscript JS plugins (panels, dialogs, commands, server sources); hot-reloads without touching Rust |
-| **Tier 2** | `features/*` | Decoupled Rust feature crates (`opencode-feature-*`) with zero cross-feature deps and non-generic `&mut dyn *Host` boundaries |
-| **Tier 3** | `crates/*` | Shell kernel (`opencode-kernel`), UI foundation (`opencode-ui`), headless runtime (`opencode-runtime`), platform/storage/search/i18n/plugin-runtime libraries, and embeddable crates (`session-view`, `opencode-code-view`, `opencode-kit`, `rune-parts`, `terminal`, `browser-pane`, `office-preview`, `project-icon`, `hex-client`, `otlp-lite`) |
-| **Tier 4** | `apps/*` | Host shells and packaging: `apps/desktop` (`opencode-desktop` lib + native bin), `apps/web` (`opencode-web` wasm32/WebGPU), `apps/installer` (`opencode-rune-setup`), and `apps/browser-engine` (on-demand CEF sidecar, excluded from workspace) |
-
-<details>
-<summary><strong>Embedding <code>session-view</code> in another Rune app</strong></summary>
-
-<br>
-
-Add git dependencies from this repository pinned to a commit rev matching your `anomalyco/rune` pin:
-
-```toml
-opencode-kit = { git = "https://github.com/anomalyco/opencode-rune", rev = "<rev>" }
-session-view = { git = "https://github.com/anomalyco/opencode-rune", rev = "<rev>" }
-```
-
-Hold a `session_view::ViewState` on your app state (calling `view.setup(waker, headless)` during setup), implement `session_view::TimelineHost` (using `session_view::delegate_view_state!` for the state accessors), drive `session_view::poll(s, now, tx)` each frame, and render `session_view::read_only(s, p, id, transcript)` or `session_view::timeline_area(s, p, id, transcript, pills, header)` alongside `session_view::overlays(s, p, cx)`. See [`crates/session-view/examples/read_only.rs`](crates/session-view/examples/read_only.rs) for a complete minimal host.
-
-</details>
-
-## Checks
-
-This repo has no automated tests (see [AGENTS.md](AGENTS.md)). Verify changes by running the app and the cheap pre-push guardrails (architecture layers, file size, folder shape, dialog sizes, and generated tables; rules in [ARCHITECTURE.md](ARCHITECTURE.md)):
+For `/Applications/OpenTeams Rune.app`, build the thin release (the default `release` profile is fat-LTO and much slower), copy the binary in under its bundle name, and re-sign with the bundle's existing identity:
 
 ```sh
-scripts/guardrails.sh          # macOS / Linux / Git Bash
-pwsh scripts/guardrails.ps1    # Windows PowerShell
+cargo build --profile release-thin --jobs 4 -p opencode-desktop
+cp target/release-thin/opencode-desktop "/Applications/OpenTeams Rune.app/Contents/MacOS/openteams-rune"
+codesign --force --sign "Apple Development: sudoking1998@gmail.com (662FYG6YK6)" "/Applications/OpenTeams Rune.app"
+codesign --verify --strict "/Applications/OpenTeams Rune.app"
 ```
 
-Run `scripts/clippy.sh` separately for workspace-wide `-D warnings` checks across feature sets.
+Never launch the installed app against a real account just to check the build; use the fixture command above.
+
+## Verify
+
+Headless only (no GUI, no real account). See `.agents/skills/verify-openteams-rune/SKILL.md`.
+
+```sh
+cargo build --jobs 4 -p opencode-desktop
+cargo test --jobs 4
+.agents/skills/verify-openteams-rune/verify.sh doctor
+.agents/skills/verify-openteams-rune/verify.sh reading
+.agents/skills/verify-openteams-rune/verify.sh scenes
+```
+
+`reading` seeds a scratch `teams-core` cache and proves the cache-to-shell conversion. `scenes` renders the four Teams scenes and checks the PNG hashes are distinct. Gestures (typing, clicking Inspector tabs, palette selection) and live send/poll against a real account need a headed GUI pass and are reported as not verified until then.
+
+## Roadmap
+
+- Bind reaction, edit, and delete to the timeline's message actions (`teams-core` already has `set_reaction`, `edit_message`, and `delete_message`; reactions currently render as text suffixes)
+- Settings sign-in/disconnect page inside the upstream Settings shell (the Keychain session load is wired; the embedded sign-in page is not yet)
+- Profile photos and fetched inline images in the timeline (the fetchers exist in `teams-core`)
+- Keep syncing the shell from upstream `anomalyco/opencode-rune`; AI code stays intact but hidden
+
+## License
+
+MIT. The desktop shell, UI crates, and feature crates are imported from [`anomalyco/opencode-rune`](https://github.com/anomalyco/opencode-rune) at `dev@6b3a5fa` under the MIT license; see `LICENSE` and `THIRD_PARTY_NOTICES.md`. The previous hand-written shell is preserved on the `backup/handwritten-shell` branch.

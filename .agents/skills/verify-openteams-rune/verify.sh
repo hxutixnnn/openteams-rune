@@ -3,7 +3,8 @@ set -euo pipefail
 
 SKILL_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SKILL_DIR/../../.." && pwd)"
-BIN="${OPENTEAMS_RUNE_BIN:-$REPO_ROOT/target/release/openteams-rune}"
+BIN="${OPENTEAMS_RUNE_BIN:-$REPO_ROOT/target/debug/opencode-desktop}"
+FIXTURE="$REPO_ROOT/apps/desktop/assets/fixture.json"
 EVIDENCE_ROOT="$REPO_ROOT/target/verify-artifacts"
 SCRATCH_PREFIX="ot-verify-"
 CURRENT_SCRATCH=""
@@ -24,10 +25,7 @@ usage() {
 
 ensure_binary() {
   if [ ! -x "$BIN" ]; then
-    case "$BIN" in
-      */target/debug/*) (cd "$REPO_ROOT" && cargo build --jobs 4) ;;
-      *) (cd "$REPO_ROOT" && cargo build --release --jobs 4) ;;
-    esac
+    (cd "$REPO_ROOT" && cargo build --jobs 4 -p opencode-desktop)
   fi
 }
 
@@ -72,7 +70,7 @@ chats = [
         preview="Quarterly plan is ready",
         unread=True,
         unread_count=2,
-        ts="2026-12-10T09:00:00Z",
+        ts="2026-12-10T09:01:00Z",
         members=[
             {"id": "fixture-oid", "name": "Alex Example"},
             {"id": "sam-1", "name": "Sam Sample"},
@@ -101,17 +99,10 @@ messages = [
         arrival="2026-12-10T09:01:00Z",
     ),
 ]
-prefs = {
-    "sidebar_width": 240, "sidebar_open": True,
-    "inspector_width": 320, "inspector_open": True,
-    "pinned_chats": [], "collapsed_sections": [], "chat_order": [],
-    "notifications_enabled": False,
-}
 (root / "chats.json").write_text(json.dumps(envelope(chats)))
 (root / "folders.json").write_text(json.dumps(envelope([])))
 digest = hashlib.sha256(b"chat-verify-1").hexdigest()
 (root / f"chat-{digest}.json").write_text(json.dumps(envelope(messages)))
-(root / "prefs.json").write_text(json.dumps(envelope(prefs)))
 PY
 }
 
@@ -160,9 +151,10 @@ except ImportError:
     raise SystemExit(0)
 img = Image.open(sys.argv[1]).convert("RGB").resize((32, 32))
 pixels = list(img.get_flattened_data()) if hasattr(img, "get_flattened_data") else list(img.getdata())
-mean = tuple(sum(p[i] for p in pixels) / len(pixels) for i in range(3))
-variance = sum(sum((p[i] - mean[i]) ** 2 for i in range(3)) for p in pixels) / len(pixels)
-print(f"png mean={tuple(round(m, 1) for m in mean)} variance={variance:.1f}")
+flat = [c for p in pixels for c in p]
+mean = sum(flat) / len(flat)
+variance = sum((c - mean) ** 2 for c in flat) / len(flat)
+print(f"png mean={mean:.1f} variance={variance:.1f}")
 if variance < 1:
     print("blank png", file=sys.stderr)
     raise SystemExit(1)
@@ -173,16 +165,16 @@ new_scratch() {
   mktemp -d "${TMPDIR:-/tmp}/${SCRATCH_PREFIX}XXXXXX"
 }
 
-render_scene() {
-  local cache_dir="$1"
+render_fixture_scene() {
+  local name="$1"
   local scene="$2"
   local out_dir="$3"
+  shift 3
   mkdir -p "$out_dir"
-  OPENTEAMS_RUNE_CACHE_DIR="$cache_dir" "$BIN" \
-    --scene "$scene" \
-    --snap "$out_dir/$scene.png" \
-    --settle --scale 1 \
-    --tree "$out_dir/$scene.tree.json" >/dev/null
+  "$BIN" --scene "$scene" --teams --fixture "$FIXTURE" "$@" \
+    --snap "$out_dir/$name.png" \
+    --settle --scale 1 --size 1440x900 \
+    --tree "$out_dir/$name.tree.json" >/dev/null
 }
 
 doctor() {
@@ -190,7 +182,7 @@ doctor() {
   local scenes
   scenes="$("$BIN" --list-scenes)"
   local expected scene found
-  for expected in signed-out populated collapsed no-panel settings signin signin-timeout signin-done; do
+  for expected in session home teams-palette; do
     found=0
     for scene in $scenes; do
       if [ "$scene" = "$expected" ]; then
@@ -202,20 +194,15 @@ doctor() {
       return 1
     fi
   done
-  local scratch
-  scratch="$(new_scratch)"
-  CURRENT_SCRATCH="$scratch"
-  seed_cache "$scratch/cache"
   local out_dir="$EVIDENCE_ROOT/doctor"
-  render_scene "$scratch/cache" populated "$out_dir"
-  assert_png_not_blank "$out_dir/populated.png"
-  assert_tree_contains "$out_dir/populated.tree.json" \
-    "Verify Team Chat" "Quarterly plan is ready" "Draft budget looks good" \
-    "Sam Sample" "Alex Example" "Search chats" "Mentions"
-  remove_current_scratch
+  render_fixture_scene main session "$out_dir"
+  assert_png_not_blank "$out_dir/main.png"
+  assert_tree_contains "$out_dir/main.tree.json" \
+    "Verify Team Chat" "Sam Sample: Quarterly plan is ready" "Message"
+  assert_tree_not_contains "$out_dir/main.tree.json" "Claude Opus" "anthropic"
   echo "doctor ok"
-  echo "evidence: $out_dir/populated.png"
-  echo "evidence: $out_dir/populated.tree.json"
+  echo "evidence: $out_dir/main.png"
+  echo "evidence: $out_dir/main.tree.json"
 }
 
 reading() {
@@ -225,53 +212,60 @@ reading() {
   CURRENT_SCRATCH="$scratch"
   seed_cache "$scratch/cache"
   local out_dir="$EVIDENCE_ROOT/reading"
-  render_scene "$scratch/cache" populated "$out_dir"
-  assert_png_not_blank "$out_dir/populated.png"
-  assert_tree_contains "$out_dir/populated.tree.json" \
+  mkdir -p "$out_dir"
+  OPENTEAMS_RUNE_CACHE_DIR="$scratch/cache" "$BIN" \
+    --scene session --teams --teams-inspector \
+    --snap "$out_dir/cache-main.png" \
+    --settle --scale 1 --size 1440x900 \
+    --tree "$out_dir/cache-main.tree.json" >/dev/null
+  assert_png_not_blank "$out_dir/cache-main.png"
+  assert_tree_contains "$out_dir/cache-main.tree.json" \
     "Verify Team Chat" "Quarterly plan is ready" "Draft budget looks good" \
-    "Sam Sample" "Alex Example" "Search chats" "Mentions" "Saved"
+    "Sam Sample" "People in this chat"
+  assert_tree_not_contains "$out_dir/cache-main.tree.json" "Claude Opus" "anthropic"
   remove_current_scratch
   echo "reading ok"
-  echo "evidence: $out_dir/populated.png"
-  echo "evidence: $out_dir/populated.tree.json"
+  echo "evidence: $out_dir/cache-main.png"
+  echo "evidence: $out_dir/cache-main.tree.json"
 }
 
 scenes() {
   ensure_binary
-  local scratch
-  scratch="$(new_scratch)"
-  CURRENT_SCRATCH="$scratch"
-  seed_cache "$scratch/cache"
   local out_dir="$EVIDENCE_ROOT/scenes"
-  local scene
-  for scene in composer emoji avatars signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview call palette view-options; do
-    if [ "$scene" = composer ]; then
-      OPENTEAMS_RUNE_CACHE_DIR="$scratch/cache" "$BIN" \
-        --scene "$scene" \
-        --snap "$out_dir/$scene.png" \
-        --at 2 --settle --scale 1 \
-        --tree "$out_dir/$scene.tree.json" >/dev/null
-    else
-      render_scene "$scratch/cache" "$scene" "$out_dir"
-    fi
-    assert_png_not_blank "$out_dir/$scene.png"
-    echo "scene ok: $scene"
+  render_fixture_scene main session "$out_dir"
+  render_fixture_scene sidebar home "$out_dir"
+  render_fixture_scene inspector session "$out_dir" --teams-inspector
+  render_fixture_scene palette teams-palette "$out_dir"
+  local name
+  for name in main sidebar inspector palette; do
+    assert_png_not_blank "$out_dir/$name.png"
+    echo "scene ok: $name"
   done
-  assert_tree_contains "$out_dir/populated.tree.json" \
-    "Verify Team Chat" "Quarterly plan is ready"
-  assert_tree_contains "$out_dir/avatars.tree.json" \
-    "Sam Sample" "Jo Sample, Sam Sample" "Quarterly plan is ready" "Profile photo"
-  assert_tree_contains "$out_dir/settings.tree.json" "Settings"
-  assert_tree_contains "$out_dir/images.tree.json" "Screenshots attached"
-  assert_tree_contains "$out_dir/image-preview.tree.json" "Image" "Zoom in" "Zoom out" "Zoom to fit"
-  assert_tree_contains "$out_dir/call.tree.json" "Call started" "Call ended" "2h 29m" "Sam Sample" "Alex Example"
-  assert_tree_not_contains "$out_dir/call.tree.json" "orgid:fixture" "04000000FIXTURE" "fixture.invalid/call" "fixture-call-id" "wasGcpBotInvited"
-  assert_tree_contains "$out_dir/composer.tree.json" "Type a message" "Send" "Insert emoji" "🤣" "🔥"
-  assert_tree_contains "$out_dir/palette.tree.json" "Verify Team Chat" "Toggle sidebar" "Mark all as read"
-  assert_tree_contains "$out_dir/view-options.tree.json" "Group by sections" "Sort by attention first" "Mark all as read" "Reset filters"
-  assert_tree_contains "$out_dir/emoji.tree.json" "Great work" "grinningfacewithsmilingeyes" "faceholdingbacktears" "1f5ff_moyai" "laugh" "heart" "rofl"
-  assert_tree_not_contains "$out_dir/emoji.tree.json" "😄" "🥹" "🗿" "1f5ff_moyai 1" "grinningfacewithsmilingeyes 3"
-  remove_current_scratch
+  python3 - "$out_dir" <<'PY'
+import hashlib
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+names = ["main", "sidebar", "inspector", "palette"]
+digests = {}
+for name in names:
+    digests[name] = hashlib.md5((root / f"{name}.png").read_bytes()).hexdigest()
+    print(f"md5 {name}: {digests[name]}")
+if len(set(digests.values())) != 4:
+    print("ours scenes are not 4 distinct images", file=sys.stderr)
+    raise SystemExit(1)
+PY
+  assert_tree_contains "$out_dir/main.tree.json" \
+    "Verify Team Chat" "Sam Sample: Quarterly plan is ready"
+  assert_tree_contains "$out_dir/sidebar.tree.json" \
+    "Search chats" "New chat" "Verify Team Chat"
+  assert_tree_contains "$out_dir/inspector.tree.json" \
+    "People in this chat" "Sam Sample" "Shared"
+  assert_tree_contains "$out_dir/palette.tree.json" \
+    "Search chats, people, and commands" "Recent chats" "New chat"
+  assert_tree_not_contains "$out_dir/main.tree.json" "Claude Opus" "anthropic"
+  assert_tree_not_contains "$out_dir/palette.tree.json" "Claude Opus" "Toggle terminal" "Toggle review"
   echo "scenes ok"
   echo "evidence: $out_dir"
 }
