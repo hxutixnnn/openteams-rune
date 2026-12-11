@@ -244,7 +244,7 @@ scenes() {
   seed_cache "$scratch/cache"
   local out_dir="$EVIDENCE_ROOT/scenes"
   local scene
-  for scene in composer signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview call; do
+  for scene in composer emoji signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview call; do
     if [ "$scene" = composer ]; then
       OPENTEAMS_RUNE_CACHE_DIR="$scratch/cache" "$BIN" \
         --scene "$scene" \
@@ -264,7 +264,9 @@ scenes() {
   assert_tree_contains "$out_dir/image-preview.tree.json" "Image" "Zoom in" "Zoom out" "Zoom to fit"
   assert_tree_contains "$out_dir/call.tree.json" "Call started" "Call ended" "2h 29m" "Sam Sample" "Alex Example"
   assert_tree_not_contains "$out_dir/call.tree.json" "orgid:fixture" "04000000FIXTURE" "fixture.invalid/call" "fixture-call-id" "wasGcpBotInvited"
-  assert_tree_contains "$out_dir/composer.tree.json" "Type a message" "Send"
+  assert_tree_contains "$out_dir/composer.tree.json" "Type a message" "Send" "Insert emoji" "🤣" "🔥"
+  assert_tree_contains "$out_dir/emoji.tree.json" "Great work" "😄" "🥹" "🗿" "😆 2" "😄 3" "🤣 1"
+  assert_tree_not_contains "$out_dir/emoji.tree.json" "1f5ff_moyai 1" "grinningfacewithsmilingeyes 3"
   remove_current_scratch
   echo "scenes ok"
   echo "evidence: $out_dir"

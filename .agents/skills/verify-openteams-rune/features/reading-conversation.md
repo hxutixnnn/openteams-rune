@@ -16,6 +16,7 @@ Reading a conversation lets a user open the selected chat and see grouped messag
 - `reading-rhythm` spaces the timeline the OpenCode way: wide room around own bubbles and day dividers, tighter room inside a joined run of own bubbles.
 - `own-bubble-menu` offers Like, Reply, Copy message, Edit, and Delete for own messages from a small corner button shown on hover, with the message time under the bubble.
 - `composer-card` shows the message composer as a card with a multi-line editor and a square send button at its end, dimmed while there is nothing to send.
+- `reading-emoji` renders Teams emoji in messages and reactions as macOS Unicode emoji, and the composer's emoji button opens a picker panel that inserts emoji at the caret.
 
 ## How to get to it (user POV)
 
@@ -37,7 +38,8 @@ Preconditions:
 - **Jump to latest.** No headless command scrolls the timeline. Report `reading-jump` as not verified in this run. The seeded conversation is short, so the pill would not show even in a GUI pass.
 - **Images and preview render.** Render the `images` and `image-preview` scenes, which use a synthetic fixture chat with three decoded pictures. `verify.sh scenes` covers both. The `images` tree contains `Screenshots attached`; the `image-preview` tree contains `Image`, `Zoom in`, `Zoom out`, and `Zoom to fit`. Clicking a tile, zooming, panning, stepping with the arrow keys, and closing with Escape or the backdrop are gestures no headless command drives, so report them as not verified until a GUI pass.
 - **Call messages render clean.** Render the `call` scene, which uses synthetic call-started and call-ended records. `verify.sh scenes` covers it. The `call` tree contains `Call started`, `Call ended`, and `2h 29m`, and contains none of the fixture orgid, iCalUid, internal call URL, or call ID.
-- **Composer card renders.** Render the `composer` scene, which adds a fixture session so the composer shows. `verify.sh scenes` covers it and captures that scene at virtual time 2s. The `composer` tree contains `Type a message` and `Send`, and the PNG shows the card at the foot of the conversation with the send button dimmed. Typing, multi-line growth, Enter to send, and the own-bubble corner menu are gestures no headless command drives, so report them as not verified until a GUI pass.
+- **Composer card renders.** Render the `composer` scene, which adds a fixture session so the composer shows, with the emoji picker panel open. `verify.sh scenes` covers it and captures that scene at virtual time 2s. The `composer` tree contains `Type a message`, `Send`, and `Insert emoji`, and the PNG shows the card at the foot of the conversation with the picker grid open and the send button dimmed. Typing, multi-line growth, Enter to send, picker insertion, and the own-bubble corner menu are gestures no headless command drives, so report them as not verified until a GUI pass.
+- **Emoji render as macOS Unicode.** Render the `emoji` scene, which uses synthetic Teams emoji HTML and mixed reaction keys. `verify.sh scenes` covers it. The `emoji` tree contains the inline emoji characters and reaction chips such as `😆 2` and `🤣 1`, and does not contain the raw key labels `1f5ff_moyai 1` or `grinningfacewithsmilingeyes 3`.
 
 ## Gotchas
 
@@ -45,6 +47,6 @@ Preconditions:
 - The composer renders only in the `composer` fixture scene, because the other scenes carry no session. That scene's fixture session starts a doomed fetch at a fixture host, so a refresh-failed status can show in its capture. It is layout-only evidence, like `signin-done`.
 - Sending, reacting, replying, editing, and deleting are write paths. They need a real account and a GUI typing pass, so this skill never verifies them.
 - Message actions on hover, including Copy, are gesture-only. They are not verified by a snapshot.
-- Tables flatten to text, mentions render plain, and custom emoji reactions show their text key instead of a glyph. A snapshot can prove the text is present. It cannot prove rich rendering that the app does not do.
+- Tables flatten to text, mentions render plain, and custom org emoji without a Unicode equivalent show their text key as a reaction and fall back to an image block in a message. A snapshot can prove the text is present. It cannot prove rich rendering that the app does not do.
 - Only the first 50 messages of a chat load. Older history has no load-more path in the current UI.
 - Image tiles have no right-click menu in this app. Copy, Save, and Reveal actions exist in OpenCode Rune's viewer but are not copied here.

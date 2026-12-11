@@ -342,9 +342,21 @@ pub fn blocks(html: &str) -> Vec<Block> {
             "br" => cur.push('\n'),
             "img" => {
                 close_link(&mut cur, &mut link_href, &mut link_open);
-                flush(mode, &mut cur, &mut out);
-                if let Some(src) = attr(&tag, "src") {
-                    out.push(Block::Image(src));
+                let is_emoji = attr(&tag, "itemtype").map(|v| v.contains("Emoji")).unwrap_or(false);
+                let face = if is_emoji {
+                    attr(&tag, "alt")
+                        .filter(|a| !a.trim().is_empty())
+                        .or_else(|| attr(&tag, "itemid").and_then(|id| crate::emoji::reaction_emoji(&id)))
+                } else {
+                    None
+                };
+                if let Some(face) = face {
+                    cur.push_str(&face);
+                } else {
+                    flush(mode, &mut cur, &mut out);
+                    if let Some(src) = attr(&tag, "src") {
+                        out.push(Block::Image(src));
+                    }
                 }
             }
             "a" => {

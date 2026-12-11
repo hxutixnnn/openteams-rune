@@ -15,6 +15,7 @@
 //! sits on top; frame behaviour comes from rune-kit's `SplitView`.
 
 mod cache;
+mod emoji;
 mod client;
 mod domain;
 mod html;
@@ -55,6 +56,15 @@ const PROMPT_META: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.0
 const MENU_INSET: f32 = 8.0 + (21.0 - 20.0) / 2.0;
 const RHYTHM_S: f32 = 16.0;
 const RHYTHM_L: f32 = 32.0;
+const QUICK_REACTIONS: [(&str, &str, &str); 7] = [
+    ("like", "👍", "Like"),
+    ("heart", "❤️", "Love"),
+    ("laugh", "😆", "Laugh"),
+    ("surprised", "😮", "Surprised"),
+    ("sad", "😢", "Sad"),
+    ("angry", "😡", "Angry"),
+    ("fire", "🔥", "Fire"),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Screen {
@@ -177,6 +187,7 @@ struct State {
     far_from_bottom: bool,
     hover_msg: Option<String>,
     msg_menu: Option<String>,
+    emoji_open: bool,
     own_id: String,
     own_name: String,
     images: HashMap<String, Pixels>,
@@ -350,6 +361,7 @@ fn init() -> State {
         far_from_bottom: false,
         hover_msg: None,
         msg_menu: None,
+        emoji_open: false,
         own_id,
         own_name,
         images: HashMap::new(),
@@ -569,14 +581,65 @@ fn fixture_call(s: &mut State) {
     );
 }
 
+fn fixture_emoji(s: &mut State) {
+    fixture_persona(s);
+    let chat_id = "fixture-emoji".to_string();
+    s.chats = vec![Chat {
+        id: chat_id.clone(),
+        title: "Verify Team Chat".to_string(),
+        members: vec![
+            domain::Person { id: "fixture-oid".to_string(), name: "Alex Example".to_string() },
+            domain::Person { id: "sam".to_string(), name: "Sam Sample".to_string() },
+        ],
+        ..Default::default()
+    }];
+    s.folders.clear();
+    s.selected = Some(chat_id.clone());
+    let grin = "<img itemscope=\"\" itemtype=\"http://schema.skype.com/Emoji\" itemid=\"grinningfacewithsmilingeyes\" src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/grinningfacewithsmilingeyes/default/20_f.png\" alt=\"😄\" style=\"width:20px; height:20px\">";
+    let tears = "<img itemscope=\"\" itemtype=\"http://schema.skype.com/Emoji\" itemid=\"faceholdingbacktears\" src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/faceholdingbacktears/default/20_f.png\" alt=\"🥹\" style=\"width:20px; height:20px\">";
+    let moai = "<img itemscope=\"\" itemtype=\"http://schema.skype.com/Emoji\" itemid=\"1f5ff_moyai\" src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/1f5ff_moyai/default/20_f.png\" style=\"width:20px; height:20px\">";
+    s.messages.insert(
+        chat_id.clone(),
+        vec![
+            Message {
+                id: "fixture-emoji-1".to_string(),
+                chat_id: chat_id.clone(),
+                sender_name: "Sam Sample".to_string(),
+                sender_id: "sam".to_string(),
+                html: format!("<p>Great work {grin} everyone {moai}</p>"),
+                arrival: "2026-12-11T09:00:00".to_string(),
+                reactions: vec![
+                    domain::Reaction { key: "laugh".to_string(), count: 2 },
+                    domain::Reaction { key: "1f5ff_moyai".to_string(), count: 1 },
+                    domain::Reaction { key: "grinningfacewithsmilingeyes".to_string(), count: 3 },
+                    domain::Reaction { key: "heart".to_string(), count: 1 },
+                ],
+                ..Default::default()
+            },
+            Message {
+                id: "fixture-emoji-2".to_string(),
+                chat_id: chat_id.clone(),
+                sender_name: "Alex Example".to_string(),
+                sender_id: "fixture-oid".to_string(),
+                html: format!("<p>Agreed {tears}</p>"),
+                arrival: "2026-12-11T09:01:00".to_string(),
+                reactions: vec![domain::Reaction { key: "rofl".to_string(), count: 1 }],
+                ..Default::default()
+            },
+        ],
+    );
+}
+
 static SCENES: &[(&str, fn(&mut State))] = &[
     ("signed-out", |_| {}),
     ("populated", fixture_persona),
     ("images", |s| fixture_images(s, false)),
     ("image-preview", |s| fixture_images(s, true)),
     ("call", fixture_call),
+    ("emoji", fixture_emoji),
     ("composer", |s| {
         fixture_persona(s);
+        s.emoji_open = true;
         s.session = Some(Session {
             account_id: "fixture-oid".to_string(),
             display_name: "Alex Example".to_string(),
@@ -928,22 +991,25 @@ fn own_bubble_menu(message: &Message, open: bool, overlay: &mut Vec<El>, k: &Kit
         .open(open)
         .min_width(160.0)
         .on_close(|st: &mut State| st.msg_menu = None);
-    let react_cid = cid.clone();
-    let react_mid = mid.clone();
-    menu = menu.item(
-        MenuItem::new("Like")
-            .key(format!("msg-like-{id}"))
-            .on_select(move |st: &mut State| {
-                spawn_write(
-                    st,
-                    WriteAction::React {
-                        chat_id: react_cid.clone(),
-                        message_id: react_mid.clone(),
-                        key: "like".to_string(),
-                    },
-                );
-            }),
-    );
+    for (key, face, name) in QUICK_REACTIONS {
+        let react_cid = cid.clone();
+        let react_mid = mid.clone();
+        let react_key = key.to_string();
+        menu = menu.item(
+            MenuItem::new(format!("{face} {name}"))
+                .key(format!("msg-react-{key}-{id}"))
+                .on_select(move |st: &mut State| {
+                    spawn_write(
+                        st,
+                        WriteAction::React {
+                            chat_id: react_cid.clone(),
+                            message_id: react_mid.clone(),
+                            key: react_key.clone(),
+                        },
+                    );
+                }),
+        );
+    }
     menu = menu.item(
         MenuItem::new("Reply")
             .key(format!("msg-reply-{id}"))
@@ -1006,6 +1072,17 @@ fn copy_button(message: &Message, k: &Kit) -> El {
         .control_size(ControlSize::Small)
         .build(k)
         .key(format!("copy-{}", message.id))
+}
+
+fn insert_emoji(s: &mut State, ch: &str) {
+    let mut pos = s.composer_edit.focus.min(s.composer_edit.text.len());
+    while pos > 0 && !s.composer_edit.text.is_char_boundary(pos) {
+        pos -= 1;
+    }
+    s.composer_edit.text.insert_str(pos, ch);
+    let caret = pos + ch.len();
+    s.composer_edit.set_selection(caret, caret);
+    s.composer_edit.focused = true;
 }
 
 fn stop_glyph_swap() -> Transition {
@@ -1383,15 +1460,9 @@ fn message_row(message: &Message, show_header: bool, joined_above: bool, joined_
         None
     } else {
         Some(row().gap(6.0).children(message.reactions.iter().map(|r| {
-            let label = match r.key.as_str() {
-                "like" => format!("\u{1f44d} {}", r.count),
-                "heart" => format!("\u{2764}\u{fe0f} {}", r.count),
-                "laugh" => format!("\u{1f602} {}", r.count),
-                "surprised" => format!("\u{1f62e} {}", r.count),
-                "angry" => format!("\u{1f620} {}", r.count),
-                "sad" => format!("\u{1f622} {}", r.count),
-                "fire" => format!("\u{1f525} {}", r.count),
-                _ => format!("{} {}", r.key, r.count),
+            let label = match emoji::reaction_emoji(&r.key) {
+                Some(face) => format!("{face} {}", r.count),
+                None => format!("{} {}", r.key, r.count),
             };
             el()
                 .key(format!("rx-{}-{}", message.id, r.key))
@@ -1798,6 +1869,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             st.far_from_bottom = false;
             st.hover_msg = None;
             st.msg_menu = None;
+            st.emoji_open = false;
             st.viewing = None;
             st.needs_fetch = true;
         })
@@ -2747,6 +2819,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             )
                             .scroll_bar_styled(ScrollBarStyle::from_kit(k)),
                         );
+                    let emoji_face = TextStyle::new(16.0, 440.0).lh(20.0);
+                    let emoji_button = el()
+                        .key("emoji-button")
+                        .role("button")
+                        .label("Insert emoji")
+                        .expanded(s.emoji_open)
+                        .size(28.0, 28.0)
+                        .radius(6.0)
+                        .center()
+                        .hover(k.c.hover)
+                        .press(k.c.pressed)
+                        .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                        .focus_ring(2.0, -2.0, k.c.border_focus)
+                        .on_press(|st: &mut State| st.emoji_open = !st.emoji_open)
+                        .child(text("😀".to_string()).font(emoji_face));
                     let toolbar = row()
                         .key("toolbar")
                         .h(44.0)
@@ -2754,9 +2841,52 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .gap(2.0)
                         .center_y()
                         .w_full()
+                        .child(emoji_button)
                         .child(rune::spacer().key("room").h(28.0).min_w(0.0).grow(1.0))
                         .child(el().key("submit-slot").size(28.0, 28.0).child(submit_button_el(s, dark, k)));
-                    card = card.child(editor).child(toolbar);
+                    card = card.child(editor);
+                    if s.emoji_open {
+                        let mut panel_rows: Vec<El> = Vec::new();
+                        for (row_at, chunk) in emoji::PICKER.chunks(12).enumerate() {
+                            let mut cells: Vec<El> = Vec::new();
+                            for (cell_at, ch) in chunk.iter().enumerate() {
+                                let ch: &'static str = ch;
+                                cells.push(
+                                    el()
+                                        .key(format!("emoji-{}-{cell_at}", row_at * 12 + cell_at))
+                                        .role("button")
+                                        .label(ch.to_string())
+                                        .size(28.0, 28.0)
+                                        .radius(6.0)
+                                        .center()
+                                        .hover(k.c.hover)
+                                        .press(k.c.pressed)
+                                        .hover_motion(Anim::INSTANT, Anim::INSTANT)
+                                        .on_press(move |st: &mut State| insert_emoji(st, ch))
+                                        .child(text(ch.to_string()).font(emoji_face)),
+                                );
+                            }
+                            panel_rows.push(row().key(format!("emoji-row-{row_at}")).gap(2.0).children(cells));
+                        }
+                        card = card.child(
+                            col()
+                                .key("emoji-panel")
+                                .w_full()
+                                .px(8.0)
+                                .pt(8.0)
+                                .child(
+                                    col()
+                                        .key("emoji-scroll")
+                                        .w_full()
+                                        .max_h(150.0)
+                                        .gap(2.0)
+                                        .scroll(ScrollSpec::default())
+                                        .children(panel_rows)
+                                        .scroll_bar_styled(ScrollBarStyle::from_kit(k)),
+                                ),
+                        );
+                    }
+                    card = card.child(toolbar);
                     let card = k.elevate(card.fill(fill).clip_soft(0.0), &k.elevation.raised);
                     col().key("composer-dock").w_full().center().child(card)
                 } else {
