@@ -244,7 +244,7 @@ scenes() {
   seed_cache "$scratch/cache"
   local out_dir="$EVIDENCE_ROOT/scenes"
   local scene
-  for scene in composer emoji avatars signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview call; do
+  for scene in composer emoji avatars signed-out populated collapsed no-panel settings signin signin-timeout signin-done images image-preview call palette view-options; do
     if [ "$scene" = composer ]; then
       OPENTEAMS_RUNE_CACHE_DIR="$scratch/cache" "$BIN" \
         --scene "$scene" \
@@ -267,6 +267,8 @@ scenes() {
   assert_tree_contains "$out_dir/call.tree.json" "Call started" "Call ended" "2h 29m" "Sam Sample" "Alex Example"
   assert_tree_not_contains "$out_dir/call.tree.json" "orgid:fixture" "04000000FIXTURE" "fixture.invalid/call" "fixture-call-id" "wasGcpBotInvited"
   assert_tree_contains "$out_dir/composer.tree.json" "Type a message" "Send" "Insert emoji" "🤣" "🔥"
+  assert_tree_contains "$out_dir/palette.tree.json" "Verify Team Chat" "Toggle sidebar" "Mark all as read"
+  assert_tree_contains "$out_dir/view-options.tree.json" "Group by sections" "Sort by attention first" "Mark all as read" "Reset filters"
   assert_tree_contains "$out_dir/emoji.tree.json" "Great work" "grinningfacewithsmilingeyes" "faceholdingbacktears" "1f5ff_moyai" "laugh" "heart" "rofl"
   assert_tree_not_contains "$out_dir/emoji.tree.json" "😄" "🥹" "🗿" "1f5ff_moyai 1" "grinningfacewithsmilingeyes 3"
   remove_current_scratch

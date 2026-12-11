@@ -154,6 +154,26 @@ impl ImageViewing {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ViewSort {
+    Manual,
+    Updated,
+    Attention,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ViewGrouping {
+    Sections,
+    Status,
+    Flat,
+}
+
+#[derive(Clone)]
+enum PaletteEntry {
+    Chat(String),
+    Command(&'static str, String),
+}
+
 struct State {
     screen: Screen,
     tab: InspectorTab,
@@ -243,6 +263,18 @@ struct State {
     write_rx: Receiver<WriteMsg>,
     signin_started_at: Instant,
     signin_timed_out: bool,
+    view_sort: ViewSort,
+    view_grouping: ViewGrouping,
+    hide_muted: bool,
+    hidden_until_reply: HashMap<String, String>,
+    archived_chats: HashSet<String>,
+    manual_unread: HashSet<String>,
+    mark_read_queue: VecDeque<(String, Message)>,
+    restore_stack: Vec<String>,
+    palette_open: bool,
+    palette_edit: TextEdit,
+    palette_index: usize,
+    view_menu_open: bool,
 }
 
 fn load_cache_into(cache: &cache::Cache, chats: &mut Vec<Chat>, folders: &mut Vec<Folder>, messages: &mut HashMap<String, Vec<Message>>) {
@@ -313,6 +345,22 @@ fn init() -> State {
         notifications_enabled: prefs.notifications_enabled,
         inspector_tabs: Some(inspector_tabs.iter().map(|t| t.id().to_string()).collect()),
         inspector_tab: tab.id().to_string(),
+        view_sort: prefs.view_sort.clone(),
+        view_grouping: prefs.view_grouping.clone(),
+        hide_muted: prefs.hide_muted,
+        hidden_chats: prefs.hidden_chats.clone(),
+        archived_chats: prefs.archived_chats.clone(),
+        manual_unread: prefs.manual_unread.clone(),
+    };
+    let view_sort = match prefs.view_sort.as_str() {
+        "updated" => ViewSort::Updated,
+        "attention" => ViewSort::Attention,
+        _ => ViewSort::Manual,
+    };
+    let view_grouping = match prefs.view_grouping.as_str() {
+        "status" => ViewGrouping::Status,
+        "flat" => ViewGrouping::Flat,
+        _ => ViewGrouping::Sections,
     };
     let selected = chats.first().map(|c| c.id.clone());
     let signed_in = session.is_some();
@@ -421,6 +469,18 @@ fn init() -> State {
         write_rx,
         signin_started_at: Instant::now(),
         signin_timed_out: false,
+        view_sort,
+        view_grouping,
+        hide_muted: prefs.hide_muted,
+        hidden_until_reply: prefs.hidden_chats.iter().cloned().collect(),
+        archived_chats: prefs.archived_chats.iter().cloned().collect(),
+        manual_unread: prefs.manual_unread.iter().cloned().collect(),
+        mark_read_queue: VecDeque::new(),
+        restore_stack: Vec::new(),
+        palette_open: false,
+        palette_edit: TextEdit::new(""),
+        palette_index: 0,
+        view_menu_open: false,
     }
 }
 
@@ -741,6 +801,14 @@ static SCENES: &[(&str, fn(&mut State))] = &[
         fixture_persona(s);
         s.inspector.set_open(false);
     }),
+    ("palette", |s| {
+        fixture_persona(s);
+        open_palette(s);
+    }),
+    ("view-options", |s| {
+        fixture_persona(s);
+        s.view_menu_open = true;
+    }),
     ("settings", |s| s.screen = Screen::Settings),
     ("signin", |s| {
         s.screen = Screen::SignIn;
@@ -975,11 +1043,139 @@ fn current_prefs(s: &State) -> cache::PanePrefs {
         notifications_enabled: s.notifications_enabled,
         inspector_tabs: Some(s.inspector_tabs.iter().map(|t| t.id().to_string()).collect()),
         inspector_tab: s.tab.id().to_string(),
+        view_sort: match s.view_sort {
+            ViewSort::Updated => "updated".to_string(),
+            ViewSort::Attention => "attention".to_string(),
+            ViewSort::Manual => String::new(),
+        },
+        view_grouping: match s.view_grouping {
+            ViewGrouping::Status => "status".to_string(),
+            ViewGrouping::Flat => "flat".to_string(),
+            ViewGrouping::Sections => String::new(),
+        },
+        hide_muted: s.hide_muted,
+        hidden_chats: {
+            let mut v: Vec<(String, String)> = s.hidden_until_reply.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            v.sort();
+            v
+        },
+        archived_chats: {
+            let mut v: Vec<String> = s.archived_chats.iter().cloned().collect();
+            v.sort();
+            v
+        },
+        manual_unread: {
+            let mut v: Vec<String> = s.manual_unread.iter().cloned().collect();
+            v.sort();
+            v
+        },
     }
 }
 
-fn chat_matches(chat: &Chat, query: &str, unread_only: bool, mentions_only: bool, saved_only: bool, messages: &HashMap<String, Vec<Message>>) -> bool {
-    if unread_only && !chat.unread {
+fn effective_unread(s: &State, chat: &Chat) -> bool {
+    chat.unread || s.manual_unread.contains(&chat.id)
+}
+
+fn chat_mentions(s: &State, chat: &Chat) -> bool {
+    s.messages.get(&chat.id).map(|ms| ms.iter().any(|m| m.mentions_me)) == Some(true)
+}
+
+fn chat_is_hidden(s: &State, chat: &Chat) -> bool {
+    s.hidden_until_reply.get(&chat.id).map(|ts| ts == &chat.ts) == Some(true)
+}
+
+fn mark_read_message(chat: &Chat, messages: &HashMap<String, Vec<Message>>) -> Message {
+    messages
+        .get(&chat.id)
+        .and_then(|ms| ms.iter().max_by_key(|m| client::arrival_ms(&m.arrival).unwrap_or(0)).cloned())
+        .unwrap_or(Message {
+            chat_id: chat.id.clone(),
+            arrival: chat.ts.clone(),
+            client_message_id: (!chat.last_id.is_empty() && chat.last_id.bytes().all(|b| b.is_ascii_digit())).then(|| chat.last_id.clone()),
+            ..Default::default()
+        })
+}
+
+fn queue_mark_read(s: &mut State, chat_id: &str) {
+    let Some(chat) = s.chats.iter().find(|c| c.id == chat_id).cloned() else { return };
+    if !effective_unread(s, &chat) {
+        return;
+    }
+    s.manual_unread.remove(chat_id);
+    if let Some(c) = s.chats.iter_mut().find(|c| c.id == chat_id) {
+        c.unread = false;
+        c.unread_count = 0;
+    }
+    let message = mark_read_message(&chat, &s.messages);
+    if s.write_inflight || !s.mark_read_queue.is_empty() {
+        s.mark_read_queue.push_back((chat_id.to_string(), message));
+    } else {
+        spawn_write(s, WriteAction::MarkRead { chat_id: chat_id.to_string(), message });
+    }
+}
+
+fn queue_mark_all_read(s: &mut State) {
+    let ids: Vec<String> = s.chats.iter().filter(|c| effective_unread(s, c)).map(|c| c.id.clone()).collect();
+    for id in &ids {
+        queue_mark_read(s, id);
+    }
+    if !ids.is_empty() {
+        s.status = format!("Marking {} chats as read.", ids.len());
+    }
+}
+
+fn drain_mark_read_queue(s: &mut State) {
+    if s.write_inflight {
+        return;
+    }
+    if let Some((chat_id, message)) = s.mark_read_queue.pop_front() {
+        spawn_write(s, WriteAction::MarkRead { chat_id, message });
+    }
+}
+
+fn reset_view_filters(s: &mut State) {
+    s.unread_only = false;
+    s.quick_mentions = false;
+    s.quick_saved = false;
+    s.hide_muted = false;
+    s.search_edit = TextEdit::new("");
+}
+
+fn hide_chat_until_reply(s: &mut State, id: &str) {
+    if let Some(chat) = s.chats.iter().find(|c| c.id == id).cloned() {
+        s.hidden_until_reply.insert(id.to_string(), chat.ts.clone());
+        s.restore_stack.push(id.to_string());
+        s.chat_menu = None;
+        if s.selected.as_deref() == Some(id) {
+            move_selection(s, 1);
+        }
+    }
+}
+
+fn set_archived(s: &mut State, id: &str, archived: bool) {
+    if archived {
+        s.archived_chats.insert(id.to_string());
+        s.restore_stack.push(id.to_string());
+    } else {
+        s.archived_chats.remove(id);
+    }
+    s.chat_menu = None;
+    if archived && s.selected.as_deref() == Some(id) {
+        move_selection(s, 1);
+    }
+}
+
+fn restore_last_closed(s: &mut State) {
+    while let Some(id) = s.restore_stack.pop() {
+        if s.hidden_until_reply.remove(&id).is_some() || s.archived_chats.remove(&id) {
+            select_chat(s, &id);
+            return;
+        }
+    }
+}
+
+fn chat_matches(chat: &Chat, query: &str, unread_only: bool, mentions_only: bool, saved_only: bool, messages: &HashMap<String, Vec<Message>>, manual_unread: &HashSet<String>) -> bool {
+    if unread_only && !chat.unread && !manual_unread.contains(&chat.id) {
         return false;
     }
     if mentions_only
@@ -1006,7 +1202,7 @@ fn section_header(name: &str, t: &tok::Theme) -> El {
         .child(text(name.to_string()).font(type_::SECTION).color(t.text_secondary).truncate())
 }
 
-fn collapsible_section_header(key: &str, name: &str, collapsed: bool, t: &tok::Theme) -> El {
+fn collapsible_section_header(key: &str, name: &str, collapsed: bool, mark: Option<String>, t: &tok::Theme) -> El {
     let toggle_key = key.to_string();
     row()
         .key(format!("section-head-{key}"))
@@ -1037,6 +1233,12 @@ fn collapsible_section_header(key: &str, name: &str, collapsed: bool, t: &tok::T
             .color(t.text_secondary),
         )
         .child(text(name.to_string()).font(type_::SECTION).color(t.text_secondary).truncate())
+        .children(mark.map(|m| {
+            el()
+                .key(format!("section-mark-{key}"))
+                .grow(1.0)
+                .child(text(m).font(type_::SECTION).color(t.text_secondary).truncate())
+        }))
 }
 
 #[derive(Clone)]
@@ -1849,96 +2051,167 @@ fn sidebar_sections(s: &State) -> Vec<(String, String, Vec<String>)> {
         .flat_map(|f| f.chat_ids.iter().map(|id| id.as_str()))
         .collect();
     let known_teams: HashSet<&str> = s.teams.iter().map(|t| t.name.as_str()).collect();
-    let matches =
-        |c: &Chat| chat_matches(c, &query, s.unread_only, s.quick_mentions, s.quick_saved, &s.messages);
-    let sort_ids = |ids: &mut Vec<String>| {
-        let server_pos: HashMap<&str, usize> = s.chats.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
-        ids.sort_by_key(|id| {
-            let rank = s
-                .chat_order
-                .iter()
-                .position(|x| x == id)
-                .map(|i| i as u64)
-                .unwrap_or(1_000_000u64.saturating_add(server_pos.get(id.as_str()).copied().unwrap_or(usize::MAX) as u64));
-            (rank, server_pos.get(id.as_str()).copied().unwrap_or(usize::MAX))
-        });
+    let matches = |c: &Chat| {
+        !chat_is_hidden(s, c)
+            && !(s.hide_muted && c.muted)
+            && chat_matches(c, &query, s.unread_only, s.quick_mentions, s.quick_saved, &s.messages, &s.manual_unread)
+    };
+    let matches_live = |c: &Chat| matches(c) && !s.archived_chats.contains(&c.id);
+    let sort_ids = |ids: &mut Vec<String>| match s.view_sort {
+        ViewSort::Manual => {
+            let server_pos: HashMap<&str, usize> = s.chats.iter().enumerate().map(|(i, c)| (c.id.as_str(), i)).collect();
+            ids.sort_by_key(|id| {
+                let rank = s
+                    .chat_order
+                    .iter()
+                    .position(|x| x == id)
+                    .map(|i| i as u64)
+                    .unwrap_or(1_000_000u64.saturating_add(server_pos.get(id.as_str()).copied().unwrap_or(usize::MAX) as u64));
+                (rank, server_pos.get(id.as_str()).copied().unwrap_or(usize::MAX))
+            });
+        }
+        ViewSort::Updated => {
+            ids.sort_by(|a, b| {
+                let at = |id: &str| s.chats.iter().find(|c| c.id == id).map(|c| client::arrival_ms(&c.ts).unwrap_or(0)).unwrap_or(0);
+                at(b).cmp(&at(a)).then_with(|| a.cmp(b))
+            });
+        }
+        ViewSort::Attention => {
+            ids.sort_by(|a, b| {
+                let rank = |id: &str| {
+                    s.chats
+                        .iter()
+                        .find(|c| c.id == id)
+                        .map(|c| if effective_unread(s, c) || chat_mentions(s, c) { 0 } else { 1 })
+                        .unwrap_or(1)
+                };
+                let at = |id: &str| s.chats.iter().find(|c| c.id == id).map(|c| client::arrival_ms(&c.ts).unwrap_or(0)).unwrap_or(0);
+                rank(a).cmp(&rank(b)).then_with(|| at(b).cmp(&at(a))).then_with(|| a.cmp(b))
+            });
+        }
     };
     let mut out: Vec<(String, String, Vec<String>)> = Vec::new();
-    let mut pinned: Vec<String> = s
-        .chats
-        .iter()
-        .filter(|c| s.pinned_chats.contains(&c.id) && matches(c))
-        .map(|c| c.id.clone())
-        .collect();
-    if !pinned.is_empty() {
-        sort_ids(&mut pinned);
-        out.push(("pinned".to_string(), "Pinned".to_string(), pinned));
-    }
-    for folder in &s.folders {
-        let mut ids: Vec<String> = folder
-            .chat_ids
-            .iter()
-            .filter(|id| {
-                s.chats
-                    .iter()
-                    .find(|c| &c.id == *id)
-                    .map(|c| !s.pinned_chats.contains(&c.id) && matches(c))
-                    == Some(true)
-            })
-            .cloned()
-            .collect();
-        if !ids.is_empty() {
-            sort_ids(&mut ids);
-            let name = if folder.name.is_empty() {
-                "Folder".to_string()
-            } else {
-                folder.name.clone()
-            };
-            let key = if folder.id.is_empty() {
-                format!("folder:{name}")
-            } else {
-                format!("folder:{}", folder.id)
-            };
-            out.push((key, name, ids));
-        }
-    }
-    for team in &s.teams {
+    let push_archived = |out: &mut Vec<(String, String, Vec<String>)>| {
         let mut ids: Vec<String> = s
             .chats
             .iter()
-            .filter(|c| {
-                c.team_name == team.name
-                    && !in_folders.contains(c.id.as_str())
-                    && !s.pinned_chats.contains(&c.id)
-                    && matches(c)
-            })
+            .filter(|c| s.archived_chats.contains(&c.id) && matches(c))
             .map(|c| c.id.clone())
             .collect();
         if !ids.is_empty() {
             sort_ids(&mut ids);
-            out.push((format!("team:{}", team.name), team.name.clone(), ids));
+            out.push(("archived".to_string(), "Archived".to_string(), ids));
+        }
+    };
+    match s.view_grouping {
+        ViewGrouping::Status => {
+            let mut attention: Vec<String> = s
+                .chats
+                .iter()
+                .filter(|c| matches_live(c) && (effective_unread(s, c) || chat_mentions(s, c)))
+                .map(|c| c.id.clone())
+                .collect();
+            let mut rest: Vec<String> = s
+                .chats
+                .iter()
+                .filter(|c| matches_live(c) && !attention.contains(&c.id))
+                .map(|c| c.id.clone())
+                .collect();
+            if !attention.is_empty() {
+                sort_ids(&mut attention);
+                out.push(("attention".to_string(), "Needs attention".to_string(), attention));
+            }
+            if !rest.is_empty() {
+                sort_ids(&mut rest);
+                out.push(("recent-bucket".to_string(), "Recent".to_string(), rest));
+            }
+        }
+        ViewGrouping::Flat => {
+            let mut ids: Vec<String> = s.chats.iter().filter(|c| matches_live(c)).map(|c| c.id.clone()).collect();
+            if !ids.is_empty() {
+                sort_ids(&mut ids);
+                out.push(("all".to_string(), "All chats".to_string(), ids));
+            }
+        }
+        ViewGrouping::Sections => {
+            let mut pinned: Vec<String> = s
+                .chats
+                .iter()
+                .filter(|c| s.pinned_chats.contains(&c.id) && matches_live(c))
+                .map(|c| c.id.clone())
+                .collect();
+            if !pinned.is_empty() {
+                sort_ids(&mut pinned);
+                out.push(("pinned".to_string(), "Pinned".to_string(), pinned));
+            }
+            for folder in &s.folders {
+                let mut ids: Vec<String> = folder
+                    .chat_ids
+                    .iter()
+                    .filter(|id| {
+                        s.chats
+                            .iter()
+                            .find(|c| &c.id == *id)
+                            .map(|c| !s.pinned_chats.contains(&c.id) && matches_live(c))
+                            == Some(true)
+                    })
+                    .cloned()
+                    .collect();
+                if !ids.is_empty() {
+                    sort_ids(&mut ids);
+                    let name = if folder.name.is_empty() {
+                        "Folder".to_string()
+                    } else {
+                        folder.name.clone()
+                    };
+                    let key = if folder.id.is_empty() {
+                        format!("folder:{name}")
+                    } else {
+                        format!("folder:{}", folder.id)
+                    };
+                    out.push((key, name, ids));
+                }
+            }
+            for team in &s.teams {
+                let mut ids: Vec<String> = s
+                    .chats
+                    .iter()
+                    .filter(|c| {
+                        c.team_name == team.name
+                            && !in_folders.contains(c.id.as_str())
+                            && !s.pinned_chats.contains(&c.id)
+                            && matches_live(c)
+                    })
+                    .map(|c| c.id.clone())
+                    .collect();
+                if !ids.is_empty() {
+                    sort_ids(&mut ids);
+                    out.push((format!("team:{}", team.name), team.name.clone(), ids));
+                }
+            }
+            let mut recent: Vec<String> = s
+                .chats
+                .iter()
+                .filter(|c| {
+                    !in_folders.contains(c.id.as_str())
+                        && !s.pinned_chats.contains(&c.id)
+                        && (c.team_name.is_empty() || !known_teams.contains(c.team_name.as_str()))
+                        && matches_live(c)
+                })
+                .map(|c| c.id.clone())
+                .collect();
+            if !recent.is_empty() {
+                sort_ids(&mut recent);
+                out.push(("recent".to_string(), "Recent".to_string(), recent));
+            }
         }
     }
-    let mut recent: Vec<String> = s
-        .chats
-        .iter()
-        .filter(|c| {
-            !in_folders.contains(c.id.as_str())
-                && !s.pinned_chats.contains(&c.id)
-                && (c.team_name.is_empty() || !known_teams.contains(c.team_name.as_str()))
-                && matches(c)
-        })
-        .map(|c| c.id.clone())
-        .collect();
-    if !recent.is_empty() {
-        sort_ids(&mut recent);
-        out.push(("recent".to_string(), "Recent".to_string(), recent));
-    }
+    push_archived(&mut out);
     out
 }
-
 fn select_chat(s: &mut State, id: &str) {
     s.screen = Screen::Main;
+    s.manual_unread.remove(id);
     s.selected = Some(id.to_string());
     s.status.clear();
     s.far_from_bottom = false;
@@ -1967,6 +2240,67 @@ fn move_selection(s: &mut State, delta: i32) {
         None => 0,
     };
     let id = flat[idx].clone();
+    if s.selected.as_deref() != Some(id.as_str()) {
+        select_chat(s, &id);
+    }
+}
+
+fn visible_flat(s: &State) -> Vec<String> {
+    sidebar_sections(s)
+        .into_iter()
+        .filter(|(key, _, _)| !s.collapsed_sections.contains(key))
+        .flat_map(|(_, _, ids)| ids)
+        .collect()
+}
+
+fn move_selection_wrap(s: &mut State, delta: i32) {
+    let flat = visible_flat(s);
+    if flat.is_empty() {
+        return;
+    }
+    let idx = match s.selected.as_ref().and_then(|id| flat.iter().position(|x| x == id)) {
+        Some(i) => (i as i32 + delta).rem_euclid(flat.len() as i32) as usize,
+        None => {
+            if delta < 0 {
+                flat.len() - 1
+            } else {
+                0
+            }
+        }
+    };
+    let id = flat[idx].clone();
+    if s.selected.as_deref() != Some(id.as_str()) {
+        select_chat(s, &id);
+    }
+}
+
+fn move_selection_unseen(s: &mut State, delta: i32) {
+    let flat = visible_flat(s);
+    let unseen: Vec<String> = flat
+        .iter()
+        .filter(|id| {
+            s.chats
+                .iter()
+                .find(|c| &c.id == *id)
+                .map(|c| effective_unread(s, c) || chat_mentions(s, c))
+                == Some(true)
+        })
+        .cloned()
+        .collect();
+    if unseen.is_empty() {
+        return;
+    }
+    let idx = match s.selected.as_ref().and_then(|id| unseen.iter().position(|x| x == id)) {
+        Some(i) => (i as i32 + delta).rem_euclid(unseen.len() as i32) as usize,
+        None => {
+            if delta < 0 {
+                unseen.len() - 1
+            } else {
+                0
+            }
+        }
+    };
+    let id = unseen[idx].clone();
     if s.selected.as_deref() != Some(id.as_str()) {
         select_chat(s, &id);
     }
@@ -2083,6 +2417,201 @@ fn tear_out_chat(s: &mut State, t: TabTearOut, _tx: &mut Tx) {
     let _ = rune::open_window(spec.chrome(chrome));
 }
 
+fn palette_commands(s: &State) -> Vec<(&'static str, String)> {
+    vec![
+        ("sidebar", "Toggle sidebar".to_string()),
+        ("inspector", "Toggle inspector".to_string()),
+        ("settings", "Settings".to_string()),
+        ("mark-all-read", "Mark all as read".to_string()),
+        ("reset-filters", "Reset filters".to_string()),
+        ("next-unread", "Go to next unread chat".to_string()),
+        (
+            "sign-in",
+            if s.signed_in { "Disconnect".to_string() } else { "Sign in".to_string() },
+        ),
+    ]
+}
+
+fn palette_items(s: &State) -> Vec<PaletteEntry> {
+    let q = s.palette_edit.text.trim().to_lowercase();
+    let mut out: Vec<PaletteEntry> = Vec::new();
+    let chat_hit = |c: &Chat| {
+        q.is_empty()
+            || c.title.to_lowercase().contains(&q)
+            || c.preview.to_lowercase().contains(&q)
+            || c.members.iter().any(|m| m.name.to_lowercase().contains(&q))
+    };
+    for c in s.chats.iter().filter(|c| chat_hit(c)).take(6) {
+        out.push(PaletteEntry::Chat(c.id.clone()));
+    }
+    if !q.is_empty() {
+        let mut seen: Vec<String> = Vec::new();
+        for c in &s.chats {
+            for m in &c.members {
+                if m.name.to_lowercase().contains(&q) && !seen.contains(&m.id) {
+                    seen.push(m.id.clone());
+                    out.push(PaletteEntry::Chat(c.id.clone()));
+                }
+            }
+            if seen.len() >= 3 {
+                break;
+            }
+        }
+    }
+    for (id, label) in palette_commands(s) {
+        if q.is_empty() || label.to_lowercase().contains(&q) {
+            out.push(PaletteEntry::Command(id, label));
+        }
+    }
+    out
+}
+
+fn palette_entry_label(s: &State, entry: &PaletteEntry) -> String {
+    match entry {
+        PaletteEntry::Chat(id) => s
+            .chats
+            .iter()
+            .find(|c| &c.id == id)
+            .map(|c| {
+                if c.members.len() == 2 {
+                    c.members.iter().find(|m| m.id != s.own_id).map(|m| m.name.clone()).unwrap_or_else(|| c.title.clone())
+                } else {
+                    c.title.clone()
+                }
+            })
+            .unwrap_or_else(|| id.clone()),
+        PaletteEntry::Command(_, label) => label.clone(),
+    }
+}
+
+fn activate_palette_entry(s: &mut State, entry: PaletteEntry) {
+    s.palette_open = false;
+    match entry {
+        PaletteEntry::Chat(id) => select_chat(s, &id),
+        PaletteEntry::Command(id, _) => match id {
+            "sidebar" => s.sidebar.toggle(),
+            "inspector" => s.inspector.toggle(),
+            "settings" => {
+                s.screen = if s.screen == Screen::Settings { Screen::Main } else { Screen::Settings };
+            }
+            "mark-all-read" => queue_mark_all_read(s),
+            "reset-filters" => reset_view_filters(s),
+            "next-unread" => move_selection_unseen(s, 1),
+            "sign-in" => {
+                if s.signed_in {
+                    disconnect(s);
+                } else {
+                    start_signin(s);
+                }
+            }
+            _ => {}
+        },
+    }
+}
+
+fn open_palette(s: &mut State) {
+    s.palette_open = true;
+    s.palette_edit = TextEdit::new("");
+    s.palette_index = 0;
+    s.view_menu_open = false;
+}
+
+fn palette_overlay(s: &State, width: f32, t: &tok::Theme, k: &Kit) -> Vec<El> {
+    if !s.palette_open {
+        return Vec::new();
+    }
+    let items = palette_items(s);
+    let active = if items.is_empty() { 0 } else { s.palette_index.min(items.len() - 1) };
+    let x = ((width - 560.0) / 2.0).max(8.0);
+    let scrim = el()
+        .key("palette-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(k.c.scrim)
+        .on_press(|st: &mut State| {
+            st.palette_open = false;
+        });
+    let mut panel = col()
+        .key("palette-panel")
+        .absolute(x, 96.0)
+        .w(560.0)
+        .radius(12.0)
+        .fill(t.bg)
+        .px(8.0)
+        .py(8.0)
+        .gap(4.0)
+        .role("dialog")
+        .label("Search chats, people, and commands")
+        .child(
+            TextInput::new(&s.palette_edit)
+                .placeholder("Search chats, people, commands…")
+                .on_edit(|st: &mut State| &mut st.palette_edit)
+                .build(k)
+                .key("palette-input")
+                .w_full(),
+        );
+    if items.is_empty() {
+        panel = panel.child(
+            el()
+                .h(36.0)
+                .px(8.0)
+                .center_y()
+                .child(text("No matches.").font(type_::BODY).color(t.text_secondary)),
+        );
+    }
+    for (i, entry) in items.iter().enumerate() {
+        let label = palette_entry_label(s, entry);
+        let detail = match entry {
+            PaletteEntry::Chat(id) => s
+                .chats
+                .iter()
+                .find(|c| &c.id == id)
+                .map(|c| {
+                    let parts: Vec<String> = [
+                        if effective_unread(s, c) { "Unread".to_string() } else { String::new() },
+                        c.preview.clone(),
+                    ]
+                    .into_iter()
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                    parts.join(" · ")
+                })
+                .unwrap_or_default(),
+            PaletteEntry::Command(_, _) => "Command".to_string(),
+        };
+        let row_el = row()
+            .key(format!("palette-row-{i}"))
+            .h(36.0)
+            .w_full()
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
+            .radius(6.0)
+            .fill(if i == active { t.press } else { Color::TRANSPARENT })
+            .hover(t.hover)
+            .role("button")
+            .label(label.clone())
+            .on_press(move |st: &mut State| {
+                let items = palette_items(st);
+                if let Some(entry) = items.get(i).cloned() {
+                    activate_palette_entry(st, entry);
+                }
+            })
+            .child(text(label).font(type_::BODY).color(t.text).truncate())
+            .child(text(detail).font(type_::BODY).color(t.text_secondary).truncate());
+        panel = panel.child(row_el);
+    }
+    panel = panel.child(
+        el()
+            .h(24.0)
+            .px(8.0)
+            .center_y()
+            .child(text("↑↓ choose · Enter open · Esc close").font(type_::BODY).color(t.text_secondary)),
+    );
+    vec![scrim, panel]
+}
+
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
@@ -2098,10 +2627,23 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut breaks: Vec<TabBreak> = Vec::new();
     for (key, name, ids) in sections.iter() {
         let collapsed = s.collapsed_sections.contains(key);
+        let mark = if collapsed {
+            let n = ids
+                .iter()
+                .filter(|id| s.chats.iter().find(|c| &c.id == *id).map(|c| effective_unread(s, c)) == Some(true))
+                .count();
+            if n > 0 {
+                Some(format!("{n} unread"))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         breaks.push(TabBreak::new(
             format!("section-{key}"),
             visible.len(),
-            collapsible_section_header(key, name, collapsed, &t),
+            collapsible_section_header(key, name, collapsed, mark, &t),
             28.0,
         ));
         if collapsed {
@@ -2157,7 +2699,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 Some(TabItemStatus::Failed)
             } else if s.fetching && is_sel {
                 Some(TabItemStatus::Busy)
-            } else if c.unread && !c.muted {
+            } else if (c.unread || s.manual_unread.contains(&c.id)) && !c.muted {
                 Some(TabItemStatus::Unread)
             } else {
                 None
@@ -2196,36 +2738,39 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     }),
             );
             let mark_id = menu_chat.id.clone();
-            let mark_message = s
-                .messages
-                .get(&menu_chat.id)
-                .and_then(|ms| ms.iter().max_by_key(|m| client::arrival_ms(&m.arrival).unwrap_or(0)).cloned())
-                .unwrap_or(Message {
-                    chat_id: menu_chat.id.clone(),
-                    arrival: menu_chat.ts.clone(),
-                    client_message_id: (!menu_chat.last_id.is_empty()
-                        && menu_chat.last_id.bytes().all(|b| b.is_ascii_digit()))
-                    .then(|| menu_chat.last_id.clone()),
-                    ..Default::default()
-                });
             chat_tab_menu = chat_tab_menu.item(
                 MenuItem::new("Mark as read")
                     .key("chat-menu-mark-read")
-                    .disabled(!menu_chat.unread)
+                    .disabled(!effective_unread(s, &menu_chat))
                     .on_select(move |st: &mut State| {
                         st.chat_menu = None;
-                        if let Some(c) = st.chats.iter_mut().find(|c| c.id == mark_id) {
-                            c.unread = false;
-                            c.unread_count = 0;
-                        }
-                        spawn_write(
-                            st,
-                            WriteAction::MarkRead {
-                                chat_id: mark_id.clone(),
-                                message: mark_message.clone(),
-                            },
-                        );
+                        queue_mark_read(st, &mark_id);
                     }),
+            );
+            let unread_id = menu_chat.id.clone();
+            let is_archived = s.archived_chats.contains(&menu_chat.id);
+            let is_hidden = chat_is_hidden(s, &menu_chat);
+            chat_tab_menu = chat_tab_menu.item(
+                MenuItem::new("Mark as unread")
+                    .key("chat-menu-mark-unread")
+                    .disabled(effective_unread(s, &menu_chat))
+                    .on_select(move |st: &mut State| {
+                        st.manual_unread.insert(unread_id.clone());
+                        st.chat_menu = None;
+                    }),
+            );
+            let hide_id = menu_chat.id.clone();
+            chat_tab_menu = chat_tab_menu.item(
+                MenuItem::new("Hide until reply")
+                    .key("chat-menu-hide")
+                    .disabled(is_hidden)
+                    .on_select(move |st: &mut State| hide_chat_until_reply(st, &hide_id)),
+            );
+            let arch_id = menu_chat.id.clone();
+            chat_tab_menu = chat_tab_menu.item(
+                MenuItem::new(if is_archived { "Unarchive" } else { "Archive" })
+                    .key("chat-menu-archive")
+                    .on_select(move |st: &mut State| set_archived(st, &arch_id, !is_archived)),
             );
             let tear_id = menu_chat.id.clone();
             chat_tab_menu = chat_tab_menu.item(
@@ -2250,6 +2795,89 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let sidebar_body = chat_tab_menu.build(k, &mut overlay).w_full().h_full().grow(1.0);
 
+    let view_trigger = row()
+        .key("view-options-trigger")
+        .w_full()
+        .h(28.0)
+        .mt(8.0)
+        .px(8.0)
+        .center_y()
+        .radius(6.0)
+        .hover(t.hover)
+        .press(t.press)
+        .role("button")
+        .label("View options")
+        .on_press(|st: &mut State| {
+            st.view_menu_open = !st.view_menu_open;
+            st.palette_open = false;
+        })
+        .child(text("View options".to_string()).font(type_::BODY).color(t.text_secondary));
+    let any_unread = s.chats.iter().any(|c| effective_unread(s, c));
+    let filters_active = s.unread_only || s.quick_mentions || s.quick_saved || s.hide_muted || !s.search_edit.text.trim().is_empty();
+    let view_menu = Menu::new("view-options-menu")
+        .label("View options")
+        .trigger(view_trigger)
+        .open(s.view_menu_open)
+        .min_width(230.0)
+        .on_close(|st: &mut State| st.view_menu_open = false)
+        .item(
+            MenuItem::new("Group by sections")
+                .key("view-group-sections")
+                .checked(s.view_grouping == ViewGrouping::Sections)
+                .on_select(|st: &mut State| st.view_grouping = ViewGrouping::Sections),
+        )
+        .item(
+            MenuItem::new("Group by status")
+                .key("view-group-status")
+                .checked(s.view_grouping == ViewGrouping::Status)
+                .on_select(|st: &mut State| st.view_grouping = ViewGrouping::Status),
+        )
+        .item(
+            MenuItem::new("All chats (flat)")
+                .key("view-group-flat")
+                .checked(s.view_grouping == ViewGrouping::Flat)
+                .on_select(|st: &mut State| st.view_grouping = ViewGrouping::Flat),
+        )
+        .separator()
+        .item(
+            MenuItem::new("Sort by manual order")
+                .key("view-sort-manual")
+                .checked(s.view_sort == ViewSort::Manual)
+                .on_select(|st: &mut State| st.view_sort = ViewSort::Manual),
+        )
+        .item(
+            MenuItem::new("Sort by last updated")
+                .key("view-sort-updated")
+                .checked(s.view_sort == ViewSort::Updated)
+                .on_select(|st: &mut State| st.view_sort = ViewSort::Updated),
+        )
+        .item(
+            MenuItem::new("Sort by attention first")
+                .key("view-sort-attention")
+                .checked(s.view_sort == ViewSort::Attention)
+                .on_select(|st: &mut State| st.view_sort = ViewSort::Attention),
+        )
+        .separator()
+        .item(
+            MenuItem::new("Hide muted chats")
+                .key("view-hide-muted")
+                .checked(s.hide_muted)
+                .on_select(|st: &mut State| st.hide_muted = !st.hide_muted),
+        )
+        .separator()
+        .item(
+            MenuItem::new("Mark all as read")
+                .key("view-mark-all-read")
+                .disabled(!any_unread)
+                .on_select(|st: &mut State| queue_mark_all_read(st)),
+        )
+        .item(
+            MenuItem::new("Reset filters")
+                .key("view-reset-filters")
+                .disabled(!filters_active)
+                .on_select(|st: &mut State| reset_view_filters(st)),
+        );
+    let view_trigger = view_menu.build(k, &mut overlay);
     let sidebar_contents = col()
         .key("sidebar-contents")
         .role("navigation")
@@ -2272,7 +2900,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }))
                 .child(action_row("Settings", s.screen == Screen::Settings, &t, |s| {
                     s.screen = if s.screen == Screen::Settings { Screen::Main } else { Screen::Settings }
-                })),
+                }))
+                .child(action_row("Search chats…", s.palette_open, &t, open_palette)),
         )
         .child(el().key("tabs-gap").w_full().h(16.0))
         .child(
@@ -2299,6 +2928,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .label("Unread only")
                 .on_press(|st: &mut State| st.unread_only = !st.unread_only),
         )
+        .child(view_trigger)
         .child(
             col()
                 .key("quick-views")
@@ -3389,7 +4019,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let split_el = split.build(k);
     let viewer_els = image_viewer(s, cx, k);
-    if side_toggle.is_none() && overlay.is_empty() && viewer_els.is_empty() {
+    let shell_w = cx.layout_size("shell-root").unwrap_or([1280.0, 820.0])[0];
+    let palette_els = palette_overlay(s, shell_w, &t, k);
+    if side_toggle.is_none() && overlay.is_empty() && viewer_els.is_empty() && palette_els.is_empty() {
         return split_el;
     }
     let mut root = el().key("shell-root").w_full().h_full().child(split_el);
@@ -3399,6 +4031,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if !overlay.is_empty() {
         root = root.children(overlay);
     }
+    if !palette_els.is_empty() {
+        root = root.children(palette_els);
+    }
     if !viewer_els.is_empty() {
         root = root.children(viewer_els);
     }
@@ -3407,6 +4042,83 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 fn on_key(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     let m = ev.mods;
+    if s.palette_open {
+        let items = palette_items(s);
+        match ev.key {
+            Key::Escape => {
+                s.palette_open = false;
+                return true;
+            }
+            Key::Up => {
+                if !items.is_empty() {
+                    s.palette_index = (s.palette_index + items.len() - 1) % items.len();
+                }
+                return true;
+            }
+            Key::Down => {
+                if !items.is_empty() {
+                    s.palette_index = (s.palette_index + 1) % items.len();
+                }
+                return true;
+            }
+            Key::Enter => {
+                if !items.is_empty() {
+                    let i = s.palette_index.min(items.len() - 1);
+                    let entry = items[i].clone();
+                    activate_palette_entry(s, entry);
+                }
+                return true;
+            }
+            _ => {}
+        }
+    }
+    if (ev.is_command('k') && !m.shift) || (ev.is_command('p') && m.shift) || (ev.is_command('f') && m.shift) {
+        if s.palette_open {
+            s.palette_open = false;
+        } else {
+            open_palette(s);
+        }
+        return true;
+    }
+    if ev.is_command(',') {
+        s.screen = if s.screen == Screen::Settings { Screen::Main } else { Screen::Settings };
+        return true;
+    }
+    if s.screen == Screen::Main {
+        if m.ctrl && matches!(ev.key, Key::Tab) {
+            move_selection_wrap(s, if m.shift { -1 } else { 1 });
+            return true;
+        }
+        if m.cmd && m.alt && matches!(ev.key, Key::Right | Key::Left) && !m.shift && !m.ctrl {
+            move_selection_wrap(s, if ev.key == Key::Right { 1 } else { -1 });
+            return true;
+        }
+        if m.alt && m.shift && !m.cmd && !m.ctrl && matches!(ev.key, Key::Up | Key::Down) {
+            move_selection_unseen(s, if ev.key == Key::Up { -1 } else { 1 });
+            return true;
+        }
+        if m.cmd && !m.alt && !m.ctrl && !m.shift {
+            for (i, d) in ['1', '2', '3', '4', '5', '6', '7', '8', '9'].iter().enumerate() {
+                if ev.is_command(*d) {
+                    let flat = visible_flat(s);
+                    if let Some(id) = flat.get(i).cloned() {
+                        select_chat(s, &id);
+                    }
+                    return true;
+                }
+            }
+        }
+        if ev.is_command('t') && m.shift {
+            restore_last_closed(s);
+            return true;
+        }
+        if ev.is_command('w') && m.alt {
+            if let Some(id) = s.selected.clone() {
+                hide_chat_until_reply(s, &id);
+            }
+            return true;
+        }
+    }
     if m.alt && !m.cmd && !m.ctrl && !m.logo && !m.shift && matches!(ev.key, Key::Up | Key::Down) {
         if s.screen == Screen::Main {
             move_selection(s, if ev.key == Key::Up { -1 } else { 1 });
@@ -4283,6 +4995,13 @@ fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
                 }
                 let was_unread: HashSet<String> = s.chats.iter().filter(|c| c.unread).map(|c| c.id.clone()).collect();
                 s.chats = chats;
+                s.hidden_until_reply.retain(|id, ts| {
+                    s.chats
+                        .iter()
+                        .find(|c| &c.id == id)
+                        .map(|c| &c.ts == ts)
+                        .unwrap_or(false)
+                });
                 merge_teams(s);
                 update_notifications(s);
                 for c in &s.chats {
@@ -4508,11 +5227,13 @@ fn poll(s: &mut State, _dt: f64, tx: &mut rune::Tx) -> bool {
                 }
                 s.needs_fetch = true;
                 changed = true;
+                drain_mark_read_queue(s);
             }
             Ok(WriteMsg::Failed(e)) => {
                 s.write_inflight = false;
                 s.status = e;
                 changed = true;
+                drain_mark_read_queue(s);
             }
             Ok(WriteMsg::Session(sess)) => {
                 if let Some(cur) = &mut s.session {

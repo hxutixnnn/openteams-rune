@@ -78,6 +78,18 @@ pub struct PanePrefs {
     pub inspector_tabs: Option<Vec<String>>,
     #[serde(default)]
     pub inspector_tab: String,
+    #[serde(default)]
+    pub view_sort: String,
+    #[serde(default)]
+    pub view_grouping: String,
+    #[serde(default)]
+    pub hide_muted: bool,
+    #[serde(default)]
+    pub hidden_chats: Vec<(String, String)>,
+    #[serde(default)]
+    pub archived_chats: Vec<String>,
+    #[serde(default)]
+    pub manual_unread: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
