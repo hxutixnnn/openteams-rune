@@ -138,6 +138,10 @@ rune_register::slice!(pub(crate) SCENE_LIST: Scene);
 rune_register::register!(SCENE_LIST: Scene = [
     ("home", |_| {}),
     ("session", open_settled),
+    ("teams-palette", |s| {
+        open_settled(s);
+        s.open_switcher();
+    }),
     ("streaming", streaming_scene),
     // The open session's turn still running, so Enter steers and ⌘⏎ queues.
     ("busy", busy_scene),

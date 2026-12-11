@@ -246,6 +246,39 @@ mod shell;
 mod stories;
 mod surfaces;
 mod tick;
+#[cfg(not(target_arch = "wasm32"))]
+mod teams;
+#[cfg(target_arch = "wasm32")]
+mod teams {
+    use rune::{El, Tx, el};
+
+    use crate::App;
+    use crate::palette::Pal;
+
+    pub fn enabled() -> bool {
+        false
+    }
+
+    pub fn inspector_open() -> bool {
+        false
+    }
+
+    pub fn startup_fixture(_app: &mut App) -> Option<String> {
+        None
+    }
+
+    pub fn poll(_s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
+        false
+    }
+
+    pub fn send_fixture(_s: &App, _session_id: &str, _text: &str) -> bool {
+        false
+    }
+
+    pub fn inspector(_s: &App, _p: &Pal, _session_id: &str) -> El {
+        el()
+    }
+}
 mod workspace;
 
 use rune::AppSpec;

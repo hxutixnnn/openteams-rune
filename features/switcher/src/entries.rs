@@ -332,8 +332,12 @@ pub(crate) fn matches_for(host: &dyn SwitcherHost, q: &str) -> Vec<Entry> {
     let archived = sw.mode == SwitcherMode::Archived;
     let group = match () {
         _ if archived => opencode_i18n::t!("sidebar.inbox.section.archived"),
-        _ if q.is_empty() => opencode_i18n::t!("palette.group.recentSessions"),
-        _ => opencode_i18n::t!("command.category.session"),
+        _ if q.is_empty() => {
+            if host.teams_mode() { "Recent chats" } else { opencode_i18n::t!("palette.group.recentSessions") }
+        }
+        _ => {
+            if host.teams_mode() { "Chats" } else { opencode_i18n::t!("command.category.session") }
+        }
     };
     let listed = Listed::of(sw.mode, q);
     // A project's tasks live in its inbox.
@@ -363,7 +367,7 @@ pub(crate) fn matches_for(host: &dyn SwitcherHost, q: &str) -> Vec<Entry> {
             let pick = |ids: &[&str]| ids.iter().filter_map(|id| all.iter().find(|c| c.id == *id)).collect::<Vec<_>>();
             pick(&COMMON).into_iter().chain(all.iter().filter(|c| c.featured)).chain(pick(&COMMON_VIEW)).map(command).collect()
         };
-        return common.into_iter().chain(recent_files(host)).chain(all_sessions.into_iter().take(RECENT)).collect();
+        return common.into_iter().chain(if host.teams_mode() { Vec::new() } else { recent_files(host) }).chain(all_sessions.into_iter().take(RECENT)).collect();
     }
     let q_lower = q.trim().to_lowercase();
     let found: Vec<Entry> = all
@@ -372,7 +376,7 @@ pub(crate) fn matches_for(host: &dyn SwitcherHost, q: &str) -> Vec<Entry> {
         .filter(|e| matches_lower(e, &q_lower))
         .chain(all_sessions)
         .chain(settings_entries(host, q, &q_lower))
-        .chain(found_files(host, q))
+        .chain(if host.teams_mode() { Vec::new() } else { found_files(host, q) })
         .collect();
     rank(found)
 }

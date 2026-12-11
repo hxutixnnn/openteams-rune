@@ -110,6 +110,7 @@ browser-pane = { path = "../../crates/browser-pane" }
 # Random ids and passwords for plugins (System:RandomId, the askpass token).
 getrandom = "0.3"
 hex-client = { path = "../../crates/hex-client" }
+teams-core = { path = "../../crates/teams-core" }
 opencode-feature-dictation = { path = "../../features/dictation" }
 opencode-feature-notifications = { path = "../../features/notifications" }
 opencode-feature-open-in = { path = "../../features/open-in" }

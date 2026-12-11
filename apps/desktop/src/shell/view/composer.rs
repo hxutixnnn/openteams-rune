@@ -346,7 +346,7 @@ impl ComposerHost for App {
         &mut self.composer
     }
     fn composer_busy(&self) -> bool {
-        matches!(&*self.route, Route::Session { id, .. } if self.busy(id))
+        !crate::teams::enabled() && matches!(&*self.route, Route::Session { id, .. } if self.busy(id))
     }
     fn composer_send(&mut self, tx: &mut Tx) {
         self.send(tx);
@@ -530,6 +530,9 @@ impl ComposerHost for App {
     /// Desktop's (`composer/model.ts:113-120`): a shell example, a follow-up while the session
     /// works or has prompts queued, else the question.
     fn composer_placeholder(&self) -> String {
+        if crate::teams::enabled() {
+            return "Message".to_owned();
+        }
         let queued = matches!(&*self.route, Route::Session { id, .. } if self.inbox_for(id).is_some_and(|i| i.queued().next().is_some()));
         if self.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() {
             t!("prompt.placeholder.shell", example = "git status")

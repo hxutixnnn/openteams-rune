@@ -147,6 +147,12 @@ pub fn dialog<H: SwitcherHost + 'static>(s: &H, p: &Pal, w: f32, max_h: f32) -> 
 }
 
 fn dialog_placeholder(s: &dyn SwitcherHost) -> &'static str {
+    if s.teams_mode() {
+        return match s.switcher().mode {
+            SwitcherMode::Sessions | SwitcherMode::Archived => "Search chats",
+            _ => "Search chats, people, and commands",
+        };
+    }
     match s.switcher().mode {
         SwitcherMode::Sessions | SwitcherMode::Archived => t!("home.sessions.search.placeholder"),
         SwitcherMode::QuickOpen => t!("palette.quickOpen.placeholder"),

@@ -31,7 +31,18 @@ pub(crate) fn session_page(s: &App, p: &Pal, id: &str) -> El {
     if s.narrow() {
         return crate::narrow::session::page(s, p, id, || session_body(s, p, id, "conversation", true, false));
     }
-    session_body(s, p, id, "session", false, true)
+    let body = session_body(s, p, id, "session", false, true);
+    if crate::teams::inspector_open() {
+        return row()
+            .key("teams-session-row")
+            .grow(1.0)
+            .w_full()
+            .min_h(0.0)
+            .child(body.grow(1.0).shrink().min_w(0.0))
+            .child(el().key("teams-inspector-divider").w(1.0).h_full().fill(p.border))
+            .child(crate::teams::inspector(s, p, id));
+    }
+    body
 }
 
 /// The session page: the timeline with its header stuck over it (`with_header`), and what sits

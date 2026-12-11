@@ -285,6 +285,11 @@ impl App {
         let mut app = Self::empty();
         *app.window = window;
         let fixture_path = arg("--fixture");
+        if fixture_path.is_none() && crate::teams::enabled() {
+            let src = crate::teams::startup_fixture(&mut app).unwrap_or_else(|| FIXTURE.to_owned());
+            app.load_fixture(&src);
+            return app;
+        }
         let server = launch::initial_server();
         let deferred = fixture_path.is_none() && launch::deferred();
         let want_live = fixture_path.is_none() && !demo::requested() && (deferred || flag("--live") || (!headless()));

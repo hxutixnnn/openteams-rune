@@ -172,6 +172,7 @@ pub trait SwitcherHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn unarchive_session_locally(&mut self, _id: &str) {}
 
     // Commands & settings
+    fn teams_mode(&self) -> bool { false }
     fn palette_commands(&self) -> Vec<PaletteCommand> { Vec::new() }
     fn run_command(&mut self, id: &'static str, tx: &mut Tx);
     /// Non-entity, non-shortcut settings search entries matching `query`.

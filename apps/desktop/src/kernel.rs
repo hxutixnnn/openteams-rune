@@ -372,6 +372,8 @@ pub fn build() -> Kernel<App> {
         crate::plugin_host::WINDOW_SLOT_REGIONS, crate::knobs::SAVED_KNOBS,
     );
     #[cfg(not(target_arch = "wasm32"))]
+    b.register_slot(&crate::teams::TEAMS);
+    #[cfg(not(target_arch = "wasm32"))]
     b.register_slot(&crate::servers::sidecar::VERSION_NOTICE);
     #[cfg(feature = "stories")]
     b.register_slot(&crate::stories::prototypes::status_activity::LAB);

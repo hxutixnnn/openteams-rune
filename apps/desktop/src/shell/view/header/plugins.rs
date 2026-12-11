@@ -124,10 +124,13 @@ pub(super) fn header_actions(
     scope: &str,
     precomputed: Option<ContextSnapshot>,
 ) -> Vec<El> {
-    let ctx_el = native_enabled(s, "context")
+    if crate::teams::enabled() {
+        return Vec::new();
+    }
+    let ctx_el = (!crate::teams::enabled() && native_enabled(s, "context"))
         .then(|| context_button(s, p, info, t, compact, scope, precomputed))
         .flatten();
-    let det_el = native_enabled(s, "details")
+    let det_el = (!crate::teams::enabled() && native_enabled(s, "details"))
         .then(|| details_button(s, p, info, scope))
         .flatten();
 

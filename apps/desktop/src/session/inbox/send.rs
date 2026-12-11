@@ -337,6 +337,7 @@ impl App {
                 local
             }
             Source::Fixture => {
+                crate::teams::send_fixture(self, &id, &text);
                 if starting {
                     self.start(&id, tx);
                 }

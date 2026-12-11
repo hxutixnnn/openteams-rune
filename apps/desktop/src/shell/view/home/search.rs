@@ -71,7 +71,7 @@ pub(super) fn field(s: &App, p: &Pal, selected: Option<&model::Project>, width: 
                 .child(icon(&ic::CLOSE, glyph).color(p.icon_muted)),
         );
     }
-    // searchScope: the project picker in the field (oute.tsx scoped).
+    // searchScope: the project picker in the field (scoped).
     if scoped {
         if !s.search.text.is_empty() {
             field = field.child(el().key("scope-divider").mx(2.0).w(1.0).h(16.0).fill(p.border_muted).a11y_hidden());
@@ -88,6 +88,9 @@ pub(super) fn field(s: &App, p: &Pal, selected: Option<&model::Project>, width: 
 /// `search.ts:101-113`: "Search sessions in <project>" for a selected project; with several
 /// servers, "Search sessions in <server>"; else "Search sessions".
 fn placeholder(s: &App, selected: Option<&model::Project>) -> String {
+    if crate::teams::enabled() {
+        return "Search chats".to_owned();
+    }
     if let Some(proj) = selected {
         return opencode_i18n::t!("home.sessions.search.placeholder.scoped", scope = proj.name);
     }

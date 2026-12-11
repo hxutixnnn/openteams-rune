@@ -697,6 +697,7 @@ pub(crate) fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
         false
     };
     demo::poll(s);
+    let teams_changed = crate::teams::poll(s, now, tx);
     // The morph loop is for watching: the composer it lands on doesn't take the keys.
     if s.fixture_run.stage.is_some_and(|st| st.watch()) { s.composer.focused = false; }
     let (decision, pre_stamp, pre_slash) = select_poll_cadence(s, now, tx);
@@ -738,7 +739,7 @@ pub(crate) fn poll(s: &mut App, now: f64, tx: &mut Tx) -> bool {
     if let Some(sp) = skip_plan { ensure_tick_frame(s).skip_plan.set(Some(sp)); }
     drop(poll_mode_guard);
     finish_poll_cadence(s, now, decision.mode, skip_mask, pre_stamp, pre_slash, tx);
-    if app_changed || second_ticked {
+    if app_changed || second_ticked || teams_changed {
         return true;
     }
     perf_changed && !crate::plugin_host::invalidate_perf_window_slots(s, tx)

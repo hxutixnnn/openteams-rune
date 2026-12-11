@@ -143,12 +143,29 @@ impl SwitcherHost for App {
         .unwrap_or(false)
     }
 
+    fn teams_mode(&self) -> bool {
+        crate::teams::enabled()
+    }
+
     fn palette_commands(&self) -> Vec<PaletteCommand> {
         App::palette_commands(self)
             .into_iter()
+            .filter(|c| {
+                !crate::teams::enabled()
+                    || !matches!(c.id, "terminal.toggle" | "terminal.new" | "side" | "review.toggle" | "browser.toggle")
+            })
             .map(|c| PaletteCommand {
                 id: c.id,
-                title: c.title.into(),
+                title: if crate::teams::enabled() {
+                    match c.id {
+                        "session.new" => "New chat".to_string(),
+                        "previous-tab" => "Previous chat".to_string(),
+                        "next-tab" => "Next chat".to_string(),
+                        _ => c.title.into(),
+                    }
+                } else {
+                    c.title.into()
+                },
                 description: c.description.into(),
                 hint: c.keys,
                 chord: c.keys.is_none().then(|| c.effective_chord()).flatten(),
@@ -161,6 +178,12 @@ impl SwitcherHost for App {
         crate::settings::search::palette(self, query, usize::MAX)
             .into_iter()
             .filter(|e| !e.entity && !e.id.starts_with("shortcut:"))
+            .filter(|e| {
+                !crate::teams::enabled()
+                    || !["model", "provider", "agent", "mcp", "worktree", "extension", "server", "terminal", "browser"]
+                        .iter()
+                        .any(|w| e.title.to_lowercase().contains(w))
+            })
             .map(|e| PaletteSetting { id: e.id, title: e.title, where_: e.where_ })
             .collect()
     }

@@ -28,7 +28,7 @@ pub(super) fn column(s: &App, p: &Pal, selected: Option<&model::Project>, wide: 
     let failed = s.kernel.slots.get(&crate::projects::HOME_STATE).servers.iter().any(|v| v.key == *server && v.failed());
     // `h-7 pl-1.5 pr-3`: Projects in muted 530, and, with one server, the large ghost-muted
     // folder-add button (disabled while it's down).
-    let mut header = row().key("home-projects-header").w_full().h(28.0).pl(6.0).pr(12.0).center_y().child(text(t!("home.projects")).font(HOME_MED).color(p.muted)).child(spacer());
+    let mut header = row().key("home-projects-header").w_full().h(28.0).pl(6.0).pr(12.0).center_y().child(text(if crate::teams::enabled() { "Teams" } else { t!("home.projects") }).font(HOME_MED).color(p.muted)).child(spacer());
     if s.kernel.slots.get(&crate::projects::HOME_STATE).servers.len() <= 1 {
         let add = el().key("home-add-project").role("button").label_static(t!("home.project.add")).help(t!("home.project.add")).size(28.0, 28.0).radius(6.0).focus_inset(p).center();
         let add = if failed { add.opacity(0.5).disabled(true).hit().cursor(rune::Cursor::NotAllowed) } else { add.hover(p.hover).press(p.pressed).on_press(|s: &mut App, tx: &mut Tx| add_project(s, tx)) };
@@ -82,17 +82,22 @@ pub(super) fn utility(p: &Pal, stacked: bool) -> El {
         crate::open_in::open_external(tx, "https://opencode.ai/desktop-feedback");
     });
     if stacked {
-        return col()
+        let mut col = col()
             .key("home-utility")
             .w_full()
             .pr(12.0)
-            .gap(4.0)
-            .child(automations.w_full())
-            .child(settings.w_full())
-            .child(help.w_full());
+            .gap(4.0);
+        if !crate::teams::enabled() {
+            col = col.child(automations.w_full());
+        }
+        return col.child(settings.w_full()).child(help.w_full());
     }
     // `[&>button]:w-auto`: each as wide as its icon and label.
-    row().w_full().gap(4.0).justify_between().child(automations).child(settings).child(help)
+    let mut row = row().w_full().gap(4.0).justify_between();
+    if !crate::teams::enabled() {
+        row = row.child(automations);
+    }
+    row.child(settings).child(help)
 }
 
 /// `HomeProjectNavButton`: 28 tall, `px-1.5 gap-2`, the normal (16 pt) icon in icon-muted, the

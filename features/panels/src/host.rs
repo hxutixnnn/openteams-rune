@@ -82,6 +82,9 @@ pub trait PanelsHost: opencode_kernel::AppEnv {
         DockPlacement::Side
     }
     /// Whether the side panel open state is shared across every session tab (`general.sharedSidePanel`, #64950).
+    fn teams_mode(&self) -> bool {
+        false
+    }
     fn shared_side_panel(&self) -> bool {
         false
     }

@@ -300,6 +300,9 @@ impl session_view::TimelineHost for App {
     }
     fn run_state(&self, session: &str) -> session_view::run_state::SessionRunState {
         use session_view::run_state::{SessionRunState, derive};
+        if crate::teams::enabled() {
+            return SessionRunState::Idle;
+        }
         // Liveness and stops each have one owner here (`App::subtree_busy`, `Stops`);
         // this is where the tail reads them together.
         match derive(self, session) {

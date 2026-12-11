@@ -1,0 +1,686 @@
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use opencode_kernel::Slot;
+use rune::TextStyle;
+use rune::{El, Tx, col, el, row, text};
+
+use teams_core::cache::Cache;
+use teams_core::client::{HttpTeamsRead, TeamsRead};
+use teams_core::domain::{Chat, Folder, Message, Session};
+
+use crate::App;
+use crate::palette::Pal;
+
+const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
+const BODY_MED: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0);
+const CAPTION: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
+
+#[derive(Default)]
+pub struct TeamsSlot {
+    pub session: Option<Session>,
+    pub cache: Option<Cache>,
+    pub tx: Option<Sender<TeamsUpdate>>,
+    pub rx: Option<Receiver<TeamsUpdate>>,
+    pub last_fetch: Option<Instant>,
+    pub fetching: bool,
+    pub inspector_tab: String,
+    pub chat_by_session: HashMap<String, String>,
+    pub shared_lines: HashMap<String, Vec<String>>,
+}
+
+pub(crate) static TEAMS: Slot<TeamsSlot> = Slot::new();
+
+pub struct TeamsUpdate {
+    pub json: String,
+    pub shared: Option<(String, Vec<String>)>,
+    pub session: Option<Session>,
+}
+
+struct FetchOk {
+    chats: Vec<Chat>,
+    folders: Vec<Folder>,
+    messages: Vec<(String, Vec<Message>)>,
+    shared: Option<(String, Vec<String>)>,
+    session: Option<Session>,
+}
+
+static ENABLED: OnceLock<bool> = OnceLock::new();
+
+pub fn enabled() -> bool {
+    *ENABLED.get_or_init(|| {
+        if crate::flag("--no-teams") {
+            return false;
+        }
+        if crate::flag("--teams") {
+            return true;
+        }
+        if let Ok(v) = std::env::var("OPENTEAMS_TEAMS") {
+            if v == "1" || v.eq_ignore_ascii_case("true") {
+                return true;
+            }
+        }
+        std::env::args().next().is_some_and(|a| a.contains("openteams-rune"))
+    })
+}
+
+pub fn inspector_open() -> bool {
+    enabled() && crate::flag("--teams-inspector")
+}
+
+fn session_id_for(chat_id: &str) -> String {
+    format!("ses_teams{}", &teams_core::cache::digest_of(&[chat_id])[..24])
+}
+
+fn slug(name: &str) -> String {
+    let out: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() { "chats".to_string() } else { trimmed }
+}
+
+fn project_key(chat: &Chat, folders: &[Folder]) -> (String, String) {
+    if let Some(fid) = &chat.folder_id {
+        if let Some(folder) = folders.iter().find(|f| &f.id == fid) {
+            if !folder.name.is_empty() {
+                return (format!("folder-{fid}"), folder.name.clone());
+            }
+        }
+        return (format!("folder-{fid}"), "Chats".to_string());
+    }
+    if !chat.team_name.is_empty() {
+        return (format!("team-{}", slug(&chat.team_name)), chat.team_name.clone());
+    }
+    ("chats".to_string(), "Chats".to_string())
+}
+
+fn message_text(message: &Message) -> String {
+    teams_core::html::plain_text(&message.html).trim().to_string()
+}
+
+fn fixture_json(
+    chats: &[Chat],
+    folders: &[Folder],
+    messages: &HashMap<String, Vec<Message>>,
+    self_name: &str,
+    self_id: &str,
+) -> (String, HashMap<String, String>) {
+    let now = crate::wall_ms();
+    let mut projects: Vec<serde_json::Value> = Vec::new();
+    let mut project_ids: HashMap<String, String> = HashMap::new();
+    let mut ensure_project = |key: &str, name: &str, projects: &mut Vec<serde_json::Value>| {
+        if let Some(id) = project_ids.get(key) {
+            return id.clone();
+        }
+        let id = format!("teams_{}", slug(key));
+        project_ids.insert(key.to_string(), id.clone());
+        projects.push(serde_json::json!({
+            "id": id,
+            "canonical": format!("/teams/{}", slug(name)),
+            "vcs": "git",
+            "time": {"created": now - 86_400_000, "updated": now, "active": now},
+            "sandboxes": []
+        }));
+        id
+    };
+    for folder in folders {
+        if !folder.id.is_empty() && !folder.name.is_empty() {
+            ensure_project(&format!("folder-{}", folder.id), &folder.name, &mut projects);
+        }
+    }
+    let mut sessions: Vec<serde_json::Value> = Vec::new();
+    let mut out_messages: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    let mut teams_ext: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    let mut chat_by_session: HashMap<String, String> = HashMap::new();
+    for (idx, chat) in chats.iter().enumerate() {
+        let sid = session_id_for(&chat.id);
+        chat_by_session.insert(sid.clone(), chat.id.clone());
+        let (pkey, pname) = project_key(chat, folders);
+        let pid = ensure_project(&pkey, &pname, &mut projects);
+        let updated = teams_core::client::arrival_ms(&chat.ts)
+            .map(|v| v as i64)
+            .unwrap_or_else(|| now - (idx as i64) * 3_600_000);
+        let created = updated.saturating_sub(86_400_000).max(0);
+        sessions.push(serde_json::json!({
+            "id": sid,
+            "projectID": pid,
+            "agent": "build",
+            "model": {"id": "teams-chat", "providerID": "teams", "variant": ""},
+            "cost": 0,
+            "tokens": {"input": 0, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+            "time": {"created": created, "updated": updated, "idle": updated, "viewed": if chat.unread { created } else { updated }},
+            "title": chat.title,
+            "location": {"directory": format!("/teams/{}", slug(&pname))}
+        }));
+        let mut people: Vec<String> = Vec::new();
+        for member in &chat.members {
+            if !member.name.is_empty() && !people.contains(&member.name) {
+                people.push(member.name.clone());
+            }
+        }
+        let raw = messages.get(&chat.id);
+        let mut items: Vec<serde_json::Value> = Vec::new();
+        if let Some(list) = raw {
+            let mut sorted: Vec<&Message> = list.iter().collect();
+            sorted.sort_by_key(|m| teams_core::client::arrival_ms(&m.arrival).unwrap_or(0));
+            for message in sorted {
+                let body = message_text(message);
+                if body.is_empty() {
+                    continue;
+                }
+                let mine = (!self_id.is_empty() && message.sender_id == self_id)
+                    || (!self_name.is_empty() && message.sender_name == self_name);
+                if !mine && !message.sender_name.is_empty() && !people.contains(&message.sender_name) {
+                    people.push(message.sender_name.clone());
+                }
+                let at = teams_core::client::arrival_ms(&message.arrival).map(|v| v as i64).unwrap_or(updated);
+                let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, &message.id])[..24]);
+                let mut text = if mine {
+                    body
+                } else if message.sender_name.is_empty() {
+                    body
+                } else {
+                    format!("{}: {}", message.sender_name, body)
+                };
+                if !message.reactions.is_empty() {
+                    let marks: Vec<String> = message
+                        .reactions
+                        .iter()
+                        .map(|r| format!("{} x{}", r.key, r.count))
+                        .collect();
+                    text = format!("{text} [{}]", marks.join(", "));
+                }
+                if mine {
+                    items.push(serde_json::json!({
+                        "id": mid,
+                        "type": "user",
+                        "text": text,
+                        "time": {"created": at}
+                    }));
+                } else {
+                    items.push(serde_json::json!({
+                        "id": mid,
+                        "type": "assistant",
+                        "agent": "build",
+                        "model": {"id": "teams-chat", "providerID": "teams", "variant": ""},
+                        "content": [{"type": "text", "text": text}],
+                        "time": {"created": at, "completed": at + 5_000}
+                    }));
+                }
+            }
+        }
+        if items.is_empty() && !chat.preview.is_empty() {
+            let sender = chat
+                .members
+                .iter()
+                .find(|m| m.id == chat.last_sender)
+                .map(|m| m.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "Teams".to_string());
+            if !people.contains(&sender) {
+                people.push(sender.clone());
+            }
+            items.push(serde_json::json!({
+                "id": format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, "preview"])[..24]),
+                "type": "assistant",
+                "agent": "build",
+                "model": {"id": "teams-chat", "providerID": "teams", "variant": ""},
+                "content": [{"type": "text", "text": format!("{sender}: {}", chat.preview)}],
+                "time": {"created": updated, "completed": updated + 5_000}
+            }));
+        }
+        out_messages.insert(sid.clone(), serde_json::Value::Array(items));
+        teams_ext.insert(
+            sid.clone(),
+            serde_json::json!({"people": people, "shared": []}),
+        );
+    }
+    let open = sessions.first().and_then(|s| s["id"].as_str().map(str::to_string));
+    let tabs: Vec<serde_json::Value> = sessions
+        .iter()
+        .take(8)
+        .filter_map(|s| s["id"].as_str().map(serde_json::Value::from))
+        .collect();
+    let root = serde_json::json!({
+        "now": now,
+        "home": std::env::var("HOME").unwrap_or_else(|_| "/Users/demo".to_string()),
+        "agents": ["build"],
+        "agent_list": [{"id": "build", "name": "build", "mode": "primary", "description": "The default agent."}],
+        "files": [],
+        "commands": [
+            {"name": "new-chat", "description": "Start a new chat"},
+            {"name": "search", "description": "Search chats and people"},
+            {"name": "settings", "description": "Open settings"}
+        ],
+        "skills": [],
+        "models": [{"id": "teams-chat", "provider": "teams", "group": "Teams", "name": "Teams Chat", "variants": [], "limit": {"context": 0}}],
+        "projects": projects,
+        "sessions": sessions,
+        "messages": out_messages,
+        "open": open,
+        "tabs": tabs,
+        "running": [],
+        "requests": [],
+        "status_events": [],
+        "stream": {"events": []},
+        "reply": [],
+        "question": {},
+        "vcs": {},
+        "diffs": {},
+        "file_contents": {},
+        "teams": {"chats": teams_ext}
+    });
+    (root.to_string(), chat_by_session)
+}
+
+fn fixture_from_cache(cache: &Cache, session: Option<&Session>) -> Option<(String, HashMap<String, String>)> {
+    let chats = cache.load_chats();
+    if chats.is_empty() {
+        return None;
+    }
+    let folders = cache.load_folders();
+    let mut messages: HashMap<String, Vec<Message>> = HashMap::new();
+    for chat in &chats {
+        let list = cache.load_messages(&chat.id);
+        if !list.is_empty() {
+            messages.insert(chat.id.clone(), list);
+        }
+    }
+    let (name, id) = session
+        .map(|s| (s.display_name.clone(), s.account_id.clone()))
+        .unwrap_or_default();
+    Some(fixture_json(&chats, &folders, &messages, &name, &id))
+}
+
+fn fetch_data(session: &Session, cache: &Cache, selected: Option<String>) -> Result<FetchOk, String> {
+    let client = HttpTeamsRead::new(session.clone());
+    let (mut chats, _) = client.chats(None)?;
+    let folders = client.folders()?;
+    for chat in chats.iter_mut() {
+        chat.folder_id = folders
+            .iter()
+            .find(|f| f.chat_ids.contains(&chat.id))
+            .map(|f| f.id.clone());
+    }
+    let mut messages: Vec<(String, Vec<Message>)> = Vec::new();
+    let mut shared: Option<(String, Vec<String>)> = None;
+    if let Some(chat_id) = &selected {
+        let (msgs, _) = client.messages(chat_id, None)?;
+        let is_unread = chats.iter().any(|c| &c.id == chat_id && c.unread);
+        if is_unread {
+            if let Some(latest) = msgs.iter().max_by_key(|m| teams_core::client::arrival_ms(&m.arrival).unwrap_or(0)) {
+                if client.mark_read(chat_id, latest).is_ok() {
+                    for c in chats.iter_mut() {
+                        if &c.id == chat_id {
+                            c.unread = false;
+                            c.unread_count = 0;
+                        }
+                    }
+                }
+            }
+        }
+        let _ = cache.save_messages(chat_id, &msgs);
+        if let Ok(items) = teams_core::client::shared_items(session, chat_id) {
+            let lines: Vec<String> = items
+                .iter()
+                .filter_map(|item| {
+                    let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
+                    if title.is_empty() {
+                        None
+                    } else if item.shared_by.is_empty() {
+                        Some(format!("{} - {}", item.kind, title))
+                    } else {
+                        Some(format!("{} - {} ({})", item.kind, title, item.shared_by))
+                    }
+                })
+                .collect();
+            shared = Some((session_id_for(chat_id), lines));
+        }
+        messages.push((chat_id.clone(), msgs));
+    }
+    let _ = cache.save_chats(&chats);
+    let _ = cache.save_folders(&folders);
+    Ok(FetchOk { chats, folders, messages, shared, session: None })
+}
+
+fn run_fetch(session: Session, cache: Cache, selected: Option<String>) -> Result<FetchOk, String> {
+    match fetch_data(&session, &cache, selected.clone()) {
+        Ok(ok) => Ok(ok),
+        Err(e) if e.contains("HTTP 401") || e.contains("HTTP 403") => match teams_core::client::renew_session(&session) {
+            Ok(renewed) => {
+                let _ = teams_core::keychain::save_session(&renewed);
+                let kept = selected.clone();
+                match fetch_data(&renewed, &cache, kept) {
+                    Ok(mut ok) => {
+                        ok.session = Some(renewed);
+                        Ok(ok)
+                    }
+                    Err(e2) => Err(format!("{e}; retry: {e2}")),
+                }
+            }
+            Err(re) => Err(format!("{e}; renewal: {re}")),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+pub fn startup_fixture(app: &mut App) -> Option<String> {
+    if !enabled() || crate::demo::requested() {
+        return None;
+    }
+    let session = if crate::headless() {
+        None
+    } else {
+        teams_core::keychain::load_session().filter(|s| s.is_signed_in())
+    };
+    let (json, mapping, live_session, cache) = match session {
+        Some(sess) => {
+            let cache = Cache::for_session(&sess.account_id, &sess.tenant_id);
+            let (json, mapping) = match fixture_from_cache(&cache, Some(&sess)) {
+                Some(pair) => pair,
+                None => match run_fetch(sess.clone(), cache.clone(), None) {
+                    Ok(ok) => {
+                        let messages: HashMap<String, Vec<Message>> = ok.messages.into_iter().collect();
+                        fixture_json(&ok.chats, &ok.folders, &messages, &sess.display_name, &sess.account_id)
+                    }
+                    Err(_) => return None,
+                },
+            };
+            (json, mapping, Some(sess), cache)
+        }
+        None => {
+            let cache = Cache::unpartitioned();
+            let (json, mapping) = fixture_from_cache(&cache, None)?;
+            (json, mapping, None, cache)
+        }
+    };
+    let (tx, rx) = channel();
+    let last_fetch = if live_session.is_some() {
+        Instant::now().checked_sub(Duration::from_secs(31))
+    } else {
+        Some(Instant::now())
+    };
+    {
+        let slot = app.kernel.slots.get_mut(&TEAMS);
+        slot.session = live_session;
+        slot.cache = Some(cache);
+        slot.tx = Some(tx);
+        slot.rx = Some(rx);
+        slot.chat_by_session = mapping;
+        slot.last_fetch = last_fetch;
+        slot.fetching = false;
+    }
+    Some(json)
+}
+
+pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
+    if !enabled() || crate::headless() {
+        return false;
+    }
+    let update = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        let update = slot.rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if update.is_some() {
+            slot.fetching = false;
+        }
+        update
+    };
+    if let Some(update) = update {
+        if !update.json.is_empty() {
+            {
+                let slot = s.kernel.slots.get_mut(&TEAMS);
+                if let Some(sess) = &update.session {
+                    slot.session = Some(sess.clone());
+                }
+                if let Some((sid, lines)) = &update.shared {
+                    slot.shared_lines.insert(sid.clone(), lines.clone());
+                }
+            }
+            s.load_fixture(&update.json);
+            return true;
+        }
+        return false;
+    }
+    let (session, cache, selected, tx, due) = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        let route_chat = match &*s.route {
+            crate::Route::Session { id, .. } => slot.chat_by_session.get(id.as_str()).cloned(),
+            _ => None,
+        };
+        let due = slot.session.is_some()
+            && !slot.fetching
+            && slot.tx.is_some()
+            && slot
+                .last_fetch
+                .is_some_and(|t| t.elapsed() >= Duration::from_secs(30));
+        if due {
+            slot.fetching = true;
+            slot.last_fetch = Some(Instant::now());
+        }
+        (
+            slot.session.clone(),
+            slot.cache.clone(),
+            route_chat,
+            slot.tx.clone(),
+            due,
+        )
+    };
+    if due {
+        if let (Some(session), Some(cache), Some(tx)) = (session, cache, tx) {
+            std::thread::spawn(move || {
+                let update = match run_fetch(session.clone(), cache, selected) {
+                    Ok(ok) => {
+                        let messages: HashMap<String, Vec<Message>> = ok.messages.into_iter().collect();
+                        let (json, _) = fixture_json(
+                            &ok.chats,
+                            &ok.folders,
+                            &messages,
+                            &session.display_name,
+                            &session.account_id,
+                        );
+                        TeamsUpdate { json, shared: ok.shared, session: ok.session }
+                    }
+                    Err(_) => TeamsUpdate { json: String::new(), shared: None, session: None },
+                };
+                let _ = tx.send(update);
+            });
+        }
+    }
+    false
+}
+
+pub fn send_fixture(s: &App, session_id: &str, text: &str) -> bool {
+    let (session, cache, tx, chat_id) = {
+        let slot = s.kernel.slots.untracked(&TEAMS);
+        (
+            slot.session.clone(),
+            slot.cache.clone(),
+            slot.tx.clone(),
+            slot.chat_by_session.get(session_id).cloned(),
+        )
+    };
+    let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (session, cache, tx, chat_id) else {
+        return false;
+    };
+    let text = text.to_string();
+    std::thread::spawn(move || {
+        if teams_core::client::send_message(&session, &chat_id, &text, None).is_err() {
+            let _ = tx.send(TeamsUpdate { json: String::new(), shared: None, session: None });
+            return;
+        }
+        let client = HttpTeamsRead::new(session.clone());
+        if let Ok((msgs, _)) = client.messages(&chat_id, None) {
+            let _ = cache.save_messages(&chat_id, &msgs);
+        }
+        let _ = tx.send(match fixture_from_cache(&cache, Some(&session)) {
+            Some((json, _)) => TeamsUpdate { json, shared: None, session: None },
+            None => TeamsUpdate { json: String::new(), shared: None, session: None },
+        });
+    });
+    true
+}
+
+fn person_row(p: &Pal, name: &str) -> El {
+    let initial: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
+    row()
+        .key(format!("teams-person-{name}"))
+        .w_full()
+        .h(36.0)
+        .px(10.0)
+        .gap(10.0)
+        .center_y()
+        .child(
+            el()
+                .size(28.0, 28.0)
+                .radius(6.0)
+                .fill(p.layer2)
+                .center()
+                .child(text(initial).font(BODY_MED).color(p.text)),
+        )
+        .child(text(name.to_string()).font(BODY).color(p.text).grow(1.0).shrink().truncate())
+}
+
+fn line_row(p: &Pal, key: &str, label: &str) -> El {
+    row()
+        .key(key.to_string())
+        .w_full()
+        .min_h(32.0)
+        .px(10.0)
+        .py(6.0)
+        .center_y()
+        .child(text(label.to_string()).font(BODY).color(p.text).grow(1.0).shrink().truncate())
+}
+
+pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
+    let arg_tab = crate::arg("--teams-inspector-tab").unwrap_or_default();
+    let slot_tab = s.kernel.slots.get(&TEAMS).inspector_tab.clone();
+    let tab = if !arg_tab.is_empty() {
+        arg_tab
+    } else if slot_tab.is_empty() {
+        "people".to_string()
+    } else {
+        slot_tab
+    };
+    let tab_button = |key: &'static str, label: &'static str, value: &'static str| {
+        let active = tab == value;
+        row()
+            .key(format!("teams-inspector-tab-{key}"))
+            .role("button")
+            .grow(1.0)
+            .h(34.0)
+            .center()
+            .on_press(move |s: &mut App, _tx: &mut Tx| {
+                s.kernel.slots.get_mut(&TEAMS).inspector_tab = value.to_string();
+            })
+            .child(
+                text(label)
+                    .font(BODY_MED)
+                    .color(if active { p.text } else { p.muted }),
+            )
+    };
+    let ext = s.fixture_run.fixture["teams"]["chats"][session_id].clone();
+    let mut content: Vec<El> = Vec::new();
+    if tab == "search" {
+        content.push(
+            text("Chats")
+                .font(CAPTION)
+                .color(p.faint)
+                .px(10.0)
+                .pt(10.0)
+                .pb(2.0),
+        );
+        for (idx, info) in s.sessions.iter().take(14).enumerate() {
+            content.push(line_row(p, &format!("teams-search-{idx}"), &info.title));
+        }
+        if content.len() == 1 {
+            content.push(line_row(p, "teams-search-empty", "No chats yet"));
+        }
+    } else if tab == "shared" {
+        let from_slot = s
+            .kernel
+            .slots
+            .untracked(&TEAMS)
+            .shared_lines
+            .get(session_id)
+            .cloned();
+        let lines: Vec<String> = match from_slot {
+            Some(lines) => lines,
+            None => ext["shared"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    let title = item["title"].as_str().unwrap_or("");
+                    if title.is_empty() {
+                        return None;
+                    }
+                    let by = item["by"].as_str().unwrap_or("");
+                    let kind = item["kind"].as_str().unwrap_or("file");
+                    if by.is_empty() {
+                        Some(format!("{kind} - {title}"))
+                    } else {
+                        Some(format!("{kind} - {title} ({by})"))
+                    }
+                })
+                .collect(),
+        };
+        content.push(
+            text("Shared in this chat")
+                .font(CAPTION)
+                .color(p.faint)
+                .px(10.0)
+                .pt(10.0)
+                .pb(2.0),
+        );
+        if lines.is_empty() {
+            content.push(line_row(p, "teams-shared-empty", "No shared items yet"));
+        }
+        for (idx, line) in lines.iter().enumerate() {
+            content.push(line_row(p, &format!("teams-shared-{idx}"), line));
+        }
+    } else {
+        content.push(
+            text("People in this chat")
+                .font(CAPTION)
+                .color(p.faint)
+                .px(10.0)
+                .pt(10.0)
+                .pb(2.0),
+        );
+        let people: Vec<String> = ext["people"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        if people.is_empty() {
+            content.push(person_row(p, "No members listed"));
+        }
+        for name in &people {
+            content.push(person_row(p, name));
+        }
+    }
+    col()
+        .key("teams-inspector")
+        .w(340.0)
+        .h_full()
+        .fill(p.bg_base)
+        .child(
+            row()
+                .key("teams-inspector-tabs")
+                .w_full()
+                .h(38.0)
+                .px(6.0)
+                .gap(2.0)
+                .center_y()
+                .child(tab_button("people", "People", "people"))
+                .child(tab_button("search", "Search", "search"))
+                .child(tab_button("shared", "Shared", "shared")),
+        )
+        .child(el().key("teams-inspector-rule").w_full().h(1.0).fill(p.border))
+        .child(col().key("teams-inspector-body").w_full().grow(1.0).shrink().min_h(0.0).children(content))
+}

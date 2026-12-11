@@ -43,6 +43,9 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn can_write(&self) -> bool {
         false
     }
+    fn teams_mode(&self) -> bool {
+        false
+    }
     /// State of the `env_secrets` server flag for `server`: `None` while loading, `Some(true)`
     /// when enabled, `Some(false)` when disabled/unsupported (`opencode#68325`).
     fn env_secrets_flag(&self, _server: &ServerKey) -> Option<bool> {

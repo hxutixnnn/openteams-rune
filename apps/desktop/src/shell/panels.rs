@@ -108,6 +108,10 @@ impl PanelsHost for App {
         self.settings.terminal_placement
     }
 
+    fn teams_mode(&self) -> bool {
+        crate::teams::enabled()
+    }
+
     fn shared_side_panel(&self) -> bool {
         self.settings.shared_side_panel
     }

@@ -132,9 +132,12 @@ fn items_inner(
         Agent::Gone => None,
     });
     let hidden = |el: El| crate::add_menu::shell_hidden(s, el);
-    let mut out = vec![crate::add_menu::trigger(s, p)];
-    out.extend(agent.map(hidden));
-    if presets {
+    let teams = crate::teams::enabled();
+    let mut out = Vec::new();
+    if !teams { out.push(crate::add_menu::trigger(s, p)); }
+    if !teams { out.extend(agent.map(hidden)); }
+    if teams {
+    } else if presets {
         out.push(hidden(session_view::pickers::presets::view::trigger(s, p, fold.chevrons).shrink().min_w(0.0)));
     } else {
         out.push(hidden(
@@ -190,7 +193,7 @@ fn trailing_inner(
     if shell {
         out.push(crate::add_menu::exit_shell_button(p, s.layout.narrow.sm()).mr(12.0));
     }
-    if let Some(m) = mic {
+    if let Some(m) = mic.filter(|_| !crate::teams::enabled()) {
         let show_mic = dictating || (!shell && fold_for_mic(s, scope, dictating, selected, presets, badge_stamp).mic);
         if show_mic {
             out.push(m.mr(2.0).transition(rune::Transition::none()));
