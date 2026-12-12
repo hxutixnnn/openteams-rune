@@ -698,6 +698,9 @@ pub(crate) fn persist_settings_diff(persists: bool, before: &Value, settings: &S
     }
     let after = settings.to_json();
     let mut saved = load().to_json();
+    if !stored::has_saved_tab_layout() {
+        saved["tabLayout"] = after["tabLayout"].clone();
+    }
     if let (Some(after), Some(saved), Some(before)) = (after.as_object(), saved.as_object_mut(), before.as_object()) {
         for (k, v) in after.iter().filter(|(k, v)| before.get(*k) != Some(*v)) {
             saved.insert(k.clone(), v.clone());
@@ -773,4 +776,3 @@ pub fn poll(host: &mut dyn SettingsHost, now: f64, tx: &mut Tx) -> bool {
     changed |= pages::projects::poll(host);
     changed
 }
-

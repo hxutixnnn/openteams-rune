@@ -247,11 +247,11 @@ def main():
 def run_suite(binary, out, base):
     chat_id, other_id = "19:report@thread.v2", "19:plan@thread.v2"
     media_dir = mkdir(os.path.join(base, "media"))
-    png_solid(os.path.join(media_dir, "public.png"), PUBLIC_RGB)
+    png_solid(os.path.join(media_dir, "protected-image.png"), PROTECTED_RGB)
     gif_solid(os.path.join(media_dir, "giphy.gif"), PUBLIC_RGB)
     png_solid(os.path.join(media_dir, "refresh.png"), REFRESH_RGB)
     with open(os.path.join(media_dir, "media.json"), "w", encoding="utf-8") as f:
-        json.dump({PUBLIC_URL: "giphy.gif"}, f)
+        json.dump({PUBLIC_URL: "giphy.gif", PROTECTED_URL: "protected-image.png", REFRESH_URL: "refresh.png"}, f)
 
     root, home, cache = scratch(base, "media")
     seed_chats(cache, [chat_id, other_id], {
@@ -261,13 +261,16 @@ def run_suite(binary, out, base):
         ],
         other_id: [message(other_id, "m3", "<p>Quarterly plan is ready.</p>", 1765500120)],
     })
-    png_solid(os.path.join(cache, "images", digest([PROTECTED_URL])), PROTECTED_RGB)
+    protected = os.path.join(cache, "images", digest([PROTECTED_URL]))
+    check(not os.path.exists(protected), "protected image starts uncached")
     media = Run(binary, root, home, cache, out)
 
     result, png, tree = media.snap("media-fetch", ["--scene", "session", "--teams-media-dir", media_dir])
     check(result.returncode == 0, "media run exits 0", result.stdout[-400:])
     check("Report Chat" in tree and "Public GIF" in tree, "media scene renders the seeded chat")
     check(count_rgb(png, PROTECTED_RGB) > 50, "protected regional image decodes and paints")
+    check(os.path.isfile(protected), "protected fetch populates cache")
+    os.rename(os.path.join(media_dir, "protected-image.png"), os.path.join(media_dir, "offline.png"))
     check(count_rgb(png, PUBLIC_RGB) > 50, "public GIF fetches through the mock transport and paints")
     cached_public = os.path.join(cache, "images", digest([PUBLIC_URL]))
     check(os.path.exists(cached_public), "fetched public image is saved to the Teams cache")
@@ -275,6 +278,7 @@ def run_suite(binary, out, base):
     gif_solid(os.path.join(media_dir, "giphy.gif"), REFRESH_RGB)
     result, png, tree = media.snap("media-cache", ["--scene", "session", "--teams-media-dir", media_dir])
     check(result.returncode == 0, "cache re-open run exits 0", result.stdout[-400:])
+    check(count_rgb(png, PROTECTED_RGB) > 50, "protected image paints without transport after restart")
     check(count_rgb(png, PUBLIC_RGB) > 50, "public image re-opens from cache after a restart")
     check(count_rgb(png, REFRESH_RGB) == 0, "cache wins over a changed mock response")
 
@@ -286,8 +290,8 @@ def run_suite(binary, out, base):
         ],
         other_id: [message(other_id, "m3", "<p>Quarterly plan is ready.</p>", 1765500120)],
     })
-    png_solid(os.path.join(cache, "images", digest([REFRESH_URL])), REFRESH_RGB)
-    result, png, tree = media.snap("media-refresh", ["--scene", "session"])
+    result, png, tree = media.snap("media-refresh", ["--scene", "session", "--teams-media-dir", media_dir])
+    check(count_rgb(png, PROTECTED_RGB) > 50, "protected image survives refresh")
     check(result.returncode == 0, "refresh run exits 0", result.stdout[-400:])
     check("Refreshed image" in tree and count_rgb(png, REFRESH_RGB) > 50, "a refreshed message's new image paints")
 
@@ -297,6 +301,19 @@ def run_suite(binary, out, base):
         other_id: [message(other_id, "m3", "<p>Quarterly plan is ready.</p>", 1765500120)],
     })
     prefs = Run(binary, root, home, cache, out)
+    def layout(name, expected):
+        result, _, tree = prefs.snap(name, ["--harness-writes", "--scene", "settings"])
+        selected = [e["key"] for e in json.loads(tree)["elements"]
+                    if e.get("key", "").startswith("interface-mode-") and e.get("itemSelected")]
+        check(result.returncode == 0 and selected == ["interface-mode-" + expected], name, selected)
+        return tree
+
+    layout("prefs-fresh", "inbox")
+    for spec, expected in [("fontSize=16", "inbox"), ("tabLayout=horizontal", "top"),
+                           ("tabLayout=inbox", "inbox")]:
+        run = prefs.call(["--teams", "--harness-writes", "--renderer", "cpu", "--prefs-probe=" + spec], gui=True)
+        check(run.returncode == 0, "save " + spec, run.stdout[-400:])
+        layout("prefs-after-" + spec, expected)
     tapped = prefs.call(["--teams", "--harness-writes", "--renderer", "cpu",
                          "--prefs-probe=tabLayout=vertical,theme=tokyonight,fontSize=16,language=fr"], 180, gui=True)
     check(tapped.returncode == 0, "preferences write run exits 0", tapped.stdout[-500:])
@@ -326,8 +343,7 @@ def run_suite(binary, out, base):
     check('"fontSize":16' in loaded, "a relaunch loads the saved font size", loaded[:300])
     check('"fr"' in loaded, "a relaunch loads the saved language", loaded[:300])
 
-    result, png, tree = prefs.snap("prefs-reopen", ["--scene", "settings"])
-    check(result.returncode == 0, "reopen run exits 0", result.stdout[-400:])
+    tree = layout("prefs-reopen", "side")
     check("opencode.ai" not in tree, "Teams Settings links nowhere on opencode.ai",
           [l for l in tree.splitlines() if "opencode.ai" in l][:3])
     check("Change the display language for OpenCode" not in tree, "Teams language row names OpenTeams Rune",
@@ -448,7 +464,7 @@ def run_suite(binary, out, base):
     check("opencode.ai" not in tree, "About links to the OpenTeams Rune repository, not opencode.ai",
           [l for l in tree.splitlines() if "opencode.ai" in l][:5])
     check("the open source coding agent" not in tree, "About does not pitch the OpenCode agent")
-    check("registered trademark of Anomaly Innovations" in tree, "About keeps the required legal trademark notice")
+    check("OpenCode" not in tree and "Third-party notices" in tree, "About links notices without upstream branding")
 
     result, png, tree = media.snap("branding-upstream", ["--scene", "draft"], teams=False)
     check(result.returncode == 0, "upstream scene renders", result.stdout[-400:])

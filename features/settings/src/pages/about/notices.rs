@@ -109,6 +109,9 @@ pub fn dialog<H: SettingsHost + 'static>(s: &H, p: &Pal, cx: &Cx<H>) -> Vec<El> 
         return Vec::new();
     }
     let mut list = col().key("settings-notices").w_full().px(20.0).pb(20.0).gap(20.0);
+    if s.teams_mode() {
+        list = list.child(text(t!("settings.about.trademark")).font(DESC).color(p.muted).wrap().w_full());
+    }
     for (idx, sec) in sections().iter().enumerate() {
         if idx > 0 {
             list = list.child(rule(0.5, p.border));

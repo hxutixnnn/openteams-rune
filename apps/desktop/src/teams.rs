@@ -125,8 +125,14 @@ fn mock_media(url: &str) -> Option<Result<Vec<u8>, String>> {
     let dir = std::path::PathBuf::from(crate::arg("--teams-media-dir")?);
     let manifest = std::fs::read_to_string(dir.join("media.json")).ok()?;
     let map: HashMap<String, String> = serde_json::from_str(&manifest).ok()?;
-    let name = map.get(url)?;
-    Some(std::fs::read(dir.join(name)).map_err(|e| e.to_string()))
+    let cred = SkypeCred { token: "synthetic".into(), expires: i64::MAX, hosts: Vec::new() };
+    Some(teams_core::client::fetch_image_with(url, Some(&cred), |target, auth| {
+        let name = map.get(target).ok_or("missing synthetic media")?;
+        if auth.is_some() != name.starts_with("protected-") {
+            return Err("unexpected synthetic media authorization".into());
+        }
+        std::fs::read(dir.join(name)).map_err(|e| e.to_string())
+    }))
 }
 
 pub fn install_image_fetch(s: &mut App) {

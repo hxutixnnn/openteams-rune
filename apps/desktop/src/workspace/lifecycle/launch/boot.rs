@@ -230,7 +230,9 @@ pub fn apply_app_icon() {
     #[cfg(all(target_os = "macos", not(bundle_assets)))]
     match dock_icon(std::env::current_exe().ok().as_deref(), crate::teams::enabled()) {
         DockIcon::Bundle(_) => {}
-        DockIcon::EmbeddedTeams => rune::set_app_icon(include_bytes!("../../../../../../assets/AppIcon.icns")).ok(),
+        DockIcon::EmbeddedTeams => {
+            rune::set_app_icon(include_bytes!("../../../../../../assets/AppIcon.icns")).ok();
+        }
         DockIcon::EmbeddedOpencode => {
             let icon: &[u8] = if matches!(option_env!("OPENCODE_RUNE_BUILD_CHANNEL"), Some("stable")) {
                 include_bytes!("../../../../assets/icon-prod/icon.icns")

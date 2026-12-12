@@ -170,7 +170,7 @@ fn build_about_page<H: SettingsHost + 'static>(s: &H, p: &Pal, others: u32, vers
                 .items_center()
                 .gap(16.0)
                 .child(line("description", if teams { "OpenTeams Rune, Microsoft Teams for your Mac" } else { t!("settings.about.description") }, false))
-                .child(line("trademark", t!("settings.about.trademark"), false))
+                .children((!teams).then(|| line("trademark", t!("settings.about.trademark"), false)))
                 .child(line("typeset", t!("settings.about.typeset"), false))
                 .child(notices),
         )
