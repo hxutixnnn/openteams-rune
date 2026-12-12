@@ -338,6 +338,20 @@ impl PreferenceRow {
 
     /// Whether this row is currently visible in both page rendering and Settings search.
     pub fn is_visible(&self, host: &dyn SettingsHost) -> bool {
+        if host.teams_mode() {
+            let supported = match self.page {
+                PreferencePage::General => matches!(self.key.target,
+                    "settings-language" | "settings-pinch-zoom" | "settings-spellcheck" | "settings-mobile-titlebar-bottom"
+                    | "settings-timeline-width" | "settings-wrap-code-blocks" | "settings-scroll-to-bottom-on-submit"),
+                PreferencePage::Notifications => matches!(self.key.target,
+                    "settings-notifications-errors" | "settings-sounds-errors" | "settings-sounds-interface"),
+                PreferencePage::Appearance => true,
+                PreferencePage::Experimental => false,
+            };
+            if !supported {
+                return false;
+            }
+        }
         (self.visible)(host.settings(), host)
     }
 

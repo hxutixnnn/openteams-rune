@@ -144,7 +144,7 @@ rune_register::register!(crate::scenes::SCENE_LIST: crate::scenes::Scene = [
     ("settings-search", |s| {
         on(s, Page::General);
         let sp = s.kernel.slots.get_mut(&super::SETTINGS_PAGES);
-        sp.find.query = rune::TextEdit::new("notif");
+        sp.find.query = rune::TextEdit::new(&crate::arg("--settings-query").unwrap_or_else(|| "notif".into()));
         sp.find.query.focused = true;
     }),
     // A result opened: Appearance with its Theme row lit, the results still in the rail.

@@ -209,6 +209,10 @@ pub fn index(s: &dyn SettingsHost) -> Vec<Entry> {
         out.push(entry(&page, &label, &label, None, keywords, "", true));
     }
     let mut add = |page: Page, target: &str, title: opencode_i18n::Key, section: Option<opencode_i18n::Key>, description: Option<opencode_i18n::Key>, keywords: &str| {
+        if s.teams_mode() && (!matches!(page, Page::General | Page::Appearance | Page::Notifications)
+            || matches!(target, "settings-timeline-detail" | "settings-terminal-font")) {
+            return;
+        }
         let text = |key: opencode_i18n::Key| opencode_i18n::I18N.text(key);
         let where_ = match (&page, section) {
             (Page::General, s) => format!("{} / {}", Page::General.label(), s.map_or(t!("settings.general.section.general"), text)),
@@ -242,6 +246,9 @@ pub fn index(s: &dyn SettingsHost) -> Vec<Entry> {
             continue;
         }
         add(page.clone(), target, *title, *section, *description, keywords);
+    }
+    if s.teams_mode() {
+        return out;
     }
     if selected.availability.can_index() {
         if s.settings().model_roles() {
@@ -668,4 +675,3 @@ pub fn key(s: &mut dyn SettingsHost, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn active_index(list: &[Entry], highlighted: Option<&str>) -> usize {
     highlighted.and_then(|id| list.iter().position(|e| e.id == id)).unwrap_or(0)
 }
-

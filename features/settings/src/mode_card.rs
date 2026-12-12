@@ -136,6 +136,7 @@ pub(crate) fn group(key: &'static str, label: &'static str) -> El {
 pub(crate) fn interface_control<H: SettingsHost + 'static>(s: &H, p: &Pal) -> El {
     let current = s.tab_layout();
     let g = group("interface-mode", t!("settings.general.row.interfaceMode.title"));
+    let g = if s.teams_mode() { g.min_h(WINDOW_H + 38.0) } else { g };
     let g = if crate::rows_wrap() { g.w_full().max_w(3.0 * CARD_W + 2.0 * GAP) } else { g };
     TabLayout::ALL.into_iter().fold(g, |r, layout| {
         let (key, sketch) = match layout {

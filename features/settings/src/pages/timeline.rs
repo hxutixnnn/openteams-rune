@@ -167,7 +167,10 @@ fn toggle_category_collapsed(s: &mut dyn SettingsHost, c: Category) {
 
 /// The section: its title over the preference rows.
 pub fn section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
-    let mut rows = vec![("settings-timeline-detail", col().key("setting-settings-timeline-detail").w_full().py(20.0).child(detail(s, p)))];
+    let mut rows = Vec::new();
+    if !s.teams_mode() {
+        rows.push(("settings-timeline-detail", col().key("setting-settings-timeline-detail").w_full().py(20.0).child(detail(s, p))));
+    }
     preferences::push_rows(s, p, PREFERENCES, &mut rows);
     let rows = super::rows(s, p, 20.0, rows);
     super::section(p, "settings-timeline-section", Some(t!("settings.timeline.title")), list(p, "settings-timeline-list", rows))

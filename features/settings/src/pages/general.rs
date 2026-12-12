@@ -246,6 +246,14 @@ fn interface_rows<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> Vec<
 fn build_general_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     let mut rows = interface_rows(s, p);
     preferences::push_rows(s, p, MAIN_PREFERENCES, &mut rows);
+    if !s.teams_mode() {
+        append_terminal_rows(s, p, &mut rows);
+    }
+    let rows = super::rows(s, p, 20.0, rows);
+    super::section(p, "settings-general-section", Some(t!("settings.general.section.general")), list(p, "settings-list", rows))
+}
+
+fn append_terminal_rows<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, rows: &mut Vec<(&'static str, El)>) {
     let placement_help = t!("rune.settings.general.row.terminalPlacement.description");
     let placement_help = if cfg!(windows) {
         format!("{placement_help} {}", t!("rune.settings.general.row.terminalPlacement.wslFolder"))
@@ -253,7 +261,7 @@ fn build_general_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) 
         placement_help.to_owned()
     };
     rows.push(("terminal-placement", setting(p, "terminal-placement", t!("rune.settings.general.row.terminalPlacement.title"), &placement_help, placement(s, p))));
-    preferences::push_rows(s, p, TAIL_PREFERENCES, &mut rows);
+    preferences::push_rows(s, p, TAIL_PREFERENCES, rows);
     if cfg!(windows) {
         let st = s.settings();
         for shell in TerminalMarkShell::ALL {
@@ -269,8 +277,6 @@ fn build_general_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) 
             rows.push((shell.setting_key(), setting(p, shell.setting_key(), &title, &description, control)));
         }
     }
-    let rows = super::rows(s, p, 20.0, rows);
-    super::section(p, "settings-general-section", Some(t!("settings.general.section.general")), list(p, "settings-list", rows))
 }
 
 fn teams_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {

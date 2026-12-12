@@ -301,14 +301,27 @@ def run_suite(binary, out, base):
         other_id: [message(other_id, "m3", "<p>Quarterly plan is ready.</p>", 1765500120)],
     })
     prefs = Run(binary, root, home, cache, out)
+    upstream_rows = ("new-session-start", "new-session-worktree", "auto-accept-permissions",
+                     "show-custom-agents", "follow-up-behavior")
+
     def layout(name, expected):
         result, _, tree = prefs.snap(name, ["--harness-writes", "--scene", "settings"])
         selected = [e["key"] for e in json.loads(tree)["elements"]
                     if e.get("key", "").startswith("interface-mode-") and e.get("itemSelected")]
         check(result.returncode == 0 and selected == ["interface-mode-" + expected], name, selected)
+        check(not any("setting-settings-" + key in tree for key in upstream_rows), name + " hides coding rows")
+        check(all("setting-settings-" + key in tree for key in ("language", "spellcheck")), name + " retains ordinary rows")
         return tree
 
     layout("prefs-fresh", "inbox")
+    result, _, tree = prefs.snap("prefs-upstream", ["--scene", "settings"], teams=False)
+    check(result.returncode == 0 and all("setting-settings-" + key in tree for key in upstream_rows),
+          "upstream retains coding rows")
+    for teams in (True, False):
+        for query in ("agent", "worktree", "permissions", "language"):
+            name = "search-" + ("teams-" if teams else "upstream-") + query
+            result, _, tree = prefs.snap(name, ["--scene", "settings-search", "--settings-query", query], teams=teams)
+            check(result.returncode == 0 and ("settings-search-empty" in tree) == (teams and query != "language"), name)
     for spec, expected in [("fontSize=16", "inbox"), ("tabLayout=horizontal", "top"),
                            ("tabLayout=inbox", "inbox")]:
         run = prefs.call(["--teams", "--harness-writes", "--renderer", "cpu", "--prefs-probe=" + spec], gui=True)
