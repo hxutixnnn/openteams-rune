@@ -825,10 +825,11 @@ fn media_needs_skype_token(host: &str, cred: &SkypeCred) -> bool {
     cred.hosts.iter().any(|h| h == host)
         || host.ends_with(".asm.skype.com")
         || host == "asyncgw.teams.microsoft.com"
+        || host.ends_with(".asyncgw.teams.microsoft.com")
 }
 
 fn media_is_plain_cdn(host: &str) -> bool {
-    host.ends_with(".teams.cdn.office.net")
+    host.ends_with(".teams.cdn.office.net") || host.ends_with(".giphy.com")
 }
 
 pub fn fetch_image(url: &str, cred: &SkypeCred) -> Result<Vec<u8>, String> {
@@ -1402,11 +1403,15 @@ mod tests {
         let cred = SkypeCred { token: "t".to_string(), expires: 0, hosts: vec!["eu-api.asm.skype.com".to_string()] };
         assert!(media_needs_skype_token("eu-api.asm.skype.com", &cred));
         assert!(media_needs_skype_token("us-api.asm.skype.com", &cred));
+        assert!(media_needs_skype_token("us-prod.asyncgw.teams.microsoft.com", &cred));
         assert!(media_needs_skype_token("asyncgw.teams.microsoft.com", &cred));
+        assert!(!media_needs_skype_token("asyncgw.teams.microsoft.com.evil.example.com", &cred));
         assert!(!media_needs_skype_token("statics.teams.cdn.office.net", &cred));
         assert!(!media_needs_skype_token("evil.example.com", &cred));
         assert!(!media_needs_skype_token("asm.skype.com.evil.example.com", &cred));
         assert!(media_is_plain_cdn("statics.teams.cdn.office.net"));
+        assert!(media_is_plain_cdn("media2.giphy.com"));
+        assert!(!media_is_plain_cdn("giphy.com.evil.example.com"));
         assert!(!media_is_plain_cdn("teams.cdn.office.net.evil.example.com"));
         assert!(!media_is_plain_cdn("asyncgw.teams.microsoft.com"));
     }
