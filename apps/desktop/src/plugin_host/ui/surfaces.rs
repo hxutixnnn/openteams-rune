@@ -537,6 +537,7 @@ pub fn settings_pages(app: &App, p: &Pal, page: &str) -> Vec<El> {
     let reveal = crate::settings::search::reveal_stamp(app);
     found
         .into_iter()
+        .filter(|(i, ..)| !(crate::teams::enabled() && plugins.list[*i].manifest.id == "updater"))
         .filter_map(|(i, key, spec, f)| {
             let f = f?;
             let plugin = &plugins.list[i];

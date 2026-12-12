@@ -86,9 +86,10 @@ fn wake_all() {
 
 /// Whether this process manages its own local OpenCode background service (windowed runs with no
 /// explicit --server, OPENCODE_SERVER_URL, --no-local-server / disabled local server, --fixture,
-/// or --demo).
+/// --demo, or Teams, which has no OpenCode service and never touches OpenCode's data).
 pub fn managed() -> bool {
     !(crate::headless()
+        || crate::teams::enabled()
         || super::has_explicit_server()
         || super::local_server_disabled()
         || crate::arg("--fixture").is_some()

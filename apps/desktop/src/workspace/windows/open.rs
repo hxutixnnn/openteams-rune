@@ -274,6 +274,8 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
         let mut app = App::new_in(w);
         crate::shell::perf::install(&mut app, perf_init);
         crate::view::tab_preview::install(&mut app, preview_init);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::launch::prefs_probe_if_asked(&mut app);
         app
     });
     #[cfg(not(target_arch = "wasm32"))]

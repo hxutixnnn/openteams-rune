@@ -620,6 +620,8 @@ pub fn run_native() {
     #[cfg(feature = "office")]
     office::check_if_asked();
     launch::unwind_check_if_asked();
+    #[cfg(not(target_arch = "wasm32"))]
+    launch::dock_icon_probe_if_asked();
     if plugin_host::types::from_args() {
         return;
     }
@@ -638,6 +640,11 @@ pub fn run_native() {
     rune::url_schemes([launch::product().scheme()]);
     // Drive's runs are their own instance, in folders of their own (`launch::drive`).
     let drive = launch::drive::requested();
+    #[cfg(not(target_arch = "wasm32"))]
+    if flag("--instance-print") {
+        println!("{}", launch::instance_id());
+        return launch::trace::finish(0);
+    }
     if !headless() && !drive && !rune::single_instance(&launch::instance_id()) {
         return launch::trace::finish(0);
     }
@@ -748,6 +755,8 @@ pub fn run_native() {
             let mut s = App::new();
             crate::shell::perf::install(&mut s, perf_init);
             crate::view::tab_preview::install(&mut s, preview_init);
+            #[cfg(not(target_arch = "wasm32"))]
+            launch::prefs_probe_if_asked(&mut s);
             s
         })
         .on_window(move |win| preview_win.on_window(win))

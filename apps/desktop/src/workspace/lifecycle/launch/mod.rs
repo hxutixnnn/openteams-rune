@@ -29,7 +29,7 @@ pub use boot::{leave_install_folder, warm_gpu_if_asked};
 pub use boot::exit_after_appimage_install_if_asked;
 pub use boot::{Accepted, FIRST_PATIENCE, First, GRACE, Ready, defer, deferred, initial_server, window_title};
 #[cfg(not(target_arch = "wasm32"))]
-pub use boot::{apply_app_icon, attach_console, head_start, instance_id, print_version_if_asked, product, unwind_check_if_asked, write_profile};
+pub use boot::{apply_app_icon, attach_console, dock_icon_probe_if_asked, head_start, instance_id, prefs_probe_if_asked, print_version_if_asked, product, unwind_check_if_asked, write_profile};
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;

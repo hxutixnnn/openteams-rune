@@ -44,6 +44,8 @@ pub trait RestoreHost: opencode_kernel::AppEnv {
 
     /// Window identifier (`""` for ephemeral or single-window browser runs).
     fn window_id(&self) -> &str { "" }
+    /// Whether this window is the Teams product: its notices name OpenTeams Rune.
+    fn teams_mode(&self) -> bool { false }
     /// Whether a Storybook stage is currently mounted over the window.
     fn stage_active(&self) -> bool { false }
     /// Runs off-thread background work (such as serializing large undo histories).

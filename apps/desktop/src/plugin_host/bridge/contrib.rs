@@ -173,6 +173,7 @@ pub struct MenubarEntry {
 pub fn menubar_items_in(app: Option<&App>) -> Vec<MenubarEntry> {
     let mut items: Vec<_> = super::commands::menubar_items_in(app)
         .into_iter()
+        .filter(|row| !(crate::teams::enabled() && row.key == "updater.check"))
         .map(|row| (row.order, MenubarEntry { menu: menu_name(&row.menu), key: row.key, title: row.label, enabled: row.enabled, after: row.after, bind: row.bind }))
         .collect();
     items.sort_by_key(|(order, _)| *order);

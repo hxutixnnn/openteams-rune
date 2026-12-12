@@ -92,13 +92,14 @@ pub fn view<H: SettingsHost + 'static>(s: &H, p: &Pal) -> El {
         .on_press(move |s: &mut H, tx: &mut Tx| copy_version(s, &copy, tx))
         .child(text(label).font(BODY).color(p.muted).group_color(p.text));
     let link_hover = LinkPaint::new().color(p.text).underline(p.text);
-    let site_words = t!("settings.about.website");
+    let site_words = if s.teams_mode() { "github.com/hxutixnnn/openteams-rune" } else { t!("settings.about.website") };
+    let site_url = if s.teams_mode() { "https://github.com/hxutixnnn/openteams-rune" } else { "https://opencode.ai" };
     let site = text(site_words)
         .key("settings-about-site")
         .dir(rune::Direction::Ltr)
         .font(BODY)
         .color(p.faint)
-        .link(Link::new(0..site_words.len(), "https://opencode.ai").role("link").label(site_words).hover(link_hover))
+        .link(Link::new(0..site_words.len(), site_url).role("link").label(site_words).hover(link_hover))
         .on_link(|s: &mut H, url: &str, tx: &mut Tx| crate::open_external(s, url, tx));
     let notices_words = t!("settings.about.notices.title");
     let notices = text(notices_words)
@@ -107,10 +108,10 @@ pub fn view<H: SettingsHost + 'static>(s: &H, p: &Pal) -> El {
         .color(p.muted)
         .link(Link::new(0..notices_words.len(), "notices").role("button").label(notices_words).hover(link_hover))
         .on_link(|s: &mut H, _: &str, tx: &mut Tx| open_notices(s, tx));
-    build_about_page::<H>(s, p, info.other_contributors, version_button, site, notices)
+    build_about_page::<H>(s, p, info.other_contributors, version_button, site, notices, s.teams_mode())
 }
 
-fn build_about_page<H: SettingsHost + 'static>(s: &H, p: &Pal, others: u32, version_button: El, site: El, notices: El) -> El {
+fn build_about_page<H: SettingsHost + 'static>(s: &H, p: &Pal, others: u32, version_button: El, site: El, notices: El, teams: bool) -> El {
     let line = |key: &str, words: &str, faint: bool| {
         text(words.to_owned())
             .key(key.to_owned())
@@ -127,7 +128,11 @@ fn build_about_page<H: SettingsHost + 'static>(s: &H, p: &Pal, others: u32, vers
     let illustrator_links: Vec<(String, String)> = ILLUSTRATORS.iter().map(|w| ((*w).to_owned(), profile(w))).collect();
     let ink = p.muted;
     let (stem, weak) = (ink.alpha(ink.a * 0.2), ink.alpha(ink.a * 0.2 * 0.3));
-    let wordmark = wordmark(&s.settings_pages().wordmark.letters, 178.0 / 234.0, stem, weak).key("settings-about-wordmark");
+    let wordmark = if teams {
+        text("OpenTeams Rune".to_owned()).key("settings-about-wordmark").font(TextStyle::new(30.0, 620.0).tracking(-0.02)).color(p.text)
+    } else {
+        wordmark(&s.settings_pages().wordmark.letters, 178.0 / 234.0, stem, weak).key("settings-about-wordmark")
+    };
     let clipped = |key: &str, glyph: &'static Icon, w: f32, h: f32| el().key(key.to_owned()).size(w, h).clip_soft(0.0).child(icon(glyph, w));
     let content = col()
         .key("settings-about-content")
@@ -164,12 +169,12 @@ fn build_about_page<H: SettingsHost + 'static>(s: &H, p: &Pal, others: u32, vers
                 .w_full()
                 .items_center()
                 .gap(16.0)
-                .child(line("description", t!("settings.about.description"), false))
+                .child(line("description", if teams { "OpenTeams Rune, Microsoft Teams for your Mac" } else { t!("settings.about.description") }, false))
                 .child(line("trademark", t!("settings.about.trademark"), false))
                 .child(line("typeset", t!("settings.about.typeset"), false))
                 .child(notices),
         )
-        .child(line("tagline", t!("settings.about.tagline"), false))
+        .children((!teams).then(|| line("tagline", t!("settings.about.tagline"), false)))
         .child(clipped("settings-about-legal", &LEGAL, 109.2, 19.2))
         .child(
             col()

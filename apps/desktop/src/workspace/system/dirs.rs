@@ -32,11 +32,20 @@ use crate::App;
 
 const APP_ID: &str = "rune-opencode";
 const DEBUG_APP_ID: &str = "rune-opencode.debug";
+const TEAMS_APP_ID: &str = "openteams-rune";
+const TEAMS_DEBUG_APP_ID: &str = "openteams-rune.debug";
+/// The Teams bundle's own id: its cache folder, its updates and its identity.
+pub(crate) const TEAMS_BUNDLE_ID: &str = "io.github.hxutixnnn.openteams-rune";
 
 /// The app's folders, for code that removes them (`install`).
 pub(crate) fn app() -> Option<&'static AppDirs> {
     static DIRS: OnceLock<Option<AppDirs>> = OnceLock::new();
     DIRS.get_or_init(|| {
+        // Teams is a product of its own beside OpenCode: its profile, database, lock and logs
+        // never touch OpenCode's, and a rooted run keeps them apart under the same root.
+        if crate::teams::enabled() {
+            return AppDirs::new(if cfg!(debug_assertions) { TEAMS_DEBUG_APP_ID } else { TEAMS_APP_ID });
+        }
         let dirs = AppDirs::new(APP_ID)?;
         // A `RUNE_DIRS_ROOT` run is apart already, and the harness seeds `rune-opencode` there.
         if dirs.is_rooted() {
@@ -93,7 +102,11 @@ pub fn cache() -> Option<PathBuf> {
 pub fn logs() -> Option<PathBuf> {
     let app = app()?;
     #[cfg(target_os = "macos")]
-    let logs = app.sibling(&format!("opencode-rune{}", app.id().strip_prefix(APP_ID).unwrap_or_default())).logs().to_owned();
+    let logs = {
+        let stem = if crate::teams::enabled() { TEAMS_APP_ID } else { "opencode-rune" };
+        let id = if crate::teams::enabled() { app.id().strip_prefix(TEAMS_APP_ID).unwrap_or_default() } else { app.id().strip_prefix(APP_ID).unwrap_or_default() };
+        app.sibling(&format!("{stem}{id}")).logs().to_owned()
+    };
     #[cfg(not(target_os = "macos"))]
     let logs = app.logs().to_owned();
     Some(logs)
@@ -111,9 +124,13 @@ pub fn updates() -> Option<PathBuf> {
     let app = app()?;
     #[cfg(target_os = "macos")]
     let cache = {
-        let bundle = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
-            Some("beta") => "anomaly.opencode-rune.beta",
-            _ => opencode_feature_updater::mac::TEAM_BUNDLE_ID,
+        let bundle = if crate::teams::enabled() {
+            TEAMS_BUNDLE_ID
+        } else {
+            match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
+                Some("beta") => "anomaly.opencode-rune.beta",
+                _ => opencode_feature_updater::mac::TEAM_BUNDLE_ID,
+            }
         };
         app.sibling(bundle).cache().join("Updates")
     };
@@ -130,6 +147,10 @@ pub fn updates() -> Option<PathBuf> {
 ///   to production (`ai.opencode.desktop`) only when Dev is confirmed absent (also matches
 ///   `perf/launch.bench.ts`, which places its fixture under `config/ai.opencode.desktop`).
 pub fn official() -> Vec<PathBuf> {
+    // Teams never reads, imports or migrates OpenCode Desktop's data: its profile is its own.
+    if crate::teams::enabled() {
+        return Vec::new();
+    }
     let Some(app) = app() else { return Vec::new() };
     let names: &[&str] = if app.is_rooted() || cfg!(debug_assertions) {
         &["ai.opencode.desktop.dev", "ai.opencode.desktop"]

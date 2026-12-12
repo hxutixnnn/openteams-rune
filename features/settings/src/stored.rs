@@ -78,6 +78,20 @@ pub fn load() -> Settings {
     settings
 }
 
+/// Whether the profile already chose an interface layout: `appearance.tabLayout` in
+/// `settings.v3`, or `tabLayout` in `rune.settings` for a profile from before the split. A fresh
+/// profile has none, so a product can start on its own layout without overriding a saved one.
+pub fn has_saved_tab_layout() -> bool {
+    let rune = storage::read_json(GLOBAL, RUNE).filter(Value::is_object);
+    if rune.as_ref().is_some_and(|r| r.get("tabLayout").is_some()) {
+        return true;
+    }
+    storage::read_json(GLOBAL, V3)
+        .filter(Value::is_object)
+        .and_then(|v3| v3.get("appearance").and_then(|appearance| appearance.get("tabLayout")).cloned())
+        .is_some()
+}
+
 /// Written behind; an unchanged set writes nothing.
 pub fn save(settings: &Settings) {
     let all = settings.to_json();

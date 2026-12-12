@@ -143,6 +143,9 @@ pub fn unwind_check_if_asked() {
 
 /// Window title (`"OpenCode (Rune)"` on `main`, `"OpenCode"` on stable, `"OpenCode (Rune) · <branch>"` on PR builds).
 pub fn window_title() -> &'static str {
+    if crate::teams::enabled() {
+        return "OpenTeams Rune";
+    }
     // Stable and beta builds name themselves after their channel (`win_install::default_name`).
     #[cfg(not(target_arch = "wasm32"))]
     let fallback = win_install::default_name(option_env!("OPENCODE_RUNE_BUILD_CHANNEL"));
@@ -156,13 +159,24 @@ pub fn window_title() -> &'static str {
 /// environment the release workflows give every artifact of a build (the setup too).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn product() -> win_install::Product {
-    let product = win_install::Product::from_build(
-        option_env!("OPENCODE_RUNE_WINDOW_TITLE"),
-        option_env!("OPENCODE_RUNE_BUNDLE_ID"),
-        option_env!("OPENCODE_RUNE_BUILD_CHANNEL"),
-        option_env!("OPENCODE_RUNE_URL_SCHEME"),
-        crate::updater::build_version(),
-    );
+    // Teams is its own product: its name, id and scheme are OpenTeams Rune's, never OpenCode's.
+    let product = if crate::teams::enabled() {
+        win_install::Product::from_build(
+            Some("OpenTeams Rune"),
+            Some(crate::dirs::TEAMS_BUNDLE_ID),
+            None,
+            Some("openteams-rune"),
+            crate::updater::build_version(),
+        )
+    } else {
+        win_install::Product::from_build(
+            option_env!("OPENCODE_RUNE_WINDOW_TITLE"),
+            option_env!("OPENCODE_RUNE_BUNDLE_ID"),
+            option_env!("OPENCODE_RUNE_BUILD_CHANNEL"),
+            option_env!("OPENCODE_RUNE_URL_SCHEME"),
+            crate::updater::build_version(),
+        )
+    };
     // `--app-id=<id>`, honoured only when `RUNE_DIRS_ROOT` moves every folder the app writes: a
     // harness run's own AppUserModelID, so its taskbar button, jump list and toasts are its own.
     match crate::dirs::rooted()
@@ -185,7 +199,9 @@ pub fn instance_id() -> String {
     let data = crate::dirs::data().unwrap_or_default();
     let digest = Sha256::digest(data.display().to_string().to_lowercase().as_bytes());
     let tag: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    format!("{}-{tag}", product().family())
+    let product = product();
+    let family = if crate::teams::enabled() { crate::dirs::TEAMS_BUNDLE_ID } else { product.family() };
+    format!("{family}-{tag}")
 }
 
 /// Windows: the windows' title bar, taskbar and Alt+Tab icon, from icon resource 1 of the module
@@ -212,9 +228,10 @@ pub fn apply_app_icon() {
         _ => "opencode-rune",
     });
     #[cfg(all(target_os = "macos", not(bundle_assets)))]
-    {
-        let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/icon.icns"))).is_some_and(|icon| icon.is_file());
-        if !bundled {
+    match dock_icon(std::env::current_exe().ok().as_deref(), crate::teams::enabled()) {
+        DockIcon::Bundle(_) => {}
+        DockIcon::EmbeddedTeams => rune::set_app_icon(include_bytes!("../../../../../../assets/AppIcon.icns")).ok(),
+        DockIcon::EmbeddedOpencode => {
             let icon: &[u8] = if matches!(option_env!("OPENCODE_RUNE_BUILD_CHANNEL"), Some("stable")) {
                 include_bytes!("../../../../assets/icon-prod/icon.icns")
             } else {
@@ -222,7 +239,111 @@ pub fn apply_app_icon() {
             };
             rune::set_app_icon(icon).ok();
         }
+    };
+}
+
+/// Where the Dock icon comes from: the bundle's own `.icns`, or the one compiled into the exe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DockIcon {
+    Bundle(std::path::PathBuf),
+    EmbeddedTeams,
+    EmbeddedOpencode,
+}
+
+/// The Dock icon this exe asks for. A macOS bundle keeps its own icon (whatever `CFBundleIconFile`
+/// names), so a hand-made bundle with `AppIcon.icns` is never overridden by the OpenCode icon
+/// compiled into the exe; only an unbundled run sets an embedded one, and a Teams run sets the
+/// OpenTeams mark.
+pub(crate) fn dock_icon(exe: Option<&std::path::Path>, teams: bool) -> DockIcon {
+    if let Some(icon) = exe.and_then(bundle_icon) {
+        return DockIcon::Bundle(icon);
     }
+    if teams { DockIcon::EmbeddedTeams } else { DockIcon::EmbeddedOpencode }
+}
+
+/// `exe`'s bundle `Contents/Resources` icon, when the exe sits in `…/<name>.app/Contents/MacOS`.
+fn bundle_icon(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let macos = exe.parent()?;
+    if macos.file_name()? != "MacOS" {
+        return None;
+    }
+    let contents = macos.parent()?;
+    if contents.file_name()? != "Contents" || contents.parent()?.extension()? != "app" {
+        return None;
+    }
+    let resources = contents.join("Resources");
+    for name in ["AppIcon.icns", "icon.icns"] {
+        let icon = resources.join(name);
+        if icon.is_file() {
+            return Some(icon);
+        }
+    }
+    std::fs::read_dir(&resources).ok()?.flatten().map(|entry| entry.path()).find(|path| path.extension().is_some_and(|ext| ext == "icns"))
+}
+
+/// `--dock-icon-probe[=<exe>]`: what the Dock icon would be for `exe` (this exe by default), as
+/// one JSON line, then exit. Proof runs point it at a bundle they built.
+pub fn dock_icon_probe_if_asked() {
+    let Some(probe) = rune::extra_args().iter().find_map(|a| a.strip_prefix("--dock-icon-probe").map(str::to_owned)) else { return };
+    let exe = probe
+        .strip_prefix('=')
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_exe().ok());
+    let (source, path) = match dock_icon(exe.as_deref(), crate::teams::enabled()) {
+        DockIcon::Bundle(path) => ("bundle", path.display().to_string()),
+        DockIcon::EmbeddedTeams => ("embedded-teams", String::new()),
+        DockIcon::EmbeddedOpencode => ("embedded-opencode", String::new()),
+    };
+    println!("{{\"source\":\"{source}\",\"path\":\"{}\"}}", path.replace('\\', "\\\\").replace('"', "\\\""));
+    std::process::exit(0);
+}
+
+/// `--prefs-probe=<key=value,...>`: a proof run writes preferences through the same
+/// `change_settings` path Settings' pages use (so the attended-run save gate is exercised), prints
+/// where its profile is, lands them, and exits. `--prefs-dump` prints the settings a launch
+/// loaded instead. `--prefs-hold=<ms>` keeps the database open that long, so two runs overlap.
+/// `tabLayout`, `theme`, `fontSize`, `language` and `scheme` are understood.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn prefs_probe_if_asked(app: &mut crate::App) {
+    let dump = rune::extra_args().iter().any(|a| a == "--prefs-dump");
+    let hold = rune::extra_args().iter().find_map(|a| a.strip_prefix("--prefs-hold=").and_then(|v| v.parse::<u64>().ok())).unwrap_or(0);
+    let Some(spec) = rune::extra_args().iter().find_map(|a| a.strip_prefix("--prefs-probe=").map(str::to_owned)) else {
+        if dump {
+            crate::storage::join_for_headless();
+            println!("{}", app.settings.to_json());
+            std::process::exit(0);
+        }
+        return;
+    };
+    crate::storage::join_for_headless();
+    for pair in spec.split(',').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        crate::settings::change_settings(app, |s| match key {
+            "tabLayout" => s.tab_layout = crate::settings::TabLayout::parse(Some(value)),
+            "theme" => s.theme = value.to_owned(),
+            "fontSize" => s.font_size = value.parse().unwrap_or(s.font_size),
+            "language" => s.language = (!value.is_empty()).then(|| value.to_owned()),
+            "scheme" => s.scheme = crate::settings::Scheme::parse(value),
+            _ => {}
+        });
+    }
+    let official: Vec<String> = crate::dirs::official().iter().map(|p| p.display().to_string()).collect();
+    println!(
+        "{}",
+        serde_json::json!({
+            "teams": crate::teams::enabled(),
+            "data": crate::dirs::data().map(|p| p.display().to_string()),
+            "official": official,
+            "instance": instance_id(),
+            "on_disk": crate::storage::on_disk(),
+        })
+    );
+    if hold > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(hold));
+    }
+    crate::storage::flush(opencode_storage::FlushReason::Quit, true);
+    std::process::exit(0);
 }
 
 /// Initial server target: `--server` if passed, otherwise `:4096` (plus `service.json` discovery
@@ -358,7 +479,8 @@ static HEAD: std::sync::Mutex<Option<Head>> = std::sync::Mutex::new(None);
 #[cfg(not(target_arch = "wasm32"))]
 pub fn head_start() {
     // As `App::load` decides a live window, and `spawn_probe_waking` that it discovers its server.
-    if crate::servers::has_explicit_server()
+    if crate::teams::enabled()
+        || crate::servers::has_explicit_server()
         || crate::servers::local_server_disabled()
         || crate::arg("--fixture").is_some()
         || crate::demo::requested()

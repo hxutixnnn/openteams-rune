@@ -618,6 +618,9 @@ fn theme_id(id: &str) -> String {
 /// `settings.v3` and `language`, and Rune's own `rune.settings` ([`stored`]).
 pub fn load() -> Settings { stored::load() }
 
+/// Whether the profile already saved an interface layout (see [`stored::has_saved_tab_layout`]).
+pub fn has_saved_tab_layout() -> bool { stored::has_saved_tab_layout() }
+
 /// Written behind; an unchanged set writes nothing.
 pub fn save(settings: &Settings) { stored::save(settings); }
 

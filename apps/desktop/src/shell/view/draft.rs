@@ -65,11 +65,16 @@ pub(crate) fn draft_page(s: &App, p: &Pal, width: f32) -> El {
     let tray = crate::egg::view::composer_part(s, super::draft_location::location(s, p, width));
     let wrap = col().key("draft-composer").w_full().mt(32.0).gap(4.0).child(composer).child(tray).children(crate::egg::view::front(s));
     let after = crate::plugin_host::draft_composer_after_slots(s, p);
+    let wordmark = if crate::teams::enabled() {
+        teams_wordmark(p, width)
+    } else {
+        crate::egg::view::wordmark(s, p, width, above_h.map(|a| 48.0 + a), p.dark)
+    };
     let content = col()
         .key("draft-content")
         .w_full()
         .max_w(880.0)
-        .child(crate::egg::view::wordmark(s, p, width, above_h.map(|a| 48.0 + a), p.dark))
+        .child(wordmark)
         .child(crate::egg::view::composer_wrap(s, wrap))
         .children((!after.is_empty()).then(|| col().key("plugin-draft-composer-after").w_full().mt(12.0).gap(8.0).children(after)));
     let above = match above_h {
@@ -86,4 +91,18 @@ pub(crate) fn draft_page(s: &App, p: &Pal, width: f32) -> El {
         .child(el().key("below").grow(0.7))
         .children(super::home::tip::new_session(s, p))
         .children(crate::egg::view::over(s, p))
+}
+
+/// Teams' new-session mark, in the box the drawn OpenCode wordmark would take: the product's
+/// name, not upstream's logo.
+fn teams_wordmark(p: &Pal, width: f32) -> El {
+    let span = 0.8 * (width.max(1.0) - 48.0).min(720.0);
+    let size = (span * 0.115).clamp(16.0, 40.0);
+    row()
+        .key("wordmark-row")
+        .w_full()
+        .h(span * 42.0 / 234.0)
+        .justify_center()
+        .center_y()
+        .child(text("OpenTeams Rune").font(TextStyle::new(size, 620.0).tracking(-0.02)).color(p.text))
 }

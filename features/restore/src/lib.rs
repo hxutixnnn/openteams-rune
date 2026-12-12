@@ -238,7 +238,13 @@ pub fn tell_storage_notice(host: &mut dyn RestoreHost) -> bool {
             host.toast_fail(t!("rune.storage.memoryOnly.title"), &t!("rune.storage.memoryOnly.description", why = toast::plain(&why)));
         }
         Some(StorageNotice::Waiting) => host.toast_fail(t!("rune.storage.waiting.title"), t!("rune.storage.waiting.description")),
-        Some(StorageNotice::InUse) => host.toast_fail(t!("rune.storage.inUse.title"), t!("rune.storage.inUse.description")),
+        Some(StorageNotice::InUse) => {
+            if host.teams_mode() {
+                host.toast_fail(t!("rune.storage.inUse.teams.title"), t!("rune.storage.inUse.teams.description"));
+            } else {
+                host.toast_fail(t!("rune.storage.inUse.title"), t!("rune.storage.inUse.description"));
+            }
+        }
         Some(StorageNotice::Damaged(kept)) => {
             host.toast_fail(t!("rune.storage.damaged.title"), &t!("rune.storage.damaged.description", path = toast::plain(&kept)));
         }

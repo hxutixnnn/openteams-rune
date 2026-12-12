@@ -286,6 +286,13 @@ impl App {
         *app.window = window;
         let fixture_path = arg("--fixture");
         if fixture_path.is_none() && crate::teams::enabled() {
+            // Teams reads the person's saved preferences from its own profile, and starts in the
+            // Inbox only until they choose a layout of their own.
+            *app.settings = settings::load();
+            if !settings::has_saved_tab_layout() {
+                app.settings.tab_layout = layout_state::TabLayout::Inbox;
+            }
+            *app.layout = layout_state::Shell::at_rest(app.settings.effective_tab_layout());
             let src = crate::teams::startup_fixture(&mut app).unwrap_or_else(|| FIXTURE.to_owned());
             app.load_fixture(&src);
             return app;
@@ -609,8 +616,11 @@ impl App {
     }
 
     pub fn live(&self) -> bool { matches!(*self.source, Source::Live { .. }) }
-    /// Saves tabs, zoom, the open session and drafts: live, with a person at it.
-    pub fn persists(&self) -> bool { self.live() && attended() }
+    /// Saves tabs, zoom, the open session and drafts: live (or Teams, whose shell is its own),
+    /// with a person at it, and never for a fixture or demo run.
+    pub fn persists(&self) -> bool {
+        (self.live() || crate::teams::enabled()) && attended() && crate::arg("--fixture").is_none() && !demo::requested()
+    }
 
     /// Asks the server for one session's info (live only).
     pub fn fetch_info(&self, id: &str) {

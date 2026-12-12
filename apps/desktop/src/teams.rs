@@ -62,16 +62,10 @@ fn image_magic_ok(bytes: &[u8]) -> bool {
 }
 
 fn fetch_teams_image(state: &Arc<Mutex<ImageFetchState>>, url: &str) -> Result<Vec<u8>, String> {
+    let access = teams_core::client::media_access(url)?;
     let (session, cache) = {
         let guard = state.lock().unwrap_or_else(|e| e.into_inner());
         (guard.session.clone(), guard.cache.clone())
-    };
-    let Some(session) = session else {
-        let host = url.strip_prefix("https://").unwrap_or(url).split('/').next().unwrap_or("");
-        if host.ends_with(".teams.cdn.office.net") {
-            return Ok(FIXTURE_PNG.to_vec());
-        }
-        return Err("signed out".to_string());
     };
     if let Some(cache) = &cache {
         if let Some(bytes) = cache.load_image(url) {
@@ -80,16 +74,41 @@ fn fetch_teams_image(state: &Arc<Mutex<ImageFetchState>>, url: &str) -> Result<V
             }
         }
     }
-    let cred = {
-        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-        let now = teams_core::client::now_epoch_secs() as i64;
-        let ready = guard.cred.as_ref().is_some_and(|c| c.expires > now + 60);
-        if !ready {
-            guard.cred = Some(teams_core::client::skype_credential(&session.directory_token)?);
+    #[cfg(debug_assertions)]
+    if let Some(bytes) = mock_media(url) {
+        let bytes = bytes?;
+        if !image_magic_ok(&bytes) {
+            return Err("media response is not an image".to_string());
         }
-        guard.cred.clone().ok_or_else(|| "no media credential".to_string())?
+        if let Some(cache) = &cache {
+            let _ = cache.save_image(url, &bytes);
+        }
+        return Ok(bytes);
+    }
+    // A signed-out headless run draws the bundled fixture's Teams image, so a scene never waits on
+    // the network; a window reads the public URL as anyone can.
+    if session.is_none() && crate::headless() {
+        let host = url.strip_prefix("https://").unwrap_or(url).split('/').next().unwrap_or("");
+        if host.ends_with(".teams.cdn.office.net") {
+            return Ok(FIXTURE_PNG.to_vec());
+        }
+    }
+    let cred = match access {
+        teams_core::client::MediaAccess::Public => None,
+        teams_core::client::MediaAccess::Skype => {
+            let Some(session) = session else {
+                return Err("signed out".to_string());
+            };
+            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            let now = teams_core::client::now_epoch_secs() as i64;
+            let ready = guard.cred.as_ref().is_some_and(|c| c.expires > now + 60);
+            if !ready {
+                guard.cred = Some(teams_core::client::skype_credential(&session.directory_token)?);
+            }
+            Some(guard.cred.clone().ok_or_else(|| "no media credential".to_string())?)
+        }
     };
-    let bytes = teams_core::client::fetch_image(url, &cred)?;
+    let bytes = teams_core::client::fetch_image(url, cred.as_ref())?;
     if !image_magic_ok(&bytes) {
         return Err("media response is not an image".to_string());
     }
@@ -97,6 +116,17 @@ fn fetch_teams_image(state: &Arc<Mutex<ImageFetchState>>, url: &str) -> Result<V
         let _ = cache.save_image(url, &bytes);
     }
     Ok(bytes)
+}
+
+/// A proof's stand-in for the Teams media transport: `<dir>/media.json` maps each URL to a file
+/// in the same folder, and the bytes take the same checks and cache write a fetched image does.
+#[cfg(debug_assertions)]
+fn mock_media(url: &str) -> Option<Result<Vec<u8>, String>> {
+    let dir = std::path::PathBuf::from(crate::arg("--teams-media-dir")?);
+    let manifest = std::fs::read_to_string(dir.join("media.json")).ok()?;
+    let map: HashMap<String, String> = serde_json::from_str(&manifest).ok()?;
+    let name = map.get(url)?;
+    Some(std::fs::read(dir.join(name)).map_err(|e| e.to_string()))
 }
 
 pub fn install_image_fetch(s: &mut App) {

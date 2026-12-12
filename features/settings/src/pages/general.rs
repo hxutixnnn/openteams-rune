@@ -40,6 +40,10 @@ fn start_in_description(st: &Settings, s: &dyn SettingsHost) -> Cow<'static, str
     }
 }
 
+fn language_description(_: &Settings, s: &dyn SettingsHost) -> Cow<'static, str> {
+    Cow::Borrowed(if s.teams_mode() { "Change the display language for OpenTeams Rune" } else { t!("settings.general.row.language.description") })
+}
+
 fn worktree_description(st: &Settings, _: &dyn SettingsHost) -> Cow<'static, str> {
     Cow::Borrowed(match st.worktree {
         Worktree::Default => t!("rune.settings.newSession.worktree.defaultDescription"),
@@ -149,7 +153,7 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
         "settings-language",
         "settings-language-select",
         key!("settings.general.row.language.title"),
-        RowDescription::Static(key!("settings.general.row.language.description")),
+        RowDescription::Dynamic(language_description),
         |_| opencode_i18n::locales().iter().map(|l| (l.id().to_owned(), l.label().to_owned())).collect(),
         ChoiceCurrent::Borrowed(current_locale),
         ChoiceWrite::Host(|s, id, _| s.set_language(id)),
@@ -202,6 +206,7 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
     #[cfg(not(target_arch = "wasm32"))]
     gen_switch_host("settings-keep-service-running", "keep-service-running-switch", key!("settings.general.row.keepServiceRunning.title"), key!("settings.general.row.keepServiceRunning.description"), |s| s.keep_service_running, |s, on| s.set_keep_service_running(on))
         .keywords("background service server quit exit close tray stop")
+        .visible(|_, s| !s.teams_mode())
         .omit_search_description(),
     gen_switch("settings-mobile-diff-wrap", "mobile-diff-wrap-switch", key!("plugin.review.settings.wrapLines.title"), key!("plugin.review.settings.wrapLines.description"), |s| s.mobile_diff_wrap, |x, on| x.mobile_diff_wrap = on)
         .keywords("diff wrap lines")
@@ -351,7 +356,10 @@ fn help_feedback_link<H: SettingsHost + 'static>(p: &Pal) -> El {
         .radius(4.0)
         .focus_default(p)
         .hover_group_focus()
-        .on_press(|s: &mut H, tx: &mut Tx| crate::open_external(s, URL, tx))
+        .on_press(|s: &mut H, tx: &mut Tx| {
+            let url = if s.teams_mode() { "https://github.com/hxutixnnn/openteams-rune/issues" } else { URL };
+            crate::open_external(s, url, tx)
+        })
         .child(
             col()
                 .key("help-label")

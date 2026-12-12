@@ -37,6 +37,13 @@ pub(crate) const BUG_URL: &str = if STABLE {
     "https://github.com/anomalyco/opencode-rune/issues/new?labels=bug"
 };
 
+/// Teams' own links: its Help menu and its Documentation item name this product, never OpenCode.
+const TEAMS_REPO: &str = "https://github.com/hxutixnnn/openteams-rune";
+const TEAMS_ISSUES: &str = "https://github.com/hxutixnnn/openteams-rune/issues";
+const TEAMS_FEEDBACK: &str = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=enhancement";
+const TEAMS_BUG: &str = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=bug";
+const HELP_MENU: usize = 5;
+
 /// What an item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
@@ -156,6 +163,17 @@ const MENUS: [(&str, opencode_i18n::Key, &[Row]); 6] = [
     ]),
 ];
 
+/// Teams' Help menu, in Help's row positions so an item's id still names its act.
+const TEAMS_HELP: [Row; 7] = [
+    it(opencode_i18n::key!("rune.menu.teams.documentation"), Act::Open(TEAMS_REPO), Keys::None),
+    it(opencode_i18n::key!("desktop.menu.supportForum"), Act::Open(TEAMS_ISSUES), Keys::None),
+    it(opencode_i18n::key!("desktop.menu.exportLogs"), Act::ExportLogs, Keys::None),
+    it(opencode_i18n::key!("rune.menu.teams.github"), Act::Open(TEAMS_REPO), Keys::None),
+    None,
+    it(opencode_i18n::key!("desktop.menu.shareFeedback"), Act::Open(TEAMS_FEEDBACK), Keys::None),
+    it(opencode_i18n::key!("desktop.menu.reportBug"), Act::Open(TEAMS_BUG), Keys::None),
+];
+
 /// The button at the titlebar row's start (`IconButton` ghost-muted, large) in its 36pt slot
 /// (`h-7 w-9 px-1`): lit as pressed while its menu is open.
 pub fn button(s: &App, p: &Pal) -> El {
@@ -167,7 +185,7 @@ fn glyph_button(s: &App, p: &Pal) -> El {
     rune::el()
         .key(KEY)
         .role("button")
-        .label_static(opencode_i18n::t!("desktop.menu.ariaLabel"))
+        .label_static(if crate::teams::enabled() { "OpenTeams Rune menu" } else { opencode_i18n::t!("desktop.menu.ariaLabel") })
         .expanded(open)
         .size(28.0, 28.0)
         .radius(6.0)
@@ -203,7 +221,9 @@ const PLUGIN: &str = "app-menu-plugin-";
 /// items honor optional `after` placement hints or follow each submenu's own after a separator.
 fn menu(s: &App) -> Menu {
     let plugin_items = crate::plugin_host::menubar_items_in(Some(s));
+    let teams = crate::teams::enabled();
     let menus = MENUS.iter().enumerate().map(|(m, (name, title, rows))| {
+        let rows: &[Row] = if teams && m == HELP_MENU { &TEAMS_HELP } else { rows };
         let title = opencode_i18n::I18N.text(*title);
         let theirs: Vec<_> = plugin_items.iter().filter(|e| e.menu.eq_ignore_ascii_case(name)).collect();
         let mut placed = vec![false; theirs.len()];
@@ -267,7 +287,8 @@ fn menu(s: &App) -> Menu {
         }
         (m, title, sub)
     });
-    menus.fold(Menu::new(opencode_i18n::t!("desktop.menu.app")).standard(W).remembers_focus().group(opencode_i18n::t!("desktop.menu.app")), |menu, (m, title, sub)| {
+    let app = if teams { "OpenTeams Rune".to_owned() } else { opencode_i18n::t!("desktop.menu.app").to_owned() };
+    menus.fold(Menu::new(app.clone()).standard(W).remembers_focus().group(app), |menu, (m, title, sub)| {
         menu.submenu(format!("app-menu-{m}"), title, sub)
     })
 }
@@ -316,7 +337,8 @@ fn id(m: usize, r: usize) -> String {
 fn find(id: &str) -> Option<Act> {
     let mut parts = id.strip_prefix("app-menu-")?.split('-').map(str::parse::<usize>);
     let (m, r) = (parts.next()?.ok()?, parts.next()?.ok()?);
-    MENUS.get(m)?.2.get(r)?.map(|(_, act, _)| act)
+    let rows: &[Row] = if crate::teams::enabled() && m == HELP_MENU { &TEAMS_HELP } else { MENUS.get(m)?.2 };
+    rows.get(r)?.map(|(_, act, _)| act)
 }
 
 fn label(keys: Keys) -> String {

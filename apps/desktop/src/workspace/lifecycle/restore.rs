@@ -48,6 +48,7 @@ impl RestoreHost for App {
         RESTORE => get: restore, mut: restore_mut -> Restore;
         KEPT_PLACES => get: kept_places, mut: kept_places_mut -> places::Kept;
     }
+    fn teams_mode(&self) -> bool { crate::teams::enabled() }
     crate::kernel::delegate_app_host_methods!(
         window_id, stage_active, composer, settings_open, active_server,
         transcript, toast_fail, toast_succeed,

@@ -821,39 +821,66 @@ pub fn fullsize_image_url(url: &str) -> String {
     }
 }
 
-fn media_needs_skype_token(host: &str, cred: &SkypeCred) -> bool {
-    cred.hosts.iter().any(|h| h == host)
-        || host.ends_with(".asm.skype.com")
-        || host == "asyncgw.teams.microsoft.com"
-        || host.ends_with(".asyncgw.teams.microsoft.com")
-}
-
 fn media_is_plain_cdn(host: &str) -> bool {
     host.ends_with(".teams.cdn.office.net") || host.ends_with(".giphy.com")
 }
 
-pub fn fetch_image(url: &str, cred: &SkypeCred) -> Result<Vec<u8>, String> {
+/// How a media URL is fetched: with the signed-in person's Skype token (Teams' own image hosts,
+/// including the regional AsyncGW ones), or as a plain public CDN read (Giphy, Teams' public
+/// static host).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaAccess {
+    Skype,
+    Public,
+}
+
+/// What `url` needs before it can be read, from its host alone. A host outside the two families
+/// is refused, so a lookalike (`asyncgw.teams.microsoft.com.evil.example`) never gets a token or
+/// a read.
+pub fn media_access(url: &str) -> Result<MediaAccess, String> {
     let target = fullsize_image_url(url);
     let host = host_of(&target).ok_or("unsafe media URL")?;
-    let authed = media_needs_skype_token(&host, cred);
-    let plain_cdn = media_is_plain_cdn(&host);
-    if !authed && !plain_cdn {
-        return Err("media host not allowed".to_string());
+    if media_is_plain_cdn(&host) {
+        return Ok(MediaAccess::Public);
     }
-    let agent = ureq::Agent::new_with_defaults();
-    let mut req = agent.get(&target).header("Accept", "image/*");
-    if authed {
-        req = req.header("Authorization", format!("skype_token {}", cred.token));
+    if host.ends_with(".asm.skype.com") || host == "asyncgw.teams.microsoft.com" || host.ends_with(".asyncgw.teams.microsoft.com") {
+        return Ok(MediaAccess::Skype);
     }
-    let mut resp = req.call().map_err(|e| match e {
-        ureq::Error::StatusCode(code) => format!("media HTTP {code}"),
-        other => other.to_string(),
-    })?;
-    resp.body_mut()
-        .with_config()
-        .limit(8_000_000)
-        .read_to_vec()
-        .map_err(|e| e.to_string())
+    Err("media host not allowed".to_string())
+}
+
+/// Fetches `url` through `get`, which takes the URL and the `Authorization` header to send (`None`
+/// for a public read), so a proof can stand a mock transport in for the network. The host decides
+/// the header: a public GIF is read with no credential and needs none, and a Teams image host
+/// requires the Skype token.
+pub fn fetch_image_with(url: &str, cred: Option<&SkypeCred>, get: impl Fn(&str, Option<&str>) -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+    let target = fullsize_image_url(url);
+    match media_access(&target)? {
+        MediaAccess::Public => get(&target, None),
+        MediaAccess::Skype => {
+            let cred = cred.ok_or("no media credential")?;
+            get(&target, Some(&format!("skype_token {}", cred.token)))
+        }
+    }
+}
+
+pub fn fetch_image(url: &str, cred: Option<&SkypeCred>) -> Result<Vec<u8>, String> {
+    fetch_image_with(url, cred, |target, authorization| {
+        let agent = ureq::Agent::new_with_defaults();
+        let mut req = agent.get(target).header("Accept", "image/*");
+        if let Some(authorization) = authorization {
+            req = req.header("Authorization", authorization);
+        }
+        let mut resp = req.call().map_err(|e| match e {
+            ureq::Error::StatusCode(code) => format!("media HTTP {code}"),
+            other => other.to_string(),
+        })?;
+        resp.body_mut()
+            .with_config()
+            .limit(8_000_000)
+            .read_to_vec()
+            .map_err(|e| e.to_string())
+    })
 }
 
 pub fn shared_items(session: &Session, chat_id: &str) -> Result<Vec<SharedItem>, String> {
@@ -1401,19 +1428,36 @@ mod tests {
     #[test]
     fn media_host_classes() {
         let cred = SkypeCred { token: "t".to_string(), expires: 0, hosts: vec!["eu-api.asm.skype.com".to_string()] };
-        assert!(media_needs_skype_token("eu-api.asm.skype.com", &cred));
-        assert!(media_needs_skype_token("us-api.asm.skype.com", &cred));
-        assert!(media_needs_skype_token("us-prod.asyncgw.teams.microsoft.com", &cred));
-        assert!(media_needs_skype_token("asyncgw.teams.microsoft.com", &cred));
-        assert!(!media_needs_skype_token("asyncgw.teams.microsoft.com.evil.example.com", &cred));
-        assert!(!media_needs_skype_token("statics.teams.cdn.office.net", &cred));
-        assert!(!media_needs_skype_token("evil.example.com", &cred));
-        assert!(!media_needs_skype_token("asm.skype.com.evil.example.com", &cred));
+        assert_eq!(media_access("https://eu-api.asm.skype.com/v1/objects/1/views/imgpsh_fullsize").unwrap(), MediaAccess::Skype);
+        assert_eq!(media_access("https://us-api.asm.skype.com/v1/objects/1/views/imgpsh_fullsize").unwrap(), MediaAccess::Skype);
+        assert_eq!(media_access("https://us-prod.asyncgw.teams.microsoft.com/v1/objects/1/views/imgpsh_fullsize").unwrap(), MediaAccess::Skype);
+        assert_eq!(media_access("https://asyncgw.teams.microsoft.com/v1/objects/1/views/imgpsh_fullsize").unwrap(), MediaAccess::Skype);
+        assert!(media_access("https://asyncgw.teams.microsoft.com.evil.example.com/a.png").is_err());
+        assert_eq!(media_access("https://statics.teams.cdn.office.net/a.png").unwrap(), MediaAccess::Public);
+        assert!(media_access("https://evil.example.com/a.png").is_err());
+        assert!(media_access("https://asm.skype.com.evil.example.com/a.png").is_err());
         assert!(media_is_plain_cdn("statics.teams.cdn.office.net"));
         assert!(media_is_plain_cdn("media2.giphy.com"));
         assert!(!media_is_plain_cdn("giphy.com.evil.example.com"));
         assert!(!media_is_plain_cdn("teams.cdn.office.net.evil.example.com"));
         assert!(!media_is_plain_cdn("asyncgw.teams.microsoft.com"));
+
+        let public = fetch_image_with("https://media2.giphy.com/media/abc/giphy.gif", None, |url, authorization| {
+            assert!(authorization.is_none());
+            assert!(url.ends_with("/media/abc/giphy.gif"));
+            Ok(b"gif".to_vec())
+        });
+        assert_eq!(public.unwrap(), b"gif");
+
+        let protected = fetch_image_with("https://us-prod.asyncgw.teams.microsoft.com/v1/objects/1/views/imgpsh_fullsize", Some(&cred), |url, authorization| {
+            assert!(url.ends_with("/views/imgpsh_fullsize"));
+            assert_eq!(authorization, Some("skype_token t"));
+            Ok(b"png".to_vec())
+        });
+        assert_eq!(protected.unwrap(), b"png");
+
+        assert_eq!(fetch_image_with("https://us-prod.asyncgw.teams.microsoft.com/a.png", None, |_, _| Ok(Vec::new())).unwrap_err(), "no media credential");
+        assert_eq!(fetch_image_with("https://evil.example.com/a.png", None, |_, _| Ok(Vec::new())).unwrap_err(), "media host not allowed");
     }
 
     #[test]
