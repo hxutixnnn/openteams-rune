@@ -130,6 +130,7 @@ pub struct TeamsSlot {
     pub active_draft_session: Option<String>,
     pub typing_cleared: std::collections::HashSet<String>,
     pub compact_density: bool,
+    pub copied_message: Option<String>,
 }
 
 pub struct ImageFetchState {
@@ -721,6 +722,41 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
                 .child(text(label).font(CAPTION).color(p.muted))
         })
     };
+    let is_copied = !is_deleted && s.kernel.slots.get(&TEAMS).copied_message.as_deref() == Some(id);
+    let copied_tag = is_copied.then(|| {
+        row()
+            .key(format!("teams-copied-badge-{id}"))
+            .px(6.0)
+            .py(1.0)
+            .radius(999.0)
+            .fill(p.info.alpha(0.16))
+            .child(text("Copied").font(CAPTION).color(p.info))
+    });
+    let copy_button = if is_deleted {
+        None
+    } else {
+        let copy_text = edited_body
+            .clone()
+            .unwrap_or_else(|| meta["preview"].as_str().unwrap_or("").to_string());
+        let id_owned = id.to_string();
+        Some(
+            row()
+                .key(format!("teams-copy-{id}"))
+                .role("button")
+                .label("Copy")
+                .px(6.0)
+                .py(2.0)
+                .radius(4.0)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    tx.copy(copy_text.clone());
+                    let slot = s.kernel.slots.get_mut(&TEAMS);
+                    slot.copied_message = Some(id_owned.clone());
+                    slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                    tx.instant();
+                })
+                .child(text("Copy").font(CAPTION).color(p.muted)),
+        )
+    };
     let compact = is_compact_density(s);
     let divider = date_divider(p, id, meta);
     let Some(source) = incoming else {
@@ -797,7 +833,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
         let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
         let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
-        let top = row().center_y().gap(if compact { 5.0 } else { 8.0 }).children(edit_btn).children(delete_btn).children(pin_button).children(reply_button).children(pinned_tag).children(highlight_tag).children(edited_tag).children(stamp);
+        let top = row().center_y().gap(if compact { 5.0 } else { 8.0 }).children(edit_btn).children(delete_btn).children(copy_button).children(pin_button).children(reply_button).children(copied_tag).children(pinned_tag).children(highlight_tag).children(edited_tag).children(stamp);
         let out_fill = if highlighted { p.info.alpha(0.14) } else { fill };
         let bubble_body = match edited_body {
             Some(new_text) => col()
@@ -835,8 +871,10 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .child(text(initials).font(if compact { CAPTION } else { BODY_MED }).color(p.info));
     let header = row().key("teams-sender").center_y().gap(if compact { 5.0 } else { 8.0 })
         .child(text(sender.to_owned()).font(BODY_MED).color(p.text).shrink().truncate()).children(stamp)
+        .children(copied_tag)
         .children(pinned_tag)
         .children(highlight_tag)
+        .children(copy_button)
         .children(pin_button)
         .children(reply_button)
         .children(session_view::timeline::default_user_menu(s, p, id, source));
