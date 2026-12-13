@@ -627,6 +627,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         )
     };
     let reactions_row = if is_deleted { None } else { reaction_strip(s, p, id, meta) };
+    let cards_row = if is_deleted { None } else { attachment_and_link_cards(p, id, meta) };
     let Some(source) = incoming else {
         let fill = opencode_ui::palette::flat(p.info.alpha(if p.dark { 0.18 } else { 0.10 }), p.layer1);
         if is_deleted {
@@ -713,7 +714,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
                 .child(text(new_text).font(BODY).color(p.text)),
             None => body.fill(out_fill),
         };
-        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(bubble_body).children(reactions_row);
+        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(bubble_body).children(cards_row).children(reactions_row);
     };
     let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
     let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
@@ -727,8 +728,130 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .children(reply_button)
         .children(session_view::timeline::default_user_menu(s, p, id, source));
     let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(5.0).px(12.0).py(9.0)
-        .corners([3.0, 12.0, 12.0, 12.0]).fill(if highlighted { p.info.alpha(0.14) } else { p.layer1 }).child(header).child(body).children(reactions_row);
+        .corners([3.0, 12.0, 12.0, 12.0]).fill(if highlighted { p.info.alpha(0.14) } else { p.layer1 }).child(header).child(body).children(cards_row).children(reactions_row);
     row().w_full().child(row().w_frac(0.86).gap(9.0).child(avatar).child(bubble))
+}
+
+fn url_host(url: &str) -> String {
+    let trimmed = url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let host = without_scheme.split('/').next().unwrap_or("").split(':').next().unwrap_or("");
+    host.strip_prefix("www.").unwrap_or(host).to_string()
+}
+
+fn file_badge(name: &str, kind: &str) -> String {
+    if let Some((_, ext)) = name.rsplit_once('.') {
+        let clean: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(5).collect();
+        if !clean.is_empty() {
+            return clean.to_ascii_uppercase();
+        }
+    }
+    let clean_kind: String = kind.chars().filter(|c| c.is_ascii_alphanumeric()).take(5).collect();
+    if !clean_kind.is_empty() {
+        return clean_kind.to_ascii_uppercase();
+    }
+    "FILE".to_string()
+}
+
+fn attachment_and_link_cards(p: &Pal, id: &str, meta: &serde_json::Value) -> Option<El> {
+    let mut cards: Vec<El> = Vec::new();
+    if let Some(attachments) = meta["attachments"].as_array() {
+        for (idx, att) in attachments.iter().enumerate() {
+            let name = att["name"].as_str().filter(|s| !s.is_empty()).unwrap_or("Shared file").to_string();
+            let badge = att["ext"].as_str().filter(|s| !s.is_empty()).unwrap_or("FILE").to_string();
+            let host = att["host"].as_str().unwrap_or("");
+            let size = att["size"].as_str().unwrap_or("");
+            let subtitle = match (host.is_empty(), size.is_empty()) {
+                (false, false) => format!("{host} · {size}"),
+                (false, true) => host.to_string(),
+                (true, false) => size.to_string(),
+                (true, true) => "Shared file".to_string(),
+            };
+            let target_id = id.to_string();
+            cards.push(
+                row()
+                    .key(format!("teams-attachment-{id}-{idx}"))
+                    .role("button")
+                    .label(format!("Inspect attachment {name}"))
+                    .center_y()
+                    .gap(8.0)
+                    .px(10.0)
+                    .py(7.0)
+                    .radius(8.0)
+                    .fill(p.bg_base)
+                    .hover(p.hover)
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        let slot = s.kernel.slots.get_mut(&TEAMS);
+                        slot.inspector_visible = Some(true);
+                        slot.inspector_tab = "shared".to_string();
+                        slot.highlighted_message = Some(target_id.clone());
+                        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                        tx.instant();
+                    })
+                    .child(
+                        row()
+                            .key(format!("teams-attachment-badge-{id}-{idx}"))
+                            .px(6.0)
+                            .py(3.0)
+                            .radius(4.0)
+                            .fill(p.info.alpha(0.16))
+                            .child(text(badge).font(CAPTION).color(p.info)),
+                    )
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .gap(2.0)
+                            .child(text(name).font(BODY_MED).color(p.text).truncate())
+                            .child(text(subtitle).font(CAPTION).color(p.muted).truncate()),
+                    ),
+            );
+        }
+    }
+    if let Some(links) = meta["links"].as_array() {
+        for (idx, link) in links.iter().enumerate() {
+            let title = link["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Link").to_string();
+            let host = link["host"].as_str().filter(|s| !s.is_empty()).unwrap_or("web").to_string();
+            let target_id = id.to_string();
+            cards.push(
+                row()
+                    .key(format!("teams-link-card-{id}-{idx}"))
+                    .role("button")
+                    .label(format!("Inspect link {title}"))
+                    .center_y()
+                    .gap(8.0)
+                    .px(10.0)
+                    .py(7.0)
+                    .radius(8.0)
+                    .fill(p.bg_base)
+                    .hover(p.hover)
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        let slot = s.kernel.slots.get_mut(&TEAMS);
+                        slot.inspector_visible = Some(true);
+                        slot.inspector_tab = "shared".to_string();
+                        slot.highlighted_message = Some(target_id.clone());
+                        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                        tx.instant();
+                    })
+                    .child(el().w(3.0).h(28.0).radius(2.0).fill(p.info))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .gap(2.0)
+                            .child(text(title).font(BODY_MED).color(p.text).truncate())
+                            .child(text(host).font(CAPTION).color(p.muted).truncate()),
+                    ),
+            );
+        }
+    }
+    if cards.is_empty() {
+        return None;
+    }
+    Some(col().key(format!("teams-cards-{id}")).gap(6.0).pt(4.0).children(cards))
 }
 
 fn fixture_json(
@@ -789,6 +912,7 @@ fn fixture_json(
         let mut people: Vec<String> = Vec::new();
         let mut people_ids: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
         let mut search_msgs: Vec<serde_json::Value> = Vec::new();
+        let mut shared_items: Vec<serde_json::Value> = Vec::new();
         for member in &chat.members {
             if !member.name.is_empty() && !people.contains(&member.name) {
                 people.push(member.name.clone());
@@ -857,6 +981,58 @@ fn fixture_json(
                 }
                 let preview: String = teams_core::html::one_line(&text).chars().take(120).collect();
                 let reactions_meta: Vec<serde_json::Value> = first.reactions.iter().map(|r| serde_json::json!({"key": r.key, "count": r.count})).collect();
+                let mut attachments_meta: Vec<serde_json::Value> = Vec::new();
+                for att in group.iter().flat_map(|m| m.attachments.iter()) {
+                    if att.name.is_empty() && att.url.is_empty() {
+                        continue;
+                    }
+                    let name = if att.name.is_empty() { "Shared file".to_string() } else { att.name.clone() };
+                    let ext = file_badge(&name, &att.kind);
+                    let host = url_host(&att.url);
+                    attachments_meta.push(serde_json::json!({
+                        "name": name,
+                        "url": att.url,
+                        "size": att.size,
+                        "ext": ext,
+                        "host": host
+                    }));
+                    shared_items.push(serde_json::json!({
+                        "kind": "file",
+                        "title": name,
+                        "url": att.url,
+                        "ext": ext,
+                        "host": host,
+                        "size": att.size,
+                        "by": first.sender_name,
+                        "messageId": mid
+                    }));
+                }
+                let mut links_meta: Vec<serde_json::Value> = Vec::new();
+                for link in group.iter().flat_map(|m| m.links.iter()) {
+                    if link.url.is_empty() {
+                        continue;
+                    }
+                    let host = url_host(&link.url);
+                    let title = if link.text.trim().is_empty() {
+                        if host.is_empty() { link.url.clone() } else { host.clone() }
+                    } else {
+                        link.text.trim().to_string()
+                    };
+                    links_meta.push(serde_json::json!({
+                        "title": title,
+                        "url": link.url,
+                        "host": host
+                    }));
+                    shared_items.push(serde_json::json!({
+                        "kind": "link",
+                        "title": title,
+                        "url": link.url,
+                        "ext": "LINK",
+                        "host": host,
+                        "by": first.sender_name,
+                        "messageId": mid
+                    }));
+                }
                 headers.insert(mid.clone(), serde_json::json!({
                     "sender": first.sender_name,
                     "senderId": first.sender_id,
@@ -866,7 +1042,9 @@ fn fixture_json(
                     "at": first_ms,
                     "newDay": new_day,
                     "emoji": emoji,
-                    "reactions": reactions_meta
+                    "reactions": reactions_meta,
+                    "attachments": attachments_meta,
+                    "links": links_meta
                 }));
                 if first_mine {
                     items.push(serde_json::json!({
@@ -940,7 +1118,7 @@ fn fixture_json(
                 "people": people,
                 "peopleIds": people_ids,
                 "messages": search_msgs,
-                "shared": [],
+                "shared": shared_items,
                 "unread": chat.unread || unread_count > 0,
                 "unreadCount": unread_count
             }),
@@ -2335,40 +2513,87 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
             .shared_lines
             .get(session_id)
             .cloned();
-        let lines: Vec<String> = match from_slot {
-            Some(lines) => lines,
-            None => ext["shared"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|item| {
-                    let title = item["title"].as_str().unwrap_or("");
-                    if title.is_empty() {
-                        return None;
-                    }
-                    let by = item["by"].as_str().unwrap_or("");
-                    let kind = item["kind"].as_str().unwrap_or("file");
-                    if by.is_empty() {
-                        Some(format!("{kind} - {title}"))
-                    } else {
-                        Some(format!("{kind} - {title} ({by})"))
-                    }
-                })
-                .collect(),
-        };
+        let shared_rows: Vec<(String, String, String, Option<String>)> = ext["shared"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let title = item["title"].as_str().unwrap_or("").trim().to_string();
+                if title.is_empty() {
+                    return None;
+                }
+                let badge = item["ext"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| item["kind"].as_str().unwrap_or("FILE").to_ascii_uppercase());
+                let by = item["by"].as_str().unwrap_or("");
+                let host = item["host"].as_str().unwrap_or("");
+                let sub = match (by.is_empty(), host.is_empty()) {
+                    (false, false) => format!("{by} · {host}"),
+                    (false, true) => by.to_string(),
+                    (true, false) => host.to_string(),
+                    (true, true) => String::new(),
+                };
+                let mid = item["messageId"].as_str().filter(|s| !s.is_empty()).map(str::to_string);
+                Some((badge, title, sub, mid))
+            })
+            .collect();
         content.push(
-            text("Shared in this chat")
+            text(format!("Shared in this chat ({})", shared_rows.len()))
                 .font(CAPTION)
                 .color(p.faint)
                 .px(10.0)
                 .pt(10.0)
                 .pb(2.0),
         );
-        if lines.is_empty() {
+        if !shared_rows.is_empty() {
+            for (idx, (badge, title, sub, mid)) in shared_rows.into_iter().enumerate() {
+                let target_mid = mid.clone();
+                let mut item_row = row()
+                    .key(format!("teams-shared-{idx}"))
+                    .role("button")
+                    .label(format!("Jump to shared {title}"))
+                    .w_full()
+                    .min_h(36.0)
+                    .px(10.0)
+                    .py(6.0)
+                    .gap(8.0)
+                    .radius(4.0)
+                    .hover(p.hover)
+                    .center_y()
+                    .child(
+                        row()
+                            .px(6.0)
+                            .py(2.0)
+                            .radius(4.0)
+                            .fill(p.info.alpha(0.16))
+                            .child(text(badge).font(CAPTION).color(p.info)),
+                    )
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .shrink()
+                            .gap(2.0)
+                            .child(text(title).font(BODY).color(p.text).truncate())
+                            .children((!sub.is_empty()).then(|| text(sub).font(CAPTION).color(p.muted).truncate())),
+                    );
+                if let Some(m) = target_mid {
+                    item_row = item_row.on_press(move |s: &mut App, tx: &mut Tx| {
+                        let slot = s.kernel.slots.get_mut(&TEAMS);
+                        slot.highlighted_message = Some(m.clone());
+                        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                        tx.instant();
+                    });
+                }
+                content.push(item_row);
+            }
+        } else if let Some(lines) = from_slot.filter(|l| !l.is_empty()) {
+            for (idx, line) in lines.iter().enumerate() {
+                content.push(line_row(p, &format!("teams-shared-{idx}"), line));
+            }
+        } else {
             content.push(line_row(p, "teams-shared-empty", "No shared items yet"));
-        }
-        for (idx, line) in lines.iter().enumerate() {
-            content.push(line_row(p, &format!("teams-shared-{idx}"), line));
         }
     } else {
         content.push(
