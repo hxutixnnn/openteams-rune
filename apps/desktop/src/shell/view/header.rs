@@ -272,6 +272,12 @@ fn header_in_with_toggle(
         .children(scope.is_empty().then(|| el().key(ANCHOR).size(0.0, 28.0).pin(None, Some(10.0), Some(inset_end), None)));
     // Mounted as a pinned top overlay sibling of `timeline-area` (while `header-sticky-spacer`
     // holds `.sticky_top(0.0)` inside the scroll view for `below_sticky` fade and 48 pt clearance).
+    let pinned = crate::teams::enabled()
+        .then(|| info.and_then(|i| crate::teams::pinned_banner(s, p, &i.id)))
+        .flatten();
+    if let Some(banner) = pinned {
+        return col().w_full().child(bar).child(banner);
+    }
     bar
 }
 

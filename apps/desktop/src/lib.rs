@@ -317,6 +317,10 @@ mod teams {
         false
     }
 
+    pub fn pinned_banner(_s: &App, _p: &Pal, _session_id: &str) -> Option<El> {
+        None
+    }
+
     pub fn sign_out(_s: &mut App) {}
 
     pub fn force_signin_sheet(_s: &mut App) {}

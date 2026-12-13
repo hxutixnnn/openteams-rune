@@ -123,6 +123,7 @@ pub struct TeamsSlot {
     pub unread_only: bool,
     pub unread_version: u64,
     pub inspector_visible: Option<bool>,
+    pub pinned_overrides: HashMap<String, bool>,
 }
 
 pub struct ImageFetchState {
@@ -628,6 +629,44 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     };
     let reactions_row = if is_deleted { None } else { reaction_strip(s, p, id, meta) };
     let cards_row = if is_deleted { None } else { attachment_and_link_cards(p, id, meta) };
+    let is_pinned = !is_deleted && is_message_pinned(s, meta);
+    let pinned_tag = is_pinned.then(|| text("Pinned").key(format!("teams-pinned-badge-{id}")).font(CAPTION).color(p.info));
+    let pin_button = if is_deleted {
+        None
+    } else {
+        msg_id_str.map(|mid| {
+            let mid_owned = mid.to_string();
+            let next_pinned = !is_pinned;
+            let label = if is_pinned { "Unpin" } else { "Pin" };
+            row()
+                .key(format!("teams-pin-{id}"))
+                .role("button")
+                .label(label)
+                .px(6.0)
+                .py(2.0)
+                .radius(4.0)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    let sid = match &*s.route {
+                        crate::Route::Session { id, .. } => id.clone(),
+                        _ => return,
+                    };
+                    let (session, chat_id) = {
+                        let slot = s.kernel.slots.get_mut(&TEAMS);
+                        slot.pinned_overrides.insert(mid_owned.clone(), next_pinned);
+                        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                        (slot.session.clone(), slot.chat_by_session.get(&sid).cloned())
+                    };
+                    if let (Some(session), Some(chat_id)) = (session, chat_id) {
+                        let m = mid_owned.clone();
+                        std::thread::spawn(move || {
+                            let _ = teams_core::client::set_pinned(&session, &chat_id, &m, next_pinned);
+                        });
+                    }
+                    tx.instant();
+                })
+                .child(text(label).font(CAPTION).color(p.muted))
+        })
+    };
     let Some(source) = incoming else {
         let fill = opencode_ui::palette::flat(p.info.alpha(if p.dark { 0.18 } else { 0.10 }), p.layer1);
         if is_deleted {
@@ -702,7 +741,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
         let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
         let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
-        let top = row().center_y().gap(8.0).children(edit_btn).children(delete_btn).children(reply_button).children(highlight_tag).children(edited_tag).children(stamp);
+        let top = row().center_y().gap(8.0).children(edit_btn).children(delete_btn).children(pin_button).children(reply_button).children(pinned_tag).children(highlight_tag).children(edited_tag).children(stamp);
         let out_fill = if highlighted { p.info.alpha(0.14) } else { fill };
         let bubble_body = match edited_body {
             Some(new_text) => col()
@@ -724,7 +763,9 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .child(text(initials).font(BODY_MED).color(p.info));
     let header = row().key("teams-sender").center_y().gap(8.0)
         .child(text(sender.to_owned()).font(BODY_MED).color(p.text).shrink().truncate()).children(stamp)
+        .children(pinned_tag)
         .children(highlight_tag)
+        .children(pin_button)
         .children(reply_button)
         .children(session_view::timeline::default_user_menu(s, p, id, source));
     let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(5.0).px(12.0).py(9.0)
@@ -1044,7 +1085,8 @@ fn fixture_json(
                     "emoji": emoji,
                     "reactions": reactions_meta,
                     "attachments": attachments_meta,
-                    "links": links_meta
+                    "links": links_meta,
+                    "pinned": first.pinned
                 }));
                 if first_mine {
                     items.push(serde_json::json!({
@@ -1747,6 +1789,82 @@ pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
         );
     }
     bar
+}
+
+fn is_message_pinned(s: &App, meta: &serde_json::Value) -> bool {
+    let slot = s.kernel.slots.get(&TEAMS);
+    if let Some(mid) = meta["messageId"].as_str().filter(|m| !m.is_empty()) {
+        if let Some(&override_val) = slot.pinned_overrides.get(mid) {
+            return override_val;
+        }
+    }
+    meta["pinned"].as_bool().unwrap_or(false)
+}
+
+pub fn pinned_banner(s: &App, p: &Pal, session_id: &str) -> Option<El> {
+    if !enabled() {
+        return None;
+    }
+    let slot = s.kernel.slots.get(&TEAMS);
+    let transcript = s.transcripts.get(session_id)?;
+    let mut pinned_list: Vec<(String, String, String)> = Vec::new();
+    for item in &transcript.messages {
+        let row_id = match item {
+            opencode_kit::model::Message::User { id, .. } => id.as_str(),
+            opencode_kit::model::Message::Assistant(a) => a.id.as_str(),
+            _ => continue,
+        };
+        let meta = &s.fixture_run.fixture["teams"]["messages"][row_id];
+        if !meta.is_object() {
+            continue;
+        }
+        if let Some(mid) = meta["messageId"].as_str().filter(|m| !m.is_empty()) {
+            if slot.deleted_ids.contains(mid) {
+                continue;
+            }
+        }
+        if !is_message_pinned(s, meta) {
+            continue;
+        }
+        let sender = meta["sender"].as_str().filter(|v| !v.is_empty()).unwrap_or("Message").to_string();
+        let preview = meta["preview"].as_str().unwrap_or("").to_string();
+        pinned_list.push((row_id.to_string(), sender, preview));
+    }
+    let count = pinned_list.len();
+    let (latest_row_id, sender, preview) = pinned_list.pop()?;
+    let label = if preview.is_empty() {
+        format!("Pinned ({count}) · {sender}")
+    } else {
+        format!("Pinned ({count}) · {sender}: {preview}")
+    };
+    Some(
+        row()
+            .key("teams-pinned-banner")
+            .role("button")
+            .label("Jump to pinned message")
+            .w_full()
+            .px(12.0)
+            .py(6.0)
+            .gap(8.0)
+            .center_y()
+            .fill(p.layer1)
+            .hover(p.hover)
+            .on_press(move |s: &mut App, tx: &mut Tx| {
+                let slot = s.kernel.slots.get_mut(&TEAMS);
+                slot.highlighted_message = Some(latest_row_id.clone());
+                slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                tx.instant();
+            })
+            .child(
+                row()
+                    .px(6.0)
+                    .py(2.0)
+                    .radius(4.0)
+                    .fill(p.info.alpha(0.16))
+                    .child(text("Pinned").font(CAPTION).color(p.info)),
+            )
+            .child(text(label).font(CAPTION).color(p.text).grow(1.0).shrink().truncate()),
+    )
 }
 
 pub fn header_unread_button(s: &App, p: &Pal, session_id: &str) -> El {

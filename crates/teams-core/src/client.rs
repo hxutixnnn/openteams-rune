@@ -1518,6 +1518,18 @@ pub fn delete_message(session: &Session, chat_id: &str, message_id: &str) -> Res
     Ok(())
 }
 
+pub fn set_pinned(_session: &Session, chat_id: &str, message_id: &str, pinned: bool) -> Result<(), String> {
+    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        let kind = if pinned { "pin" } else { "unpin" };
+        let line = serde_json::json!({"type": kind, "chat": chat_id, "messageId": message_id});
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
