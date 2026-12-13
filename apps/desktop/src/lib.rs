@@ -275,6 +275,10 @@ mod teams {
         false
     }
 
+    pub fn reaction_version(_s: &App) -> u64 {
+        0
+    }
+
     pub fn reply_banner(_s: &App, _p: &opencode_ui::palette::Pal) -> Option<El> {
         None
     }

@@ -284,7 +284,11 @@ impl session_view::TimelineHost for App {
         rune::Tracked::untracked(&self.transcripts).get(session)
     }
     fn transcript_version(&self, session: &str) -> Option<u64> {
-        Some(self.own_transcript_version(session))
+        let base = self.own_transcript_version(session);
+        if crate::teams::enabled() {
+            return Some(base.wrapping_add(crate::teams::reaction_version(self)));
+        }
+        Some(base)
     }
     fn transcript_changed_from(&self, session: &str, since: u64) -> Option<usize> {
         App::transcript_changed_from(self, session, since)
@@ -586,7 +590,11 @@ impl session_view::TimelineHost for App {
         crate::keys::timeline_key(self, ev, tx)
     }
     fn find_row_version(&self, row_key: &str) -> u64 {
-        self.kernel.slots.get(&crate::find::FIND).row_version(row_key)
+        let base = self.kernel.slots.get(&crate::find::FIND).row_version(row_key);
+        if crate::teams::enabled() {
+            return base.wrapping_add(crate::teams::reaction_version(self));
+        }
+        base
     }
     fn find_text_highlights(&self, p: &palette::Pal, row_key: &str) -> Vec<rune::TextHighlight> {
         self.kernel.slots.get(&crate::find::FIND).text_highlights(p, row_key)

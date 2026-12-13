@@ -110,6 +110,8 @@ pub struct TeamsSlot {
     pub image_fetch_installed: bool,
     pub emoji_page: (String, usize),
     pub reply_to: Option<(String, teams_core::client::ReplyQuote)>,
+    pub local_reactions: HashMap<(String, String), bool>,
+    pub reaction_version: u64,
 }
 
 pub struct ImageFetchState {
@@ -468,6 +470,107 @@ fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>) -> String
     md.trim().to_string()
 }
 
+const QUICK_REACTIONS: &[(&str, &str)] = &[
+    ("like", "👍"),
+    ("heart", "❤️"),
+    ("laugh", "😂"),
+    ("surprised", "😮"),
+    ("sad", "😢"),
+    ("angry", "😡"),
+];
+
+fn toggle_reaction(s: &mut App, msg_id: &str, key: &str) {
+    let active_sid = match &*s.route {
+        crate::Route::Session { id, .. } => id.clone(),
+        _ => return,
+    };
+    let (session, chat_id, added) = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        let entry = slot.local_reactions.entry((msg_id.to_string(), key.to_string())).or_insert(false);
+        *entry = !*entry;
+        let added = *entry;
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+        (slot.session.clone(), slot.chat_by_session.get(&active_sid).cloned(), added)
+    };
+    let (Some(session), Some(chat_id)) = (session, chat_id) else {
+        return;
+    };
+    let msg_id = msg_id.to_string();
+    let key = key.to_string();
+    std::thread::spawn(move || {
+        if added {
+            let _ = teams_core::client::set_reaction(&session, &chat_id, &msg_id, &key);
+        } else {
+            let _ = teams_core::client::remove_reaction(&session, &chat_id, &msg_id, &key);
+        }
+    });
+}
+
+fn reaction_strip(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Option<El> {
+    let msg_id = meta["messageId"].as_str().filter(|m| !m.is_empty())?;
+    let local = &s.kernel.slots.get(&TEAMS).local_reactions;
+    let mut counts: Vec<(String, usize, bool)> = Vec::new();
+    if let Some(arr) = meta["reactions"].as_array() {
+        for item in arr {
+            let Some(k) = item["key"].as_str() else { continue };
+            let base = item["count"].as_u64().unwrap_or(0) as usize;
+            let active = local.get(&(msg_id.to_string(), k.to_string())).copied().unwrap_or(false);
+            let total = if active { base + 1 } else { base };
+            if total > 0 {
+                counts.push((k.to_string(), total, active));
+            }
+        }
+    }
+    for ((m, k), &active) in local {
+        if m == msg_id && active && !counts.iter().any(|(ek, _, _)| ek == k) {
+            counts.push((k.clone(), 1, true));
+        }
+    }
+    let mut strip = row().key(format!("teams-reactions-{id}")).center_y().gap(4.0).wrap();
+    for (rkey, count, active) in counts {
+        let mid_owned = msg_id.to_string();
+        let rk_owned = rkey.clone();
+        let glyph = reaction_glyph(&rkey);
+        let fill = if active { p.info.alpha(0.22) } else { p.layer2 };
+        strip = strip.child(
+            row()
+                .key(format!("teams-pill-{id}-{rkey}"))
+                .role("button")
+                .label(format!("Toggle {rkey} reaction ({count})"))
+                .center_y()
+                .gap(4.0)
+                .px(7.0)
+                .py(2.0)
+                .radius(10.0)
+                .fill(fill)
+                .on_press(move |s: &mut App, _tx: &mut Tx| {
+                    toggle_reaction(s, &mid_owned, &rk_owned);
+                })
+                .child(text(format!("{glyph} {count}")).font(CAPTION).color(p.text)),
+        );
+    }
+    for &(rkey, glyph) in QUICK_REACTIONS {
+        let mid_owned = msg_id.to_string();
+        let rk_owned = rkey.to_string();
+        let active = local.get(&(msg_id.to_string(), rkey.to_string())).copied().unwrap_or(false);
+        strip = strip.child(
+            row()
+                .key(format!("teams-react-{id}-{rkey}"))
+                .role("button")
+                .label(format!("React {rkey}"))
+                .px(5.0)
+                .py(2.0)
+                .radius(8.0)
+                .fill(if active { p.info.alpha(0.18) } else { p.layer1 })
+                .on_press(move |s: &mut App, _tx: &mut Tx| {
+                    toggle_reaction(s, &mid_owned, &rk_owned);
+                })
+                .child(text(glyph).font(CAPTION).color(p.muted)),
+        );
+    }
+    Some(strip)
+}
+
 pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>, body: El) -> El {
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
     if !meta.is_object() {
@@ -504,10 +607,11 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
             })
             .child(text("Reply").font(CAPTION).color(p.muted))
     });
+    let reactions_row = reaction_strip(s, p, id, meta);
     let Some(source) = incoming else {
         let fill = opencode_ui::palette::flat(p.info.alpha(if p.dark { 0.18 } else { 0.10 }), p.layer1);
         let top = row().center_y().gap(8.0).children(reply_button).children(stamp);
-        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(body.fill(fill));
+        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(body.fill(fill)).children(reactions_row);
     };
     let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
     let initials = sender.split_whitespace().filter_map(|word| word.chars().next()).take(2).flat_map(char::to_uppercase).collect::<String>();
@@ -518,7 +622,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .children(reply_button)
         .children(session_view::timeline::default_user_menu(s, p, id, source));
     let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(5.0).px(12.0).py(9.0)
-        .corners([3.0, 12.0, 12.0, 12.0]).fill(p.layer1).child(header).child(body);
+        .corners([3.0, 12.0, 12.0, 12.0]).fill(p.layer1).child(header).child(body).children(reactions_row);
     row().w_full().child(row().w_frac(0.86).gap(9.0).child(avatar).child(bubble))
 }
 
@@ -642,6 +746,7 @@ fn fixture_json(
                     }
                 }
                 let preview: String = teams_core::html::one_line(&text).chars().take(120).collect();
+                let reactions_meta: Vec<serde_json::Value> = first.reactions.iter().map(|r| serde_json::json!({"key": r.key, "count": r.count})).collect();
                 headers.insert(mid.clone(), serde_json::json!({
                     "sender": first.sender_name,
                     "senderId": first.sender_id,
@@ -649,7 +754,8 @@ fn fixture_json(
                     "preview": preview,
                     "at": first_ms,
                     "newDay": new_day,
-                    "emoji": emoji
+                    "emoji": emoji,
+                    "reactions": reactions_meta
                 }));
                 if first_mine {
                     items.push(serde_json::json!({
@@ -1224,6 +1330,10 @@ fn poll_chat(s: &mut App) -> bool {
         }
     }
     changed || switched
+}
+
+pub fn reaction_version(s: &App) -> u64 {
+    s.kernel.slots.get(&TEAMS).reaction_version
 }
 
 pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {

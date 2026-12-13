@@ -1365,6 +1365,14 @@ pub fn set_reaction(session: &Session, chat_id: &str, message_id: &str, key: &st
     if key.is_empty() || key.len() > 128 || key.bytes().any(|b| b < 0x20) {
         return Err("invalid reaction".to_string());
     }
+    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        let line = serde_json::json!({"type": "reaction", "action": "add", "chat": chat_id, "messageId": message_id, "key": key});
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+        return Ok(());
+    }
     let body = serde_json::json!({"emotions": {"key": key, "value": now_ms()}});
     messaging_perform(
         session,
@@ -1373,6 +1381,29 @@ pub fn set_reaction(session: &Session, chat_id: &str, message_id: &str, key: &st
         "PUT",
         Some("name=emotions&replace=true"),
         Some(body),
+    )?;
+    Ok(())
+}
+
+pub fn remove_reaction(session: &Session, chat_id: &str, message_id: &str, key: &str) -> Result<(), String> {
+    if key.is_empty() || key.len() > 128 || key.bytes().any(|b| b < 0x20) {
+        return Err("invalid reaction".to_string());
+    }
+    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        let line = serde_json::json!({"type": "reaction", "action": "remove", "chat": chat_id, "messageId": message_id, "key": key});
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+        return Ok(());
+    }
+    messaging_perform(
+        session,
+        chat_id,
+        &format!("/messages/{}/properties", esc(message_id)),
+        "DELETE",
+        Some(&format!("name=emotions&key={}", esc(key))),
+        None,
     )?;
     Ok(())
 }
