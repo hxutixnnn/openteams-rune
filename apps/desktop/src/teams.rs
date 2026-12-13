@@ -115,6 +115,8 @@ pub struct TeamsSlot {
     pub editing: Option<(String, String, String, String)>,
     pub edited_text: HashMap<String, String>,
     pub deleted_ids: std::collections::HashSet<String>,
+    pub mention_index: usize,
+    pub mention_dismissed: Option<usize>,
 }
 
 pub struct ImageFetchState {
@@ -773,9 +775,13 @@ fn fixture_json(
             "location": {"directory": format!("/teams/{}", slug(&pname))}
         }));
         let mut people: Vec<String> = Vec::new();
+        let mut people_ids: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
         for member in &chat.members {
             if !member.name.is_empty() && !people.contains(&member.name) {
                 people.push(member.name.clone());
+            }
+            if !member.name.is_empty() && !member.id.is_empty() {
+                people_ids.entry(member.name.clone()).or_insert_with(|| serde_json::Value::String(member.id.clone()));
             }
         }
         let raw = messages.get(&chat.id);
@@ -897,7 +903,7 @@ fn fixture_json(
         out_messages.insert(sid.clone(), serde_json::Value::Array(items));
         teams_ext.insert(
             sid.clone(),
-            serde_json::json!({"people": people, "shared": []}),
+            serde_json::json!({"people": people, "peopleIds": people_ids, "shared": []}),
         );
     }
     let open = sessions.first().and_then(|s| s["id"].as_str().map(str::to_string));
@@ -1428,11 +1434,178 @@ pub fn reaction_version(s: &App) -> u64 {
     s.kernel.slots.get(&TEAMS).reaction_version
 }
 
-pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
-    let active = match &*s.route {
-        crate::Route::Session { id, .. } => id.as_str(),
-        _ => return None,
+fn active_session_id(s: &App) -> Option<&str> {
+    match &*s.route {
+        crate::Route::Session { id, .. } => Some(id.as_str()),
+        _ => None,
+    }
+}
+
+fn mention_query(s: &App) -> Option<(usize, &str)> {
+    let (start, end) = s.composer.range();
+    if start != end || s.composer.is_composing() {
+        return None;
+    }
+    let before = s.composer.text.get(..end)?;
+    if before.matches('`').count() % 2 != 0 {
+        return None;
+    }
+    let at = before.rfind('@')?;
+    if at > 0 && !before[..at].chars().next_back().is_some_and(char::is_whitespace) {
+        return None;
+    }
+    let query = &before[at + 1..];
+    if query.contains('\n') || query.contains('`') {
+        return None;
+    }
+    Some((at, query))
+}
+
+fn session_people(s: &App, session_id: &str) -> Vec<(String, String)> {
+    let ext = &s.fixture_run.fixture["teams"]["chats"][session_id];
+    let ids = ext["peopleIds"].as_object();
+    ext["people"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            let mri = ids
+                .and_then(|map| map.get(name))
+                .and_then(|v| v.as_str())
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("8:orgid:{}", slug(name)));
+            (name.to_string(), mri)
+        })
+        .collect()
+}
+
+fn mention_candidates(s: &App, query: &str) -> Vec<(String, String)> {
+    let Some(sid) = active_session_id(s) else {
+        return Vec::new();
     };
+    let needle = query.to_ascii_lowercase();
+    session_people(s, sid)
+        .into_iter()
+        .filter(|(name, _)| needle.is_empty() || name.to_ascii_lowercase().contains(&needle))
+        .take(6)
+        .collect()
+}
+
+fn insert_mention(s: &mut App, tx: &mut Tx, name: &str) {
+    let Some((at, _)) = mention_query(s) else {
+        return;
+    };
+    let end = s.composer.range().1;
+    s.composer.set_selection(at, end);
+    s.composer.insert(&format!("@{name} "));
+    s.composer.focused = true;
+    {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.mention_index = 0;
+        slot.mention_dismissed = None;
+    }
+    use session_view::composer::ComposerHost as _;
+    s.composer_on_change(tx);
+}
+
+pub fn mention_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    let Some((at, query)) = mention_query(s).map(|(at, q)| (at, q.to_string())) else {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.mention_index = 0;
+        slot.mention_dismissed = None;
+        return false;
+    };
+    if s.kernel.slots.get(&TEAMS).mention_dismissed == Some(at) {
+        return false;
+    }
+    let candidates = mention_candidates(s, &query);
+    if candidates.is_empty() {
+        return false;
+    }
+    match ev.key {
+        rune::Key::Down => {
+            let slot = s.kernel.slots.get_mut(&TEAMS);
+            slot.mention_index = (slot.mention_index + 1) % candidates.len();
+            true
+        }
+        rune::Key::Up => {
+            let slot = s.kernel.slots.get_mut(&TEAMS);
+            slot.mention_index = if slot.mention_index == 0 {
+                candidates.len() - 1
+            } else {
+                slot.mention_index - 1
+            };
+            true
+        }
+        rune::Key::Enter | rune::Key::Tab if !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.shift && !ev.mods.alt => {
+            let idx = s.kernel.slots.get(&TEAMS).mention_index.min(candidates.len() - 1);
+            let name = candidates[idx].0.clone();
+            insert_mention(s, tx, &name);
+            true
+        }
+        rune::Key::Escape => {
+            s.kernel.slots.get_mut(&TEAMS).mention_dismissed = Some(at);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn mention_popover(s: &App, p: &Pal) -> Option<El> {
+    let (at, query) = mention_query(s)?;
+    let slot = s.kernel.slots.get(&TEAMS);
+    if slot.mention_dismissed == Some(at) {
+        return None;
+    }
+    let candidates = mention_candidates(s, query);
+    if candidates.is_empty() {
+        return None;
+    }
+    let selected = slot.mention_index.min(candidates.len() - 1);
+    let mut rows: Vec<El> = Vec::with_capacity(candidates.len());
+    for (idx, (name, _)) in candidates.into_iter().enumerate() {
+        let active = idx == selected;
+        let pick_name = name.clone();
+        rows.push(
+            row()
+                .key(format!("teams-mention-{}", slug(&name)))
+                .role("button")
+                .label(format!("Mention {name}"))
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .px(8.0)
+                .py(5.0)
+                .radius(4.0)
+                .fill(if active { p.hover } else { rune::Color::TRANSPARENT })
+                .hover(p.hover)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    insert_mention(s, tx, &pick_name);
+                })
+                .child(text(format!("@{name}")).font(CAPTION).color(p.text)),
+        );
+    }
+    Some(
+        col()
+            .key("teams-mention-popover")
+            .w_full()
+            .gap(2.0)
+            .px(4.0)
+            .py(4.0)
+            .radius(6.0)
+            .fill(p.layer1)
+            .children(rows),
+    )
+}
+
+pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
+    if let Some(popover) = mention_popover(s, p) {
+        return Some(popover);
+    }
+    let active = active_session_id(s)?;
     let slot = s.kernel.slots.get(&TEAMS);
     if let Some((sid, _, _, _)) = &slot.editing {
         if sid == active {
@@ -1562,20 +1735,26 @@ pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
     let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (session, cache, tx, chat_id) else {
         return false;
     };
+    let mentions: Vec<teams_core::domain::Mention> = session_people(s, session_id)
+        .into_iter()
+        .filter(|(name, _)| text.contains(&format!("@{name}")))
+        .map(|(name, mri)| teams_core::domain::Mention { name, mri })
+        .collect();
     let text = text.to_string();
     std::thread::spawn(move || {
-        if teams_core::client::send_message(&session, &chat_id, &text, reply.as_ref()).is_err() {
+        if teams_core::client::send_message(&session, &chat_id, &text, reply.as_ref(), &mentions).is_err() {
             let _ = tx.send(TeamsUpdate::default());
             return;
         }
         let client = HttpTeamsRead::new(session.clone());
         if let Ok((msgs, _)) = client.messages(&chat_id, None) {
             let _ = cache.save_messages(&chat_id, &msgs);
+            if let Some((json, _)) = fixture_from_cache(&cache, Some(&session), Some(&chat_id)) {
+                let _ = tx.send(TeamsUpdate { generation: Some(generation), target: Some(chat_id), json, ..Default::default() });
+                return;
+            }
         }
-        let _ = tx.send(match fixture_from_cache(&cache, Some(&session), Some(&chat_id)) {
-            Some((json, _)) => TeamsUpdate { generation: Some(generation), target: Some(chat_id), json, ..Default::default() },
-            None => TeamsUpdate::default(),
-        });
+        let _ = tx.send(TeamsUpdate::default());
     });
     true
 }

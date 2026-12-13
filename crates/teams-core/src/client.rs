@@ -1283,30 +1283,71 @@ fn emoji_paragraphs(text: &str) -> Option<String> {
     found.then(|| html.split('\n').map(|line| format!("<p>{line}</p>")).collect())
 }
 
+fn apply_mentions_html(html: &str, mentions: &[Mention]) -> String {
+    let mut out = html.to_string();
+    for (idx, mention) in mentions.iter().enumerate() {
+        if mention.name.is_empty() {
+            continue;
+        }
+        let needle = format!("@{}", escape_html(&mention.name));
+        let replacement = format!(r#"<at id="{idx}">{}</at>"#, escape_html(&mention.name));
+        out = out.replace(&needle, &replacement);
+    }
+    out
+}
+
 pub fn send_message(
     session: &Session,
     chat_id: &str,
     text: &str,
     reply: Option<&ReplyQuote>,
+    mentions: &[Mention],
 ) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err("empty message".to_string());
     }
     let timestamp = iso_now();
     let sender = format!("8:orgid:{}", session.account_id);
+    let mentions_json: Vec<Value> = mentions
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.name.is_empty())
+        .map(|(idx, m)| {
+            serde_json::json!({
+                "id": idx,
+                "mri": m.mri,
+                "name": m.name,
+                "mentionText": m.name,
+                "mentioned": {
+                    "user": {
+                        "displayName": m.name,
+                        "id": m.mri,
+                        "userIdentityType": "aadUser"
+                    }
+                }
+            })
+        })
+        .collect();
+    let mentions_prop = Value::Array(mentions_json.clone()).to_string();
     let mut properties = serde_json::json!({
-        "importance": "", "links": "[]", "mentions": "[]", "onbehalfof": Value::Null, "files": "[]", "formatVariant": "TEAMS"
+        "importance": "", "links": "[]", "mentions": mentions_prop, "onbehalfof": Value::Null, "files": "[]", "formatVariant": "TEAMS"
     });
+    let has_mentions = !mentions_json.is_empty();
+    let html_paragraphs = || -> String {
+        let base = emoji_paragraphs(text).unwrap_or_else(|| {
+            text.split('\n')
+                .map(|line| format!("<p>{}</p>", escape_html(line)))
+                .collect()
+        });
+        if has_mentions { apply_mentions_html(&base, mentions) } else { base }
+    };
     let (content, messagetype) = match reply {
         Some(r) => {
             let quote = serde_json::json!([{"messageId": r.message_id, "sender": r.sender_id, "time": r.arrival_ms}]);
             if let Some(obj) = properties.as_object_mut() {
                 obj.insert("qtdMsgs".to_string(), Value::String(quote.to_string()));
             }
-            let paragraphs: String = emoji_paragraphs(text).unwrap_or_else(|| text
-                .split('\n')
-                .map(|line| format!("<p>{}</p>", escape_html(line)))
-                .collect());
+            let paragraphs = html_paragraphs();
             let block = format!(
                 "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"{}\"><strong itemprop=\"mri\" itemid=\"{}\">{}</strong><span itemprop=\"time\" itemid=\"{}\"></span><p itemprop=\"preview\">{}</p></blockquote>",
                 r.message_id,
@@ -1316,6 +1357,10 @@ pub fn send_message(
                 escape_html(&r.preview)
             );
             (format!("{block}{paragraphs}"), "RichText/Html")
+        }
+        None if has_mentions => {
+            let html = html_paragraphs();
+            if html.len() <= 28_000 { (html, "RichText/Html") } else { (text.to_string(), "Text") }
         }
         None => match emoji_paragraphs(text) {
             Some(html) if html.len() <= 28_000 => (html, "RichText/Html"),
@@ -1343,7 +1388,7 @@ pub fn send_message(
                 "preview": r.preview
             })
         });
-        let line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json});
+        let line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json});
         use std::io::Write as _;
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(file, "{line}");

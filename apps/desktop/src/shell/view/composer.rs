@@ -640,6 +640,9 @@ impl ComposerHost for App {
         // A plugin's popover or dialog over the page takes Escape though the composer has the
         // keys (session details opens without taking focus), and the new-session page's location
         // keys work from its composer, as Desktop matches command keys on the document.
+        if crate::teams::enabled() && crate::teams::mention_key(self, ev, tx) {
+            return true;
+        }
         if crate::popup::key(self, ev, tx)
             || crate::plugin_host::popover_key(self, ev, tx)
             || crate::plugin_host::dialog_key(self, ev, tx)
