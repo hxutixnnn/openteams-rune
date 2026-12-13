@@ -124,6 +124,8 @@ pub struct TeamsSlot {
     pub unread_version: u64,
     pub inspector_visible: Option<bool>,
     pub pinned_overrides: HashMap<String, bool>,
+    pub chat_pinned_overrides: HashMap<String, bool>,
+    pub chat_muted_overrides: HashMap<String, bool>,
     pub typing_cleared: std::collections::HashSet<String>,
 }
 
@@ -1164,6 +1166,8 @@ fn fixture_json(
                 "shared": shared_items,
                 "unread": chat.unread || unread_count > 0,
                 "unreadCount": unread_count,
+                "muted": chat.muted,
+                "pinned": chat.pinned,
                 "presence": chat.presence,
                 "typing": chat.typing
             }),
@@ -1932,6 +1936,110 @@ pub fn header_unread_button(s: &App, p: &Pal, session_id: &str) -> El {
         .hover(p.hover)
         .on_press(move |s: &mut App, tx: &mut Tx| {
             toggle_unread(s, &sid);
+            tx.instant();
+        })
+        .child(text(label).font(CAPTION).color(p.text))
+}
+
+pub fn is_chat_pinned(s: &App, session_id: &str) -> bool {
+    if let Some(&pinned) = s.kernel.slots.get(&TEAMS).chat_pinned_overrides.get(session_id) {
+        return pinned;
+    }
+    s.fixture_run.fixture["teams"]["chats"][session_id]["pinned"].as_bool().unwrap_or(false)
+}
+
+pub fn is_chat_muted(s: &App, session_id: &str) -> bool {
+    if let Some(&muted) = s.kernel.slots.get(&TEAMS).chat_muted_overrides.get(session_id) {
+        return muted;
+    }
+    s.fixture_run.fixture["teams"]["chats"][session_id]["muted"].as_bool().unwrap_or(false)
+}
+
+pub fn toggle_chat_pin(s: &mut App, session_id: &str) {
+    let next = !is_chat_pinned(s, session_id);
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let chat_id = slot.chat_by_session.get(session_id).cloned().unwrap_or_else(|| session_id.to_string());
+    slot.chat_pinned_overrides.insert(session_id.to_string(), next);
+    slot.unread_version = slot.unread_version.wrapping_add(1);
+    let _ = teams_core::client::set_chat_pinned(&chat_id, next);
+}
+
+pub fn toggle_chat_mute(s: &mut App, session_id: &str) {
+    let next = !is_chat_muted(s, session_id);
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let chat_id = slot.chat_by_session.get(session_id).cloned().unwrap_or_else(|| session_id.to_string());
+    slot.chat_muted_overrides.insert(session_id.to_string(), next);
+    slot.unread_version = slot.unread_version.wrapping_add(1);
+    let _ = teams_core::client::set_chat_muted(&chat_id, next);
+}
+
+pub fn sidebar_muted_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
+    if !enabled() || !is_chat_muted(s, session_id) {
+        return None;
+    }
+    Some(
+        row()
+            .key(format!("teams-muted-badge-{session_id}"))
+            .px(5.0)
+            .py(1.0)
+            .radius(999.0)
+            .fill(p.layer1)
+            .center()
+            .child(text("Muted").font(CAPTION).color(p.muted)),
+    )
+}
+
+pub fn header_muted_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
+    if !enabled() || !is_chat_muted(s, session_id) {
+        return None;
+    }
+    Some(
+        row()
+            .key("teams-header-muted")
+            .center_y()
+            .px(7.0)
+            .py(2.0)
+            .radius(999.0)
+            .fill(p.layer1)
+            .child(text("Muted").font(CAPTION).color(p.muted)),
+    )
+}
+
+pub fn header_pin_button(s: &App, p: &Pal, session_id: &str) -> El {
+    let pinned = is_chat_pinned(s, session_id);
+    let label = if pinned { "Unpin chat" } else { "Pin chat" };
+    let sid = session_id.to_string();
+    row()
+        .key("teams-toggle-pin-chat")
+        .role("button")
+        .label(label)
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(if pinned { p.info.alpha(0.16) } else { p.layer1 })
+        .hover(p.hover)
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            toggle_chat_pin(s, &sid);
+            tx.instant();
+        })
+        .child(text(label).font(CAPTION).color(if pinned { p.info } else { p.text }))
+}
+
+pub fn header_mute_button(s: &App, p: &Pal, session_id: &str) -> El {
+    let muted = is_chat_muted(s, session_id);
+    let label = if muted { "Unmute" } else { "Mute" };
+    let sid = session_id.to_string();
+    row()
+        .key("teams-toggle-mute-chat")
+        .role("button")
+        .label(label)
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(p.layer1)
+        .hover(p.hover)
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            toggle_chat_mute(s, &sid);
             tx.instant();
         })
         .child(text(label).font(CAPTION).color(p.text))

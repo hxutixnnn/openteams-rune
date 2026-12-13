@@ -32,6 +32,8 @@ pub struct Chat {
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
     pub thread_type: String,
     #[serde(default)]
     pub team_name: String,

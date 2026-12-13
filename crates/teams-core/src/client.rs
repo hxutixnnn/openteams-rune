@@ -400,6 +400,7 @@ impl HttpTeamsRead {
             folder_id: None,
             members,
             muted: v.get("isMuted").and_then(|b| b.as_bool()) == Some(true),
+            pinned: v.get("isPinned").and_then(|b| b.as_bool()) == Some(true),
             thread_type: s(v, "threadType").unwrap_or_default(),
             team_name: String::new(),
             last_id,
@@ -1524,6 +1525,30 @@ pub fn set_pinned(_session: &Session, chat_id: &str, message_id: &str, pinned: b
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let kind = if pinned { "pin" } else { "unpin" };
         let line = serde_json::json!({"type": kind, "chat": chat_id, "messageId": message_id});
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+    Ok(())
+}
+
+pub fn set_chat_pinned(chat_id: &str, pinned: bool) -> Result<(), String> {
+    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        let kind = if pinned { "pin_chat" } else { "unpin_chat" };
+        let line = serde_json::json!({"type": kind, "chat": chat_id});
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+    Ok(())
+}
+
+pub fn set_chat_muted(chat_id: &str, muted: bool) -> Result<(), String> {
+    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        let kind = if muted { "mute_chat" } else { "unmute_chat" };
+        let line = serde_json::json!({"type": kind, "chat": chat_id});
         use std::io::Write as _;
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(file, "{line}");
