@@ -117,6 +117,8 @@ pub struct TeamsSlot {
     pub deleted_ids: std::collections::HashSet<String>,
     pub mention_index: usize,
     pub mention_dismissed: Option<usize>,
+    pub search_query: rune::TextEdit,
+    pub highlighted_message: Option<String>,
 }
 
 pub struct ImageFetchState {
@@ -692,30 +694,36 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
                 })
                 .child(text("Delete").font(CAPTION).color(p.muted))
         });
+        let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
+        let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
         let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
-        let top = row().center_y().gap(8.0).children(edit_btn).children(delete_btn).children(reply_button).children(edited_tag).children(stamp);
+        let top = row().center_y().gap(8.0).children(edit_btn).children(delete_btn).children(reply_button).children(highlight_tag).children(edited_tag).children(stamp);
+        let out_fill = if highlighted { p.info.alpha(0.14) } else { fill };
         let bubble_body = match edited_body {
             Some(new_text) => col()
                 .key(format!("teams-edited-body-{id}"))
                 .px(12.0)
                 .py(9.0)
                 .radius(12.0)
-                .fill(fill)
+                .fill(out_fill)
                 .child(text(new_text).font(BODY).color(p.text)),
-            None => body.fill(fill),
+            None => body.fill(out_fill),
         };
         return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(bubble_body).children(reactions_row);
     };
+    let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
+    let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
     let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
     let initials = sender.split_whitespace().filter_map(|word| word.chars().next()).take(2).flat_map(char::to_uppercase).collect::<String>();
     let avatar = el().key("teams-avatar").size(30.0, 30.0).radius(15.0).center().fill(p.info.alpha(0.14))
         .child(text(initials).font(BODY_MED).color(p.info));
     let header = row().key("teams-sender").center_y().gap(8.0)
         .child(text(sender.to_owned()).font(BODY_MED).color(p.text).shrink().truncate()).children(stamp)
+        .children(highlight_tag)
         .children(reply_button)
         .children(session_view::timeline::default_user_menu(s, p, id, source));
     let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(5.0).px(12.0).py(9.0)
-        .corners([3.0, 12.0, 12.0, 12.0]).fill(p.layer1).child(header).child(body).children(reactions_row);
+        .corners([3.0, 12.0, 12.0, 12.0]).fill(if highlighted { p.info.alpha(0.14) } else { p.layer1 }).child(header).child(body).children(reactions_row);
     row().w_full().child(row().w_frac(0.86).gap(9.0).child(avatar).child(bubble))
 }
 
@@ -776,6 +784,7 @@ fn fixture_json(
         }));
         let mut people: Vec<String> = Vec::new();
         let mut people_ids: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+        let mut search_msgs: Vec<serde_json::Value> = Vec::new();
         for member in &chat.members {
             if !member.name.is_empty() && !people.contains(&member.name) {
                 people.push(member.name.clone());
@@ -891,6 +900,7 @@ fn fixture_json(
             }
             let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, "preview"])[..24]);
             headers.insert(mid.clone(), serde_json::json!({"sender": sender, "at": teams_core::client::arrival_ms(&chat.ts), "newDay": true}));
+            search_msgs.push(serde_json::json!({"id": mid, "text": chat.preview, "sender": sender}));
             items.push(serde_json::json!({
                 "id": mid,
                 "type": "assistant",
@@ -900,10 +910,28 @@ fn fixture_json(
                 "time": {"created": updated, "completed": updated + 5_000}
             }));
         }
+        for item in &items {
+            if let Some(mid) = item["id"].as_str() {
+                let text = item["content"]
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| {
+                        item["content"]
+                            .as_array()
+                            .and_then(|arr| arr.iter().find_map(|c| c["text"].as_str()))
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_default();
+                let clean = text.trim().to_string();
+                if !clean.is_empty() && !search_msgs.iter().any(|m| m["id"].as_str() == Some(mid)) {
+                    search_msgs.push(serde_json::json!({"id": mid, "text": clean}));
+                }
+            }
+        }
         out_messages.insert(sid.clone(), serde_json::Value::Array(items));
         teams_ext.insert(
             sid.clone(),
-            serde_json::json!({"people": people, "peopleIds": people_ids, "shared": []}),
+            serde_json::json!({"people": people, "peopleIds": people_ids, "messages": search_msgs, "shared": []}),
         );
     }
     let open = sessions.first().and_then(|s| s["id"].as_str().map(str::to_string));
@@ -1820,19 +1848,176 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
     let ext = s.fixture_run.fixture["teams"]["chats"][session_id].clone();
     let mut content: Vec<El> = Vec::new();
     if tab == "search" {
+        let query_state = &s.kernel.slots.get(&TEAMS).search_query;
+        let query_text = query_state.text.trim().to_string();
+        let needle = query_text.to_ascii_lowercase();
+        let k = &opencode_ui::palette::kit(p);
+        let mut search = rune_kit::TextInput::new(query_state)
+            .placeholder("Search chats, people, messages")
+            .label("Search")
+            .spellcheck(false)
+            .width(None)
+            .height(28.0)
+            .plain();
+        if !query_state.text.is_empty() {
+            search = search.clear_button().on_action(|s: &mut App, tx: &mut Tx| {
+                let slot = s.kernel.slots.get_mut(&TEAMS);
+                slot.search_query.replace_text("");
+                slot.search_query.focused = true;
+                slot.highlighted_message = None;
+                slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                tx.instant();
+            });
+        }
+        let search_el = search
+            .on_edit(|s: &mut App| &mut s.kernel.slots.get_mut(&TEAMS).search_query)
+            .build(k)
+            .key("teams-search-input")
+            .radius(6.0)
+            .fill(p.layer1);
         content.push(
-            text("Chats")
+            row()
+                .w_full()
+                .px(10.0)
+                .pt(10.0)
+                .pb(4.0)
+                .gap(6.0)
+                .center_y()
+                .child(search_el.grow(1.0).shrink())
+                .children((!query_text.is_empty()).then(|| {
+                    row()
+                        .key("teams-search-clear")
+                        .role("button")
+                        .label("Clear search")
+                        .px(6.0)
+                        .py(4.0)
+                        .radius(4.0)
+                        .hover(p.hover)
+                        .on_press(|s: &mut App, tx: &mut Tx| {
+                            let slot = s.kernel.slots.get_mut(&TEAMS);
+                            slot.search_query.replace_text("");
+                            slot.highlighted_message = None;
+                            slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                            tx.instant();
+                        })
+                        .child(text("Clear").font(CAPTION).color(p.muted))
+                })),
+        );
+
+        let matching_chats: Vec<(String, String)> = s
+            .sessions
+            .iter()
+            .filter(|info| needle.is_empty() || info.title.to_ascii_lowercase().contains(&needle))
+            .take(14)
+            .map(|info| (info.id.to_string(), info.title.to_string()))
+            .collect();
+        content.push(
+            text(format!("Chats ({})", matching_chats.len()))
                 .font(CAPTION)
                 .color(p.faint)
                 .px(10.0)
-                .pt(10.0)
+                .pt(8.0)
                 .pb(2.0),
         );
-        for (idx, info) in s.sessions.iter().take(14).enumerate() {
-            content.push(line_row(p, &format!("teams-search-{idx}"), &info.title));
+        if matching_chats.is_empty() {
+            content.push(line_row(p, "teams-search-chats-empty", "No matching chats"));
+        } else {
+            for (sid, title) in matching_chats {
+                let target = sid.clone();
+                content.push(
+                    row()
+                        .key(format!("teams-search-chat-{sid}"))
+                        .role("button")
+                        .label(format!("Open chat {title}"))
+                        .w_full()
+                        .min_h(32.0)
+                        .px(10.0)
+                        .py(6.0)
+                        .radius(4.0)
+                        .hover(p.hover)
+                        .center_y()
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            s.open_mentioned(&target, tx);
+                        })
+                        .child(text(title).font(BODY).color(p.text).grow(1.0).shrink().truncate()),
+                );
+            }
         }
-        if content.len() == 1 {
-            content.push(line_row(p, "teams-search-empty", "No chats yet"));
+
+        let matching_people: Vec<String> = ext["people"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .filter(|name| needle.is_empty() || name.to_ascii_lowercase().contains(&needle))
+            .collect();
+        content.push(
+            text(format!("People ({})", matching_people.len()))
+                .font(CAPTION)
+                .color(p.faint)
+                .px(10.0)
+                .pt(8.0)
+                .pb(2.0),
+        );
+        if matching_people.is_empty() {
+            content.push(line_row(p, "teams-search-people-empty", "No matching people"));
+        } else {
+            for (idx, name) in matching_people.iter().enumerate() {
+                content.push(line_row(p, &format!("teams-search-person-{idx}"), name));
+            }
+        }
+
+        let matching_msgs: Vec<(String, String)> = ext["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let mid = m["id"].as_str()?.to_string();
+                let clean = m["text"].as_str().unwrap_or("").trim().to_string();
+                if clean.is_empty() {
+                    return None;
+                }
+                if !needle.is_empty() && !clean.to_ascii_lowercase().contains(&needle) {
+                    return None;
+                }
+                Some((mid, clean))
+            })
+            .take(12)
+            .collect();
+        content.push(
+            text(format!("Messages ({})", matching_msgs.len()))
+                .font(CAPTION)
+                .color(p.faint)
+                .px(10.0)
+                .pt(8.0)
+                .pb(2.0),
+        );
+        if matching_msgs.is_empty() {
+            content.push(line_row(p, "teams-search-messages-empty", "No matching messages"));
+        } else {
+            for (mid, snippet) in matching_msgs {
+                let target_mid = mid.clone();
+                content.push(
+                    row()
+                        .key(format!("teams-search-msg-{mid}"))
+                        .role("button")
+                        .label(format!("Jump to message {snippet}"))
+                        .w_full()
+                        .min_h(32.0)
+                        .px(10.0)
+                        .py(6.0)
+                        .radius(4.0)
+                        .hover(p.hover)
+                        .center_y()
+                        .on_press(move |s: &mut App, tx: &mut Tx| {
+                            let slot = s.kernel.slots.get_mut(&TEAMS);
+                            slot.highlighted_message = Some(target_mid.clone());
+                            slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                            tx.instant();
+                        })
+                        .child(text(snippet).font(BODY).color(p.text).grow(1.0).shrink().truncate()),
+                );
+            }
         }
     } else if tab == "shared" {
         let from_slot = s
