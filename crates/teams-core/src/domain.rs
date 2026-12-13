@@ -45,6 +45,8 @@ pub struct Chat {
     pub presence: String,
     #[serde(default)]
     pub typing: Option<String>,
+    #[serde(default)]
+    pub read_horizon: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -112,6 +114,8 @@ pub struct Message {
     pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default)]
+    pub delivery: String,
     #[serde(default)]
     pub compose_time: String,
     #[serde(default)]

@@ -593,7 +593,13 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     if !meta.is_object() {
         return match incoming {
             Some(source) => col().child(body).children(session_view::timeline::default_user_menu(s, p, id, source)),
-            None => body,
+            None => col()
+                .key("teams-outgoing")
+                .shrink()
+                .items_end()
+                .gap(4.0)
+                .child(body)
+                .child(text("Sent").key(format!("teams-receipt-{id}")).font(CAPTION).color(p.muted)),
         };
     }
     let at = meta["at"].as_i64().filter(|ms| *ms > 0).map(|ms| opencode_ui::style::moment(rune::LocalTime::at(ms)));
@@ -758,7 +764,18 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
                 .child(text(new_text).font(BODY).color(p.text)),
             None => body.fill(out_fill),
         };
-        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(bubble_body).children(cards_row).children(reactions_row);
+        let receipt_tag = if is_deleted {
+            None
+        } else {
+            let status = meta["receipt"].as_str().unwrap_or("sent");
+            let (label, color) = match status {
+                "seen" => ("Seen", p.info),
+                "failed" => ("Failed", p.danger),
+                _ => ("Sent", p.muted),
+            };
+            Some(text(label).key(format!("teams-receipt-{id}")).font(CAPTION).color(color))
+        };
+        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(bubble_body).children(cards_row).children(reactions_row).children(receipt_tag);
     };
     let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
     let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
@@ -1079,6 +1096,16 @@ fn fixture_json(
                         "messageId": mid
                     }));
                 }
+                let read_horizon_ms = teams_core::client::arrival_ms(&chat.read_horizon).unwrap_or(0);
+                let receipt = if !first_mine {
+                    ""
+                } else if !first.delivery.is_empty() {
+                    first.delivery.as_str()
+                } else if read_horizon_ms > 0 && first_ms > 0 && first_ms <= read_horizon_ms {
+                    "seen"
+                } else {
+                    "sent"
+                };
                 headers.insert(mid.clone(), serde_json::json!({
                     "sender": first.sender_name,
                     "senderId": first.sender_id,
@@ -1091,7 +1118,8 @@ fn fixture_json(
                     "reactions": reactions_meta,
                     "attachments": attachments_meta,
                     "links": links_meta,
-                    "pinned": first.pinned
+                    "pinned": first.pinned,
+                    "receipt": receipt
                 }));
                 if first_mine {
                     items.push(serde_json::json!({
@@ -2589,6 +2617,7 @@ pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
                 attachments: Vec::new(),
                 pinned: false,
                 compose_time: arrival,
+                delivery: String::new(),
                 properties: None,
             };
             let _ = teams_core::client::edit_message(&session, &chat_id, &msg, &text);

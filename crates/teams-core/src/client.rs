@@ -407,6 +407,7 @@ impl HttpTeamsRead {
             last_sender,
             presence: String::new(),
             typing: None,
+            read_horizon: String::new(),
         })
     }
 
@@ -456,6 +457,7 @@ impl HttpTeamsRead {
             attachments: parse_attachments(props),
             pinned,
             compose_time: s(v, "composeTime").unwrap_or_default(),
+            delivery: String::new(),
             properties: match props.as_object() {
                 Some(obj) if !obj.is_empty() => Some(props.to_string()),
                 _ => None,
