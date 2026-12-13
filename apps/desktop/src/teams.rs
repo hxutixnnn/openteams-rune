@@ -112,6 +112,9 @@ pub struct TeamsSlot {
     pub reply_to: Option<(String, teams_core::client::ReplyQuote)>,
     pub local_reactions: HashMap<(String, String), bool>,
     pub reaction_version: u64,
+    pub editing: Option<(String, String, String, String)>,
+    pub edited_text: HashMap<String, String>,
+    pub deleted_ids: std::collections::HashSet<String>,
 }
 
 pub struct ImageFetchState {
@@ -607,11 +610,99 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
             })
             .child(text("Reply").font(CAPTION).color(p.muted))
     });
-    let reactions_row = reaction_strip(s, p, id, meta);
+    let msg_id_str = meta["messageId"].as_str().filter(|m| !m.is_empty());
+    let (is_deleted, edited_body) = {
+        let slot = s.kernel.slots.get(&TEAMS);
+        (
+            msg_id_str.is_some_and(|m| slot.deleted_ids.contains(m)),
+            msg_id_str.and_then(|m| slot.edited_text.get(m).cloned()),
+        )
+    };
+    let reactions_row = if is_deleted { None } else { reaction_strip(s, p, id, meta) };
     let Some(source) = incoming else {
         let fill = opencode_ui::palette::flat(p.info.alpha(if p.dark { 0.18 } else { 0.10 }), p.layer1);
-        let top = row().center_y().gap(8.0).children(reply_button).children(stamp);
-        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(body.fill(fill)).children(reactions_row);
+        if is_deleted {
+            let deleted_el = row()
+                .key(format!("teams-deleted-{id}"))
+                .px(12.0)
+                .py(8.0)
+                .radius(12.0)
+                .fill(p.layer1)
+                .child(text("This message has been deleted").font(CAPTION).color(p.muted));
+            return col().key("teams-outgoing").shrink().items_end().gap(4.0).children(stamp).child(deleted_el);
+        }
+        let edit_btn = msg_id_str.map(|mid| {
+            let mid_owned = mid.to_string();
+            let orig = edited_body.clone().unwrap_or_else(|| meta["preview"].as_str().unwrap_or("").to_string());
+            let arrival = meta["arrival"].as_str().unwrap_or("").to_string();
+            row()
+                .key(format!("teams-edit-{id}"))
+                .role("button")
+                .label("Edit")
+                .px(6.0)
+                .py(2.0)
+                .radius(4.0)
+                .on_press(move |s: &mut App, _tx: &mut Tx| {
+                    let sid = match &*s.route {
+                        crate::Route::Session { id, .. } => id.clone(),
+                        _ => return,
+                    };
+                    {
+                        let slot = s.kernel.slots.get_mut(&TEAMS);
+                        slot.reply_to = None;
+                        slot.editing = Some((sid, mid_owned.clone(), orig.clone(), arrival.clone()));
+                    }
+                    let len = orig.len();
+                    s.composer.text = orig.clone();
+                    s.composer.set_selection(len, len);
+                })
+                .child(text("Edit").font(CAPTION).color(p.muted))
+        });
+        let delete_btn = msg_id_str.map(|mid| {
+            let mid_owned = mid.to_string();
+            row()
+                .key(format!("teams-delete-{id}"))
+                .role("button")
+                .label("Delete")
+                .px(6.0)
+                .py(2.0)
+                .radius(4.0)
+                .on_press(move |s: &mut App, _tx: &mut Tx| {
+                    let sid = match &*s.route {
+                        crate::Route::Session { id, .. } => id.clone(),
+                        _ => return,
+                    };
+                    let (session, chat_id) = {
+                        let slot = s.kernel.slots.get_mut(&TEAMS);
+                        slot.deleted_ids.insert(mid_owned.clone());
+                        if slot.editing.as_ref().is_some_and(|(_, m, _, _)| m == &mid_owned) {
+                            slot.editing = None;
+                        }
+                        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                        (slot.session.clone(), slot.chat_by_session.get(&sid).cloned())
+                    };
+                    if let (Some(session), Some(chat_id)) = (session, chat_id) {
+                        let m = mid_owned.clone();
+                        std::thread::spawn(move || {
+                            let _ = teams_core::client::delete_message(&session, &chat_id, &m);
+                        });
+                    }
+                })
+                .child(text("Delete").font(CAPTION).color(p.muted))
+        });
+        let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
+        let top = row().center_y().gap(8.0).children(edit_btn).children(delete_btn).children(reply_button).children(edited_tag).children(stamp);
+        let bubble_body = match edited_body {
+            Some(new_text) => col()
+                .key(format!("teams-edited-body-{id}"))
+                .px(12.0)
+                .py(9.0)
+                .radius(12.0)
+                .fill(fill)
+                .child(text(new_text).font(BODY).color(p.text)),
+            None => body.fill(fill),
+        };
+        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(bubble_body).children(reactions_row);
     };
     let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
     let initials = sender.split_whitespace().filter_map(|word| word.chars().next()).take(2).flat_map(char::to_uppercase).collect::<String>();
@@ -751,6 +842,7 @@ fn fixture_json(
                     "sender": first.sender_name,
                     "senderId": first.sender_id,
                     "messageId": first.id,
+                    "arrival": first.arrival,
                     "preview": preview,
                     "at": first_ms,
                     "newDay": new_day,
@@ -1341,7 +1433,39 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
         crate::Route::Session { id, .. } => id.as_str(),
         _ => return None,
     };
-    let (sid, quote) = s.kernel.slots.get(&TEAMS).reply_to.as_ref()?;
+    let slot = s.kernel.slots.get(&TEAMS);
+    if let Some((sid, _, _, _)) = &slot.editing {
+        if sid == active {
+            return Some(
+                row()
+                    .key("teams-edit-banner")
+                    .w_full()
+                    .center_y()
+                    .gap(8.0)
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(6.0)
+                    .fill(p.layer1)
+                    .child(text("Editing message").font(CAPTION).color(p.text).grow(1.0).shrink().truncate())
+                    .child(
+                        row()
+                            .key("teams-edit-cancel")
+                            .role("button")
+                            .label("Cancel edit")
+                            .px(6.0)
+                            .py(2.0)
+                            .radius(4.0)
+                            .on_press(|s: &mut App, _tx: &mut Tx| {
+                                s.kernel.slots.get_mut(&TEAMS).editing = None;
+                                s.composer.text.clear();
+                                s.composer.set_selection(0, 0);
+                            })
+                            .child(text("Cancel").font(CAPTION).color(p.muted)),
+                    ),
+            );
+        }
+    }
+    let (sid, quote) = slot.reply_to.as_ref()?;
     if sid != active {
         return None;
     }
@@ -1375,6 +1499,48 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
                     .child(text("Cancel").font(CAPTION).color(p.muted)),
             ),
     )
+}
+
+pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
+    let (session, chat_id, edit) = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        let edit = match &slot.editing {
+            Some((sid, _, _, _)) if sid == session_id => slot.editing.take(),
+            _ => None,
+        };
+        let Some((_, msg_id, _, arrival)) = edit else {
+            return false;
+        };
+        slot.edited_text.insert(msg_id.clone(), text.to_string());
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+        (slot.session.clone(), slot.chat_by_session.get(session_id).cloned(), (msg_id, arrival))
+    };
+    if let (Some(session), Some(chat_id)) = (session, chat_id) {
+        let (msg_id, arrival) = edit;
+        let text = text.to_string();
+        std::thread::spawn(move || {
+            let msg = teams_core::domain::Message {
+                id: msg_id,
+                chat_id: chat_id.clone(),
+                sender_name: session.display_name.clone(),
+                sender_id: format!("8:orgid:{}", session.account_id),
+                html: String::new(),
+                arrival: arrival.clone(),
+                client_message_id: None,
+                reactions: Vec::new(),
+                links: Vec::new(),
+                mentions_me: false,
+                mentions: Vec::new(),
+                reply_to: None,
+                attachments: Vec::new(),
+                pinned: false,
+                compose_time: arrival,
+                properties: None,
+            };
+            let _ = teams_core::client::edit_message(&session, &chat_id, &msg, &text);
+        });
+    }
+    true
 }
 
 pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {

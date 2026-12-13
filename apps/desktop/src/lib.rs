@@ -283,6 +283,10 @@ mod teams {
         None
     }
 
+    pub fn edit_fixture(_s: &mut App, _session_id: &str, _text: &str) -> bool {
+        false
+    }
+
     pub fn send_fixture(_s: &mut App, _session_id: &str, _text: &str) -> bool {
         false
     }

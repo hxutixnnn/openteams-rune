@@ -337,6 +337,9 @@ impl App {
                 local
             }
             Source::Fixture => {
+                if crate::teams::edit_fixture(self, &id, &text) {
+                    String::new()
+                } else {
                 crate::teams::send_fixture(self, &id, &text);
                 if starting {
                     self.start(&id, tx);
@@ -372,6 +375,7 @@ impl App {
                 self.schedule(at + 0.7, "session.inbox.delivered", serde_json::json!({ "sessionID": id, "inboxID": sent }));
                 self.wake_at_playback();
                 sent
+                }
             }
         };
         // A prompt sent while a stop settles runs next, so its Working shows.

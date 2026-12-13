@@ -1434,6 +1434,14 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
         "imdisplayname": message.sender_name, "clientmessageid": message.client_message_id.clone().unwrap_or_else(|| message.id.clone()),
         "callId": "", "state": 0, "version": iso_now(), "amsreferences": [], "properties": Value::Object(properties)
     });
+    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        let line = serde_json::json!({"type": "edit", "chat": chat_id, "messageId": message.id, "text": text});
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+        return Ok(());
+    }
     messaging_perform(
         session,
         chat_id,
@@ -1446,6 +1454,14 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
 }
 
 pub fn delete_message(session: &Session, chat_id: &str, message_id: &str) -> Result<(), String> {
+    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        let line = serde_json::json!({"type": "delete", "chat": chat_id, "messageId": message_id});
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+        return Ok(());
+    }
     messaging_perform(
         session,
         chat_id,
