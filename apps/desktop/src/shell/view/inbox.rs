@@ -43,19 +43,26 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         );
     }
     let InboxSnapshot { order, ui, drafts, mut items, epoch } = InboxSnapshot::of(s);
+    let mut filter_empty = false;
     if crate::teams::enabled() {
-        let mut filtered: Vec<Line> = if crate::teams::unread_only(s) {
-            items
-                .iter()
-                .copied()
-                .filter(|line| match line {
-                    Line::Card { at, .. } => crate::teams::unread_count(s, &order.rows[*at].id) > 0,
-                    _ => true,
-                })
-                .collect()
-        } else {
-            items.to_vec()
-        };
+        let unread_only = crate::teams::unread_only(s);
+        let filter_query = crate::teams::sidebar_filter_query(s);
+        let mut filtered: Vec<Line> = items
+            .iter()
+            .copied()
+            .filter(|line| match line {
+                Line::Card { at, .. } => {
+                    let row = &order.rows[*at];
+                    let ok_unread = !unread_only || crate::teams::unread_count(s, &row.id) > 0;
+                    let ok_query = filter_query.is_empty()
+                        || crate::teams::sidebar_chat_matches_filter(s, &row.id);
+                    ok_unread && ok_query
+                }
+                _ => filter_query.is_empty(),
+            })
+            .collect();
+        let has_cards = filtered.iter().any(|l| matches!(l, Line::Card { .. }));
+        filter_empty = !filter_query.is_empty() && !has_cards;
         let mut pinned_cards = Vec::new();
         let mut rest = Vec::new();
         for line in filtered.drain(..) {
@@ -83,7 +90,12 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
     let n = items.len();
     // The last group's own 10 of padding under it, then the list's 4.
     let pb = if matches!(items.last(), Some(Line::Card { .. } | Line::Draft { .. } | Line::More | Line::Toggle(_))) { 14.0 } else { 4.0 };
-    let version = (order.generation, ui, drafts.to_vec(), crate::teams::enabled().then(|| crate::teams::unread_version(s)));
+    let version = (
+        order.generation,
+        ui,
+        drafts.to_vec(),
+        crate::teams::enabled().then(|| (crate::teams::unread_version(s), crate::teams::sidebar_filter_query(s))),
+    );
     let (keys, built, pal) = (Rc::clone(&items), items, *p);
     let (key_order, built_order) = (order.clone(), order.clone());
     let (key_drafts, built_drafts) = (Rc::clone(&drafts), drafts);
@@ -127,7 +139,9 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         })
         // The list's own menu, opened anywhere outside a card (`InboxSessionList`'s `menu`).
         .on_secondary_press(|s: &mut App, press: rune::PointerPress, tx: &mut Tx| open_list_menu(s, press, tx))
+        .children(crate::teams::enabled().then(|| crate::teams::sidebar_filter_bar(s, p)))
         .children(crate::teams::enabled().then(|| crate::teams::sidebar_unread_bar(s, p)))
+        .children(filter_empty.then(|| crate::teams::sidebar_filter_empty(p)))
         .child(scroller(p, "inbox-scroll", list).grow(1.0))
         .children((ui.working_placement == WorkingPlacement::Shelf && !order.group(Group::Working).is_empty()).then(|| working(s, p, &order, inset)))
 }

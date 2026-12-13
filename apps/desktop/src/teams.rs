@@ -131,6 +131,7 @@ pub struct TeamsSlot {
     pub typing_cleared: std::collections::HashSet<String>,
     pub compact_density: bool,
     pub copied_message: Option<String>,
+    pub sidebar_filter: rune::TextEdit,
 }
 
 pub struct ImageFetchState {
@@ -1826,6 +1827,98 @@ pub fn unread_version(s: &App) -> u64 {
 
 pub fn unread_only(s: &App) -> bool {
     s.kernel.slots.get(&TEAMS).unread_only
+}
+
+pub fn sidebar_filter_query(s: &App) -> String {
+    s.kernel.slots.get(&TEAMS).sidebar_filter.text.trim().to_ascii_lowercase()
+}
+
+pub fn sidebar_chat_matches_filter(s: &App, session_id: &str) -> bool {
+    let q = sidebar_filter_query(s);
+    if q.is_empty() {
+        return true;
+    }
+    let title = s
+        .sessions
+        .iter()
+        .find(|info| info.id.as_str() == session_id)
+        .map(|info| &*info.title)
+        .unwrap_or("");
+    if title.to_ascii_lowercase().contains(&q) {
+        return true;
+    }
+    let ext = &s.fixture_run.fixture["teams"]["chats"][session_id];
+    let ext_title = ext["title"].as_str().unwrap_or("");
+    if ext_title.to_ascii_lowercase().contains(&q) {
+        return true;
+    }
+    let preview = ext["preview"].as_str().unwrap_or("");
+    preview.to_ascii_lowercase().contains(&q)
+}
+
+pub fn sidebar_filter_bar(s: &App, p: &Pal) -> El {
+    let query_state = &s.kernel.slots.get(&TEAMS).sidebar_filter;
+    let has_text = !query_state.text.is_empty();
+    let k = &opencode_ui::palette::kit(p);
+    let input = rune_kit::TextInput::new(query_state)
+        .placeholder("Filter chats")
+        .label("Filter chats")
+        .spellcheck(false)
+        .width(None)
+        .height(26.0)
+        .plain()
+        .on_edit(|s: &mut App| &mut s.kernel.slots.get_mut(&TEAMS).sidebar_filter)
+        .build(k)
+        .key("teams-sidebar-filter-input")
+        .radius(6.0)
+        .fill(p.layer1);
+    row()
+        .key("teams-sidebar-filter-bar")
+        .w_full()
+        .px(8.0)
+        .pt(6.0)
+        .pb(2.0)
+        .gap(6.0)
+        .center_y()
+        .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+            if ev.key == rune::Key::Escape && !s.kernel.slots.get(&TEAMS).sidebar_filter.text.is_empty() {
+                let slot = s.kernel.slots.get_mut(&TEAMS);
+                slot.sidebar_filter.replace_text("");
+                slot.unread_version = slot.unread_version.wrapping_add(1);
+                tx.instant();
+                return true;
+            }
+            false
+        })
+        .child(input.grow(1.0).shrink())
+        .children(has_text.then(|| {
+            row()
+                .key("teams-sidebar-filter-clear")
+                .role("button")
+                .label("Clear filter")
+                .px(6.0)
+                .py(3.0)
+                .radius(4.0)
+                .fill(p.layer1)
+                .hover(p.hover)
+                .on_press(|s: &mut App, tx: &mut Tx| {
+                    let slot = s.kernel.slots.get_mut(&TEAMS);
+                    slot.sidebar_filter.replace_text("");
+                    slot.unread_version = slot.unread_version.wrapping_add(1);
+                    tx.instant();
+                })
+                .child(text("Clear").font(CAPTION).color(p.muted))
+        }))
+}
+
+pub fn sidebar_filter_empty(p: &Pal) -> El {
+    row()
+        .key("teams-sidebar-filter-empty")
+        .w_full()
+        .px(10.0)
+        .py(12.0)
+        .justify_center()
+        .child(text("No matching chats").font(CAPTION).color(p.muted))
 }
 
 pub fn unread_count(s: &App, session_id: &str) -> usize {
