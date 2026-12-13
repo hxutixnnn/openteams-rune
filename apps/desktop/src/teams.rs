@@ -588,6 +588,48 @@ fn reaction_strip(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Optio
     Some(strip)
 }
 
+fn date_divider_label(ms: i64, now_ms: i64) -> String {
+    let msg_day = teams_core::client::local_day(ms as u64);
+    let today = teams_core::client::local_day(now_ms as u64);
+    if msg_day == today {
+        "Today".to_string()
+    } else if msg_day == today - 1 {
+        "Yesterday".to_string()
+    } else {
+        date::format(Style::MonthDayYear, opencode_ui::style::moment(rune::LocalTime::at(ms)))
+    }
+}
+
+fn date_divider(p: &Pal, id: &str, meta: &serde_json::Value) -> Option<El> {
+    if meta["newDay"] != true {
+        return None;
+    }
+    let ms = meta["at"].as_i64().filter(|v| *v > 0)?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(ms);
+    let label = date_divider_label(ms, now_ms);
+    Some(
+        row()
+            .key(format!("teams-date-divider-{id}"))
+            .w_full()
+            .py(6.0)
+            .gap(10.0)
+            .center_y()
+            .child(el().h(1.0).grow(1.0).fill(p.layer1))
+            .child(
+                row()
+                    .px(10.0)
+                    .py(2.0)
+                    .radius(999.0)
+                    .fill(p.layer1)
+                    .child(text(label).key(format!("teams-date-label-{id}")).font(CAPTION).color(p.muted)),
+            )
+            .child(el().h(1.0).grow(1.0).fill(p.layer1)),
+    )
+}
+
 pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>, body: El) -> El {
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
     if !meta.is_object() {
@@ -678,6 +720,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
                 .child(text(label).font(CAPTION).color(p.muted))
         })
     };
+    let divider = date_divider(p, id, meta);
     let Some(source) = incoming else {
         let fill = opencode_ui::palette::flat(p.info.alpha(if p.dark { 0.18 } else { 0.10 }), p.layer1);
         if is_deleted {
@@ -775,7 +818,11 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
             };
             Some(text(label).key(format!("teams-receipt-{id}")).font(CAPTION).color(color))
         };
-        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(bubble_body).children(cards_row).children(reactions_row).children(receipt_tag);
+        let out_col = col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(bubble_body).children(cards_row).children(reactions_row).children(receipt_tag);
+        if let Some(div) = divider {
+            return col().w_full().gap(6.0).child(div).child(col().w_full().items_end().child(out_col));
+        }
+        return out_col;
     };
     let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
     let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
@@ -792,7 +839,11 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .children(session_view::timeline::default_user_menu(s, p, id, source));
     let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(5.0).px(12.0).py(9.0)
         .corners([3.0, 12.0, 12.0, 12.0]).fill(if highlighted { p.info.alpha(0.14) } else { p.layer1 }).child(header).child(body).children(cards_row).children(reactions_row);
-    row().w_full().child(row().w_frac(0.86).gap(9.0).child(avatar).child(bubble))
+    let inc_row = row().w_full().child(row().w_frac(0.86).gap(9.0).child(avatar).child(bubble));
+    if let Some(div) = divider {
+        return col().w_full().gap(6.0).child(div).child(inc_row);
+    }
+    inc_row
 }
 
 fn url_host(url: &str) -> String {
