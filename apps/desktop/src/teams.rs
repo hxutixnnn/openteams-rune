@@ -129,6 +129,7 @@ pub struct TeamsSlot {
     pub drafts: HashMap<String, String>,
     pub active_draft_session: Option<String>,
     pub typing_cleared: std::collections::HashSet<String>,
+    pub compact_density: bool,
 }
 
 pub struct ImageFetchState {
@@ -720,18 +721,19 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
                 .child(text(label).font(CAPTION).color(p.muted))
         })
     };
+    let compact = is_compact_density(s);
     let divider = date_divider(p, id, meta);
     let Some(source) = incoming else {
         let fill = opencode_ui::palette::flat(p.info.alpha(if p.dark { 0.18 } else { 0.10 }), p.layer1);
         if is_deleted {
             let deleted_el = row()
                 .key(format!("teams-deleted-{id}"))
-                .px(12.0)
-                .py(8.0)
-                .radius(12.0)
+                .px(if compact { 8.0 } else { 12.0 })
+                .py(if compact { 4.0 } else { 8.0 })
+                .radius(if compact { 8.0 } else { 12.0 })
                 .fill(p.layer1)
                 .child(text("This message has been deleted").font(CAPTION).color(p.muted));
-            return col().key("teams-outgoing").shrink().items_end().gap(4.0).children(stamp).child(deleted_el);
+            return col().key("teams-outgoing").shrink().items_end().gap(if compact { 2.0 } else { 4.0 }).children(stamp).child(deleted_el);
         }
         let edit_btn = msg_id_str.map(|mid| {
             let mid_owned = mid.to_string();
@@ -795,14 +797,14 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
         let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
         let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
-        let top = row().center_y().gap(8.0).children(edit_btn).children(delete_btn).children(pin_button).children(reply_button).children(pinned_tag).children(highlight_tag).children(edited_tag).children(stamp);
+        let top = row().center_y().gap(if compact { 5.0 } else { 8.0 }).children(edit_btn).children(delete_btn).children(pin_button).children(reply_button).children(pinned_tag).children(highlight_tag).children(edited_tag).children(stamp);
         let out_fill = if highlighted { p.info.alpha(0.14) } else { fill };
         let bubble_body = match edited_body {
             Some(new_text) => col()
                 .key(format!("teams-edited-body-{id}"))
-                .px(12.0)
-                .py(9.0)
-                .radius(12.0)
+                .px(if compact { 8.0 } else { 12.0 })
+                .py(if compact { 4.0 } else { 9.0 })
+                .radius(if compact { 8.0 } else { 12.0 })
                 .fill(out_fill)
                 .child(text(new_text).font(BODY).color(p.text)),
             None => body.fill(out_fill),
@@ -818,9 +820,9 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
             };
             Some(text(label).key(format!("teams-receipt-{id}")).font(CAPTION).color(color))
         };
-        let out_col = col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(bubble_body).children(cards_row).children(reactions_row).children(receipt_tag);
+        let out_col = col().key("teams-outgoing").shrink().items_end().gap(if compact { 2.0 } else { 4.0 }).child(top).child(bubble_body).children(cards_row).children(reactions_row).children(receipt_tag);
         if let Some(div) = divider {
-            return col().w_full().gap(6.0).child(div).child(col().w_full().items_end().child(out_col));
+            return col().w_full().gap(if compact { 3.0 } else { 6.0 }).child(div).child(col().w_full().items_end().child(out_col));
         }
         return out_col;
     };
@@ -828,20 +830,21 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
     let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
     let initials = sender.split_whitespace().filter_map(|word| word.chars().next()).take(2).flat_map(char::to_uppercase).collect::<String>();
-    let avatar = el().key("teams-avatar").size(30.0, 30.0).radius(15.0).center().fill(p.info.alpha(0.14))
-        .child(text(initials).font(BODY_MED).color(p.info));
-    let header = row().key("teams-sender").center_y().gap(8.0)
+    let avatar_size = if compact { 22.0 } else { 30.0 };
+    let avatar = el().key("teams-avatar").size(avatar_size, avatar_size).radius(avatar_size / 2.0).center().fill(p.info.alpha(0.14))
+        .child(text(initials).font(if compact { CAPTION } else { BODY_MED }).color(p.info));
+    let header = row().key("teams-sender").center_y().gap(if compact { 5.0 } else { 8.0 })
         .child(text(sender.to_owned()).font(BODY_MED).color(p.text).shrink().truncate()).children(stamp)
         .children(pinned_tag)
         .children(highlight_tag)
         .children(pin_button)
         .children(reply_button)
         .children(session_view::timeline::default_user_menu(s, p, id, source));
-    let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(5.0).px(12.0).py(9.0)
-        .corners([3.0, 12.0, 12.0, 12.0]).fill(if highlighted { p.info.alpha(0.14) } else { p.layer1 }).child(header).child(body).children(cards_row).children(reactions_row);
-    let inc_row = row().w_full().child(row().w_frac(0.86).gap(9.0).child(avatar).child(bubble));
+    let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if compact { 4.0 } else { 9.0 })
+        .corners(if compact { [3.0, 8.0, 8.0, 8.0] } else { [3.0, 12.0, 12.0, 12.0] }).fill(if highlighted { p.info.alpha(0.14) } else { p.layer1 }).child(header).child(body).children(cards_row).children(reactions_row);
+    let inc_row = row().w_full().child(row().w_frac(0.86).gap(if compact { 6.0 } else { 9.0 }).child(avatar).child(bubble));
     if let Some(div) = divider {
-        return col().w_full().gap(6.0).child(div).child(inc_row);
+        return col().w_full().gap(if compact { 3.0 } else { 6.0 }).child(div).child(inc_row);
     }
     inc_row
 }
@@ -2193,6 +2196,35 @@ pub fn header_mute_button(s: &App, p: &Pal, session_id: &str) -> El {
             tx.instant();
         })
         .child(text(label).font(CAPTION).color(p.text))
+}
+
+pub fn is_compact_density(s: &App) -> bool {
+    s.kernel.slots.get(&TEAMS).compact_density
+}
+
+pub fn toggle_compact_density(s: &mut App) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.compact_density = !slot.compact_density;
+    slot.reaction_version = slot.reaction_version.wrapping_add(1);
+}
+
+pub fn header_density_button(s: &App, p: &Pal) -> El {
+    let compact = is_compact_density(s);
+    let label = if compact { "Compact" } else { "Comfortable" };
+    row()
+        .key("teams-toggle-density")
+        .role("button")
+        .label(label)
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(if compact { p.info.alpha(0.16) } else { p.layer1 })
+        .hover(p.hover)
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            toggle_compact_density(s);
+            tx.instant();
+        })
+        .child(text(label).font(CAPTION).color(if compact { p.info } else { p.text }))
 }
 
 pub fn reaction_version(s: &App) -> u64 {
