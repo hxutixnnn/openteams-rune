@@ -119,6 +119,9 @@ pub struct TeamsSlot {
     pub mention_dismissed: Option<usize>,
     pub search_query: rune::TextEdit,
     pub highlighted_message: Option<String>,
+    pub unread_overrides: HashMap<String, usize>,
+    pub unread_only: bool,
+    pub unread_version: u64,
 }
 
 pub struct ImageFetchState {
@@ -929,9 +932,17 @@ fn fixture_json(
             }
         }
         out_messages.insert(sid.clone(), serde_json::Value::Array(items));
+        let unread_count = if chat.unread_count > 0 { chat.unread_count } else if chat.unread { 1 } else { 0 };
         teams_ext.insert(
             sid.clone(),
-            serde_json::json!({"people": people, "peopleIds": people_ids, "messages": search_msgs, "shared": []}),
+            serde_json::json!({
+                "people": people,
+                "peopleIds": people_ids,
+                "messages": search_msgs,
+                "shared": [],
+                "unread": chat.unread || unread_count > 0,
+                "unreadCount": unread_count
+            }),
         );
     }
     let open = sessions.first().and_then(|s| s["id"].as_str().map(str::to_string));
@@ -1456,6 +1467,127 @@ fn poll_chat(s: &mut App) -> bool {
         }
     }
     changed || switched
+}
+
+pub fn unread_version(s: &App) -> u64 {
+    s.kernel.slots.get(&TEAMS).unread_version
+}
+
+pub fn unread_only(s: &App) -> bool {
+    s.kernel.slots.get(&TEAMS).unread_only
+}
+
+pub fn unread_count(s: &App, session_id: &str) -> usize {
+    if let Some(&count) = s.kernel.slots.get(&TEAMS).unread_overrides.get(session_id) {
+        return count;
+    }
+    let ext = &s.fixture_run.fixture["teams"]["chats"][session_id];
+    let n = ext["unreadCount"].as_u64().unwrap_or(0) as usize;
+    if n > 0 {
+        n
+    } else if ext["unread"].as_bool().unwrap_or(false) {
+        1
+    } else {
+        0
+    }
+}
+
+pub fn mark_read(s: &mut App, session_id: &str) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.unread_overrides.insert(session_id.to_string(), 0);
+    slot.unread_version = slot.unread_version.wrapping_add(1);
+}
+
+pub fn toggle_unread(s: &mut App, session_id: &str) {
+    let next = if unread_count(s, session_id) > 0 { 0 } else { 1 };
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.unread_overrides.insert(session_id.to_string(), next);
+    slot.unread_version = slot.unread_version.wrapping_add(1);
+}
+
+pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
+    let active = unread_only(s);
+    let mut total_unread = 0usize;
+    let mut first_unread: Option<String> = None;
+    for info in s.sessions.iter() {
+        let sid = info.id.to_string();
+        if unread_count(s, &sid) > 0 {
+            total_unread += 1;
+            if first_unread.is_none() {
+                first_unread = Some(sid);
+            }
+        }
+    }
+    let filter_label = if total_unread > 0 {
+        format!("Unread ({total_unread})")
+    } else {
+        "Unread".to_string()
+    };
+    let mut bar = row()
+        .key("teams-unread-bar")
+        .w_full()
+        .px(8.0)
+        .py(4.0)
+        .gap(6.0)
+        .center_y()
+        .child(
+            row()
+                .key("teams-unread-filter")
+                .role("button")
+                .label("Filter unread chats")
+                .px(8.0)
+                .py(3.0)
+                .radius(6.0)
+                .fill(if active { p.info.alpha(0.18) } else { p.layer1 })
+                .hover(p.hover)
+                .on_press(|s: &mut App, tx: &mut Tx| {
+                    let slot = s.kernel.slots.get_mut(&TEAMS);
+                    slot.unread_only = !slot.unread_only;
+                    slot.unread_version = slot.unread_version.wrapping_add(1);
+                    tx.instant();
+                })
+                .child(text(filter_label).font(CAPTION).color(if active { p.info } else { p.text })),
+        );
+    if let Some(target) = first_unread {
+        bar = bar.child(
+            row()
+                .key("teams-jump-unread")
+                .role("button")
+                .label("Jump to unread")
+                .px(8.0)
+                .py(3.0)
+                .radius(6.0)
+                .fill(p.layer1)
+                .hover(p.hover)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    s.open_mentioned(&target, tx);
+                    mark_read(s, &target);
+                    tx.instant();
+                })
+                .child(text("Jump to unread").font(CAPTION).color(p.muted)),
+        );
+    }
+    bar
+}
+
+pub fn header_unread_button(s: &App, p: &Pal, session_id: &str) -> El {
+    let is_unread = unread_count(s, session_id) > 0;
+    let label = if is_unread { "Mark as read" } else { "Mark as unread" };
+    let sid = session_id.to_string();
+    row()
+        .key("teams-toggle-unread")
+        .role("button")
+        .label(label)
+        .px(8.0)
+        .py(4.0)
+        .radius(6.0)
+        .fill(p.layer1)
+        .hover(p.hover)
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            toggle_unread(s, &sid);
+            tx.instant();
+        })
+        .child(text(label).font(CAPTION).color(p.text))
 }
 
 pub fn reaction_version(s: &App) -> u64 {

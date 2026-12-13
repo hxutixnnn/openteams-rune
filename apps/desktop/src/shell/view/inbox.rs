@@ -42,14 +42,25 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
             row().key("inbox-loading").w_full().padding(8.0).justify_center().child(rune_kit::Loader::new().build(&crate::palette::kit(p))),
         );
     }
-    let InboxSnapshot { order, ui, drafts, items, epoch } = InboxSnapshot::of(s);
+    let InboxSnapshot { order, ui, drafts, mut items, epoch } = InboxSnapshot::of(s);
+    if crate::teams::enabled() && crate::teams::unread_only(s) {
+        let filtered: Vec<Line> = items
+            .iter()
+            .copied()
+            .filter(|line| match line {
+                Line::Card { at, .. } => crate::teams::unread_count(s, &order.rows[*at].id) > 0,
+                _ => true,
+            })
+            .collect();
+        items = Rc::from(filtered);
+    }
     // Only the rows in sight are built (a virtual list), whatever Show more shows: each row is
     // its session, and its card reads the session as it stands. The rows' places stand as the
     // groups' gaps did: 2 between cards, 8 under a header, 10 under a group and 2 between groups.
     let n = items.len();
     // The last group's own 10 of padding under it, then the list's 4.
     let pb = if matches!(items.last(), Some(Line::Card { .. } | Line::Draft { .. } | Line::More | Line::Toggle(_))) { 14.0 } else { 4.0 };
-    let version = (order.generation, ui, drafts.to_vec());
+    let version = (order.generation, ui, drafts.to_vec(), crate::teams::enabled().then(|| crate::teams::unread_version(s)));
     let (keys, built, pal) = (Rc::clone(&items), items, *p);
     let (key_order, built_order) = (order.clone(), order.clone());
     let (key_drafts, built_drafts) = (Rc::clone(&drafts), drafts);
@@ -93,6 +104,7 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         })
         // The list's own menu, opened anywhere outside a card (`InboxSessionList`'s `menu`).
         .on_secondary_press(|s: &mut App, press: rune::PointerPress, tx: &mut Tx| open_list_menu(s, press, tx))
+        .children(crate::teams::enabled().then(|| crate::teams::sidebar_unread_bar(s, p)))
         .child(scroller(p, "inbox-scroll", list).grow(1.0))
         .children((ui.working_placement == WorkingPlacement::Shelf && !order.group(Group::Working).is_empty()).then(|| working(s, p, &order, inset)))
 }
@@ -488,6 +500,21 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
         el().key("server").absolute(0.0, 0.0).size(16.0, 16.0).center().label(name.clone()).help(name).help_side(rune::Side::Right).child(icon(&SERVER, 16.0).color(p.icon_muted))
     });
     let mut end = row().key("end").gap(6.0).center_y();
+    if crate::teams::enabled() {
+        let count = crate::teams::unread_count(s, &info.id);
+        if count > 0 {
+            end = end.child(
+                row()
+                    .key(format!("teams-unread-badge-{}", info.id))
+                    .px(6.0)
+                    .py(1.0)
+                    .radius(999.0)
+                    .fill(p.info)
+                    .center()
+                    .child(text(count.to_string()).font(AGE).color(p.standard.surface)),
+            );
+        }
+    }
     match e.status {
         InboxStatus::Ready => {}
         InboxStatus::Working => end = end.child(activity_ring(p)),
@@ -526,13 +553,19 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
     // Follow a focused session card across section/placement/epoch remounts, and rescue focus
     // to a surviving neighbour on removal or section collapse; show ring and scroll only when
     // driven by NAVIGATION keys (`focus-rescue.tsx:58-209`, `inbox.tsx:329`, `opencode#65690`, `opencode#66547`).
+    let sid_for_read = info.id.to_string();
     let mut card = inbox_card_base(s, p, card_key, title, project, &name, selected, highlighted, pin, sub)
         .on_focus_change(move |s: &mut App, focused: bool, tx: &mut Tx| {
             on_card_focus_change(s, focused, &follow_key, group, in_shelf, &card_epoch, tx);
         })
         .on_press(move |s: &mut App, tx: &mut Tx| {
             if !tx.by_keys() { s.inbox_focus.note_pointer(); }
-            if !super::sidebar::selection::handle_press(s, &sel_press, tx) { s.open_inbox_session(&id, tx); }
+            if !super::sidebar::selection::handle_press(s, &sel_press, tx) {
+                s.open_inbox_session(&id, tx);
+                if crate::teams::enabled() {
+                    crate::teams::mark_read(s, &sid_for_read);
+                }
+            }
         })
         .on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| {
             s.inbox_focus.note_pointer();
