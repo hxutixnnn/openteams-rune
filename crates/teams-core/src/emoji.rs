@@ -1,3 +1,75 @@
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+pub const FLUENT: &str = "https://raw.githubusercontent.com/microsoft/fluentui-emoji/1ffb34c752ecf5d402f04cfb4b392c77f57c54bc/";
+
+type Entry = (&'static str, &'static str, &'static str, &'static str);
+
+static FLUENT_ROWS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
+    include_str!("fluent.tsv")
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\t');
+            Some((fields.next()?, fields.next()?, fields.next()?, fields.next()?))
+        })
+        .collect()
+});
+
+static CATALOG: LazyLock<Vec<Entry>> = LazyLock::new(|| {
+    let mut rows: Vec<Entry> = PICKER.iter().map(|&(k, g)| (k, g, k, "-")).collect();
+    for &(key, glyph, label, path) in FLUENT_ROWS.iter() {
+        if let Some(index) = PICKER.iter().position(|&(k, _)| k == key) {
+            rows[index].2 = label;
+        } else {
+            rows.push((key, glyph, label, path));
+        }
+    }
+    rows
+});
+
+static BY_KEY: LazyLock<HashMap<&str, Entry>> = LazyLock::new(|| CATALOG.iter().map(|&v| (v.0, v)).collect());
+const REACTION_ART: &[&str] = &["like", "sarcastic"];
+static BY_FIRST: LazyLock<HashMap<char, Vec<Entry>>> = LazyLock::new(|| {
+    let mut map = HashMap::<char, Vec<Entry>>::new();
+    for &entry in CATALOG.iter() {
+        if REACTION_ART.contains(&entry.0) { continue; }
+        if let Some(c) = entry.1.chars().next() { map.entry(c).or_default().push(entry); }
+    }
+    for &entry in FLUENT_ROWS.iter() {
+        if REACTION_ART.contains(&entry.0) || !PICKER.iter().any(|&(k, _)| k == entry.0) { continue; }
+        if let Some(c) = entry.1.chars().next() { map.entry(c).or_default().push(entry); }
+    }
+    for entries in map.values_mut() {
+        entries.sort_by_key(|e| std::cmp::Reverse(e.1.len()));
+        entries.dedup_by_key(|e| e.1);
+    }
+    map
+});
+
+pub fn search(filter: &str) -> Vec<(&'static str, &'static str)> {
+    let mut hits: Vec<(u8, usize, usize, &'static str, &'static str)> = CATALOG.iter().enumerate().filter_map(|(index, &(key, glyph, label, _))| {
+        if REACTION_ART.contains(&key) { return None; }
+        let rank = if key == filter || label == filter { 0 }
+            else if key.starts_with(filter) { 1 }
+            else if label.starts_with(filter) { 2 }
+            else if key.contains(filter) { 3 }
+            else if label.contains(filter) { 4 }
+            else { return None };
+        Some((rank, label.len(), index, key, glyph))
+    }).collect();
+    hits.sort_by_key(|&(rank, len, index, _, _)| (rank, len, index));
+    hits.into_iter().map(|(_, _, _, key, glyph)| (key, glyph)).collect()
+}
+
+pub fn artwork(key: &str) -> Option<String> {
+    let path = BY_KEY.get(key)?.3;
+    Some(if path == "-" { cdn_url(key) } else { format!("{FLUENT}{path}") })
+}
+
+pub fn fluent_asset(url: &str) -> bool {
+    url.strip_prefix(FLUENT).is_some_and(|path| path.starts_with("assets/") && CATALOG.iter().any(|e| e.3 == path))
+}
+
 pub const CDN_BASE: &str =
     "https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons";
 
@@ -9,6 +81,34 @@ pub fn is_pack_key(key: &str) -> bool {
 
 pub fn cdn_url(key: &str) -> String {
     format!("{CDN_BASE}/{key}/default/40_f.png")
+}
+
+pub fn map_prose(text: &str, mut render: impl FnMut(&str, &str) -> String) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, part) in text.split('`').enumerate() {
+        if i > 0 { out.push('`'); }
+        for word in part.split_inclusive(char::is_whitespace) {
+            if i % 2 != 0 || word.is_ascii() || word.contains("://") || word.contains("](")
+            {
+                out.push_str(word);
+                continue;
+            }
+            let mut rest = word;
+            while !rest.is_empty() {
+                let c = rest.chars().next().unwrap();
+                if let Some(&(key, glyph, _, _)) = BY_FIRST.get(&c).and_then(|items| items.iter().find(|e| rest.starts_with(e.1)))
+                    && !rest[glyph.len()..].starts_with(['\u{200d}', '\u{1f3fb}', '\u{1f3fc}', '\u{1f3fd}', '\u{1f3fe}', '\u{1f3ff}'])
+                {
+                    out.push_str(&render(key, glyph));
+                    rest = &rest[glyph.len()..];
+                } else {
+                    out.push(c);
+                    rest = &rest[c.len_utf8()..];
+                }
+            }
+        }
+    }
+    out
 }
 
 pub fn url_key(url: &str) -> Option<String> {

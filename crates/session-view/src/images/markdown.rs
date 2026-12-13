@@ -294,7 +294,7 @@ impl MdStore {
     }
 
     pub(crate) fn accepts_image(&self, d: Option<&str>, s: &str) -> bool { image_source(d, s).is_some() }
-    pub(crate) fn read_image(&self, directory: Option<&str>, src: &str) -> Result<Option<Image>, String> {
+    pub fn read_image(&self, directory: Option<&str>, src: &str) -> Result<Option<Image>, String> {
         let Some(source) = image_source(directory, src) else { return Ok(None) };
         let image = self.get(source.clone(), MD_MAX_PT);
         match self.failure(&source) {
@@ -717,6 +717,7 @@ fn image_source(directory: Option<&str>, src: &str) -> Option<Source> {
 /// What a reply's markdown needs to show pictures: the store and the session's directory.
 #[derive(Clone)]
 pub struct MdMedia {
+    pub emoji: std::collections::HashMap<String, String>,
     pub store: Rc<MdStore>,
     pub directory: Option<Rc<str>>,
     /// The image the viewer shows now (its matched id), so its place in the reply holds empty

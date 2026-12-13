@@ -109,6 +109,7 @@ pub(super) struct RowShell<'a> {
 impl RowSpec {
     /// An inter-turn gap's drawn height: its own space plus the seam divider beside it.
     pub(super) fn gap_height<S: TimelineHost>(s: &S, height: f32, divider: Option<crate::compaction::Beside>) -> f32 {
+        let height = if s.chat_layout() { height.min(10.0) } else { height };
         (height + divider.map_or(0.0, |beside| crate::compaction::side(s, beside))).max(0.0).round()
     }
 
@@ -164,6 +165,8 @@ impl RowSpec {
         } else { Vec::new() };
         let (md_el, max_w, pl) = super::markdown_view_top(s, p, &t.session, &self.key, shown_body, reveal, streaming, Some(message), prompt, body_scan, &media_skip, stream_key);
         let md_el = if trim_bottom > 0.0 { md_el.mb(-trim_bottom) } else { md_el };
+        let md_el = s.message_surface(p, message, Some(shown_body), md_el);
+        let pt = if s.chat_layout() { 10.0 } else { pt };
         let row = self.wrap_text(s, max_w, pl, streaming, col().w_full().pt(if shown_body.trim().is_empty() { 0.0 } else { pt }).child(md_el));
         match reply_hover(t, mi, part, live, footer) {
             Some(group) => row.hover_group_shared(group).hover_motion(crate::style::INSTANT, crate::style::INSTANT),
@@ -239,7 +242,7 @@ impl RowSpec {
                         hold_math_if(s, has_math);
                         let math_gen = has_math.then(|| rune_kit::math::version(&self.key));
                         let footer = ctx.last_text_part == Some((*message, *part));
-                        let pictures = (body_scan.has(FLAG_IMG) || body_scan.has(FLAG_LINK)).then(|| {
+                        let pictures = (body_scan.has(FLAG_IMG) || body_scan.has(FLAG_LINK) || S::inline_emoji()).then(|| {
                             let m = s.media_store();
                             let directory = s.session_directory(&t.session);
                             (m.markdown.version(), m.viewing.as_ref().map(|v| v.id.as_str()), directory)

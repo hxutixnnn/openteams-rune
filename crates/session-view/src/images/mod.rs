@@ -529,6 +529,7 @@ pub fn fit(w: f32, h: f32, max_w: f32, max_h: f32) -> (f32, f32) {
 pub fn md_media<S: TimelineHost>(s: &S, session: &str) -> markdown::MdMedia {
     let store = s.media_store();
     markdown::MdMedia {
+        emoji: Default::default(),
         store: store.markdown.clone(),
         directory: (!session.is_empty()).then_some(session).or_else(|| s.active_session_id()).and_then(|id| s.session_directory(id)).map(std::rc::Rc::from),
         viewing: store.viewing.as_ref().map(|v| v.id.clone()),
@@ -545,6 +546,14 @@ pub fn md_media<S: TimelineHost>(s: &S, session: &str) -> markdown::MdMedia {
 pub fn markdown_pictures<S: TimelineHost>(p: &Pal, md: rune_kit::Markdown, m: markdown::MdMedia) -> rune_kit::Markdown {
     let pal = *p;
     let (images, favicons) = (m.clone(), m.store.clone());
+    let md = if S::inline_emoji() {
+        let store = m.store.clone();
+        let supplied = m.emoji.clone();
+        md.emoji(move |name| {
+            let url = supplied.get(name).cloned().or_else(|| S::emoji_url(name))?;
+            Some(store.read_image(None, &url).ok()??.pixels().clone())
+        })
+    } else { md };
     let seen = RefCell::new(HashMap::<String, usize>::new());
     md.images(move |src| images.store.read_image(images.directory.as_deref(), src).ok().flatten())
         .link_favicon_key(favicons.favicon_key())

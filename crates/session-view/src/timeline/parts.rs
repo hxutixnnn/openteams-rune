@@ -140,7 +140,7 @@ pub fn user_bubble<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, bod
     let inline = quotes.is_some() && s.inline_quotes();
     let has_body = !body.trim().is_empty();
     let quotes_beside = !inline && quotes.is_some() && has_body;
-    let use_md = crate::user_markdown::active_on(body);
+    let use_md = crate::user_markdown::active_on(body) || (S::inline_emoji() && body.contains(':'));
     let (words, plain_shown, fold) = if use_md {
         let resolved_fold = resolve_fold(s, session, fold, body);
         let wrap_w = crate::fold::text_width(resolved_fold.viewport, quotes_beside);
@@ -246,6 +246,7 @@ pub fn user_bubble<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, bod
     }
     // A right-click anywhere on the bubble opens the chevron's menu, at the pointer.
     let face = crate::images::menu::on_message::<S>(face, session, id);
+    let face = s.message_surface(p, id, None, face);
     let status = s.user_status(p, id);
     let c = col()
         .w_full()
@@ -672,7 +673,10 @@ fn markdown_view_inner<S: TimelineHost>(s: &S, p: &Pal, session: &str, row_key: 
     let links = if !streaming && scan.is_none_or(|sc| sc.has(FLAG_TICK)) { s.code_links(session, src, false) } else { None };
     let col_w = crate::style::content_w().max(0.0);
     let msg_rc: Option<std::rc::Rc<str>> = message.map(std::rc::Rc::from);
-    let make_media = || Some(crate::images::markdown::MdMedia { message: msg_rc.clone(), scope: Some(std::rc::Rc::from(row_key)), ..crate::images::md_media(s, session) });
+    let make_media = || Some(crate::images::markdown::MdMedia {
+        emoji: message.map(|id| s.message_emoji(id)).unwrap_or_default(),
+        message: msg_rc.clone(), scope: Some(std::rc::Rc::from(row_key)), ..crate::images::md_media(s, session)
+    });
     let hints = scan.map(super::row_height::TextScan::markdown_hints);
     // A reply with a ```ui outline in it draws it as parts (`genui`); any other takes this path.
     let render = |body: &str, section_hits, highlights| -> (El, f32, f32) {

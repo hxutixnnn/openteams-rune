@@ -612,6 +612,17 @@ pub fn run_native() {
     launch::attach_console();
     askpass::run_if_asked();
     init_features();
+    if crate::flag("--teams-emoji-proof") {
+        for filter in ["thum", "sun", "heart"] {
+            let keys: Vec<&str> = teams_core::emoji::search(filter).into_iter().take(8).map(|(key, _)| key).collect();
+            println!("emoji-search\t{filter}\t{}", keys.join(","));
+        }
+        println!("emoji-map\t{}", teams_core::emoji::map_prose("👍 👏 😃 😀 ❤️", |key, _| format!(":{key}:")));
+        for key in ["like", "sarcastic", "yes", "clappinghands", "1f603_grinningfacewithbigeyes"] {
+            println!("emoji-art\t{key}\t{}", teams_core::emoji::artwork(key).unwrap_or_default());
+        }
+        return;
+    }
     #[cfg(windows)]
     updater::apply::run_if_asked();
     #[cfg(windows)]
@@ -814,6 +825,14 @@ pub fn run_native() {
     app.run();
     plugin_host::finish_app_quit();
     storage::close();
+    if crate::flag("--teams-marks") {
+        let now = rune::time::now();
+        let uptime = rune::process_age().unwrap_or_default();
+        for (name, at) in rune::marks::marks() {
+            let age = uptime.saturating_sub(now.saturating_duration_since(at));
+            println!("teams-mark {name} {:.3}", age.as_secs_f64() * 1000.0);
+        }
+    }
     // A headless run's marks too (`--launch-trace`): the harness's realtime probes, such as the
     // browser engine's timing.
     launch::trace::finish(1);

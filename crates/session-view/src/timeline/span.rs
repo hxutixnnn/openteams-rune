@@ -682,8 +682,13 @@ pub(super) fn project<S: TimelineHost>(s: &S, t: &Transcript, inp: &Inputs, rang
             let tail_busy = inp.busy() && inp.revert.is_none() && !assistant_settled;
             let at = out.tail_at(t, open.first as usize);
             let reports = notices.len();
-            out.bump_shells(at, reports + 1);
+            let settled_chat = s.chat_layout() && assistant_settled && !open.aborted && !inp.stopped()
+                && matches!(&messages[last], Message::Assistant(a) if !a.has_error() && a.failure().is_none());
+            out.bump_shells(at, reports + usize::from(!settled_chat));
             out.pending.splice(at..at, notices);
+            if settled_chat {
+                return out.finish(t);
+            }
             let at = at + reports;
             let tail = out.tail_extra(t, at);
             out.pending.insert(at, RowSpec {
@@ -754,7 +759,7 @@ fn assistant_step_live(a: &model::Assistant, executing: bool) -> bool {
 /// (`RowContent::TurnFooter`) under its work (`tail_at`), keeping the `tail-{turn}` key it had
 /// while running so it stays where it stood.
 fn seal<S: TimelineHost>(s: &S, t: &Transcript, out: &mut SpanBuilder, open: &Open) {
-    if open.reply.is_none() && !open.aborted {
+    if !open.aborted && (open.reply.is_none() || s.chat_layout()) {
         return;
     }
     let at = out.tail_at(t, open.first as usize);

@@ -13,6 +13,26 @@ use crate::{
 use crate::app::{AGENT_HOVER, CODE_WRAP};
 
 impl session_view::TimelineHost for App {
+    fn chat_layout(&self) -> bool { crate::teams::enabled() }
+    fn inline_emoji() -> bool { crate::teams::enabled() }
+    fn message_emoji(&self, id: &str) -> std::collections::HashMap<String, String> {
+        if !crate::teams::enabled() { return Default::default(); }
+        self.fixture_run.fixture["teams"]["messages"][id]["emoji"].as_object().into_iter()
+            .flatten().filter_map(|(k,v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()
+    }
+    fn emoji_url(name: &str) -> Option<String> {
+        if !crate::teams::enabled() { return None; }
+        teams_core::emoji::artwork(name)
+    }
+
+    fn message_surface(&self, p: &palette::Pal, id: &str, incoming: Option<&str>, body: rune::El) -> rune::El {
+        if self.chat_layout() {
+            crate::teams::message_surface(self, p, id, incoming, body)
+        } else {
+            body
+        }
+    }
+
     fn knobs(&self) -> &rune_knobs::Knobs {
         &self.diag.knobs
     }

@@ -724,7 +724,7 @@
     "content": [
      {
       "type": "text",
-      "text": "**Sam Sample** · 3:01 PM\n\n**Quarterly plan is ready** — sharing the *draft* now. See [the planning doc](https://example.com/quarterly-plan)."
+      "text": "**Quarterly plan is ready** — sharing the *draft* now. See [the planning doc](https://example.com/quarterly-plan).\n\nThe budget section is on page 3.\n\n👍 2  ❤️ 1"
      }
     ],
     "time": {
@@ -733,29 +733,9 @@
     }
    },
    {
-    "id": "msg_teams0002fixture0000",
-    "type": "assistant",
-    "agent": "build",
-    "model": {
-     "id": "teams-chat",
-     "providerID": "teams",
-     "variant": ""
-    },
-    "content": [
-     {
-      "type": "text",
-      "text": "The budget section is on page 3.\n\n👍 2  ❤️ 1"
-     }
-    ],
-    "time": {
-     "created": 1790928220000,
-     "completed": 1790928225000
-    }
-   },
-   {
     "id": "msg_teams0001fixture0000",
     "type": "user",
-    "text": "> **Sam Sample** The budget section is on page 3.\n\nThanks, reviewing this afternoon.\n\n*3:16 PM*",
+    "text": "> **Sam Sample** The budget section is on page 3.\n\nThanks, reviewing this afternoon.",
     "time": {
      "created": 1790929000000
     }
@@ -772,7 +752,7 @@
     "content": [
      {
       "type": "text",
-      "text": "**Priya Nair** · 3:22 PM\n\n**@Alex Example** can you sanity-check the numbers?\n\n```\nbudget_total = 42\n```"
+      "text": "**@Alex Example** can you sanity-check the numbers?\n\n```\nbudget_total = 42\n```"
      }
     ],
     "time": {
@@ -792,7 +772,7 @@
     "content": [
      {
       "type": "text",
-      "text": "**Sam Sample** · 3:26 PM\n\n![image](https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/40_f.png)\n\n📎 [Quarterly plan.pdf](https://example.com/Quarterly%20plan.pdf) (2.4 MB)"
+      "text": "![image](https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/heart/default/40_f.png)\n\n📎 [Quarterly plan.pdf](https://example.com/Quarterly%20plan.pdf) (2.4 MB)"
      }
     ],
     "time": {
@@ -1488,6 +1468,12 @@
  "diffs": {},
  "file_contents": {},
  "teams": {
+  "messages": {
+   "msg_teams0000fixture0000": {"sender": "Sam Sample", "at": 1790928100000, "newDay": true},
+   "msg_teams0001fixture0000": {"at": 1790929000000},
+   "msg_teams0004fixture0000": {"sender": "Priya Nair", "at": 1790929360000},
+   "msg_teams0005fixture0000": {"sender": "Sam Sample", "at": 1790929600000}
+  },
   "chats": {
    "ses_fx0001aaaaaaaaaaaaaaaaaa": {
     "people": [

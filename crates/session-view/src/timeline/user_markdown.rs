@@ -216,7 +216,8 @@ fn prepare_mentions<S: TimelineHost>(s: &S, id: &str, body: &str, rewrite_sessio
 /// Auxiliary memo stamp for Markdown-specific host state on a user row (`0` for plain rows).
 /// Note: callers (`memo_user_row`, `memo_pending_row`) already bail on `"ses_"`.
 pub fn memo_aux<S: TimelineHost>(s: &S, session: &str, row_key: &str, body: &str) -> u64 {
-    if !active_on(body) {
+    let inline_emoji = S::inline_emoji() && body.contains(':');
+    if !active_on(body) && !inline_emoji {
         return 0;
     }
     let mut h = DefaultHasher::new();
@@ -227,7 +228,7 @@ pub fn memo_aux<S: TimelineHost>(s: &S, session: &str, row_key: &str, body: &str
         crate::copied::stamp(s).hash(&mut h);
     }
     let has_tick = body.contains('`');
-    let has_media = body.contains("![") || body.contains("://") || body.contains("www.");
+    let has_media = body.contains("![") || body.contains("://") || body.contains("www.") || inline_emoji;
     if has_tick || has_media {
         s.session_directory(session).hash(&mut h);
     }
@@ -319,6 +320,7 @@ pub fn view<S: TimelineHost>(
         MarkdownExtras { style, highlights, copied, tips, has_session_refs, has_fence, code_links, code_wrap, link_opts },
     );
     let media = crate::images::markdown::MdMedia {
+        emoji: s.message_emoji(id),
         message: Some(Rc::from(id)),
         scope: Some(Rc::from(row_key.as_str())),
         ..crate::images::md_media(s, session)

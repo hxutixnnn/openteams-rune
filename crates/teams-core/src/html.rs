@@ -287,6 +287,10 @@ fn emoji_inline(tag: &str) -> Option<(String, String)> {
         return None;
     }
     let itemid = attr(tag, "itemid").filter(|k| crate::emoji::is_pack_key(k));
+    if let Some(src) = attr(tag, "src").filter(|src| src.starts_with("https://")) {
+        let name = itemid.or_else(|| crate::emoji::url_key(&src)).unwrap_or_else(|| crate::emoji::custom_name(&src));
+        return Some((name, src));
+    }
     if let Some(key) = itemid {
         return Some((key.clone(), crate::emoji::cdn_url(&key)));
     }

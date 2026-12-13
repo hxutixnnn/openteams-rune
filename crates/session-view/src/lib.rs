@@ -137,6 +137,12 @@ macro_rules! delegate_view_state {
 
 /// Host state and callbacks required by interactive timeline parts and overlays.
 pub trait TimelineHost: Sized + 'static {
+    fn chat_layout(&self) -> bool { false }
+    fn emoji_url(_name: &str) -> Option<String> { None }
+    fn message_emoji(&self, _id: &str) -> std::collections::HashMap<String, String> { Default::default() }
+    fn inline_emoji() -> bool { false }
+    fn message_surface(&self, _p: &palette::Pal, _id: &str, _incoming: Option<&str>, body: El) -> El { body }
+
     fn knobs(&self) -> &Knobs;
     fn clock(&self) -> f64;
     /// Current display refresh rate in Hz when the host knows it (e.g. from Rune's

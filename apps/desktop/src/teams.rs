@@ -4,6 +4,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use opencode_kernel::Slot;
+use opencode_i18n::date::{self, Style};
 use rune::TextStyle;
 use rune::{Cx, El, NativeView, Tx, col, el, row, text};
 
@@ -18,6 +19,69 @@ const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
 const BODY_MED: TextStyle = TextStyle::new(13.0, 530.0).lh(16.0);
 const CAPTION: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
 
+fn synthetic_teams_dir() -> Option<std::path::PathBuf> {
+    (crate::headless() && std::env::var_os("OPENTEAMS_RUNE_CACHE_DIR").is_some())
+        .then(|| std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_TEAMS"))
+        .flatten()
+        .map(std::path::PathBuf::from)
+}
+
+fn synthetic_session() -> Session {
+    Session {
+        account_id: "synthetic-account".to_string(),
+        tenant_id: "synthetic-tenant".to_string(),
+        display_name: "Synthetic User".to_string(),
+        csa_base: "https://teams.cloud.microsoft/api/csa/synthetic".to_string(),
+        csa_token: "synthetic".to_string(),
+        messaging_base: "https://teams.cloud.microsoft/api/chatsvc".to_string(),
+        messaging_token: "synthetic".to_string(),
+        refresh_token: "synthetic".to_string(),
+        client_id: "synthetic".to_string(),
+        ..Session::default()
+    }
+}
+
+fn synthetic_array<T: serde::de::DeserializeOwned>(path: &std::path::Path) -> Vec<T> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|body| serde_json::from_slice(&body).ok())
+        .unwrap_or_default()
+}
+
+fn synthetic_fetch(dir: &std::path::Path, cache: &Cache, selected: Option<String>) -> Result<FetchOk, String> {
+    rune::marks::mark("teams.fetch.start");
+    let delay = std::env::var("OPENTEAMS_RUNE_SYNTHETIC_LATENCY_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(75);
+    if delay > 0 {
+        std::thread::sleep(Duration::from_millis(delay));
+    }
+    let mut chats: Vec<Chat> = synthetic_array(&dir.join("chats.json"));
+    let folders: Vec<Folder> = synthetic_array(&dir.join("folders.json"));
+    for chat in chats.iter_mut() {
+        chat.folder_id = folders
+            .iter()
+            .find(|f| f.chat_ids.contains(&chat.id))
+            .map(|f| f.id.clone());
+    }
+    rune::marks::mark("teams.fetch.chats");
+    let wanted = selected.or_else(|| chats.first().map(|c| c.id.clone()));
+    let mut messages: Vec<(String, Vec<Message>)> = Vec::new();
+    if let Some(chat_id) = wanted {
+        let list: Vec<Message> = synthetic_array(&dir.join(format!("messages/{chat_id}.json")));
+        if !list.is_empty() {
+            let _ = cache.save_messages(&chat_id, &list);
+            rune::marks::mark("teams.fetch.history");
+            messages.push((chat_id, list));
+        }
+    }
+    let _ = cache.save_chats(&chats);
+    let _ = cache.save_folders(&folders);
+    rune::marks::mark("teams.fetch.done");
+    Ok(FetchOk { chats, folders, messages, shared: None, session: None })
+}
+
 #[derive(Default)]
 pub struct TeamsSlot {
     pub session: Option<Session>,
@@ -28,6 +92,9 @@ pub struct TeamsSlot {
     pub fetching: bool,
     pub inspector_tab: String,
     pub chat_by_session: HashMap<String, String>,
+    selected_chat: Option<String>,
+    generation: u64,
+    history: Option<Receiver<String>>,
     pub shared_lines: HashMap<String, Vec<String>>,
     pub native: NativeView,
     pub next_renew_at: Option<Instant>,
@@ -41,6 +108,7 @@ pub struct TeamsSlot {
     pub just_signed_in: bool,
     pub image_state: Option<Arc<Mutex<ImageFetchState>>>,
     pub image_fetch_installed: bool,
+    pub emoji_page: (String, usize),
 }
 
 pub struct ImageFetchState {
@@ -181,7 +249,10 @@ pub(crate) static TEAMS: Slot<TeamsSlot> = Slot::new();
 
 pub const SIGNIN_OVERLAY_ID: &str = "dialog.teams_signin";
 
+#[derive(Default)]
 pub struct TeamsUpdate {
+    generation: Option<u64>,
+    target: Option<String>,
     pub json: String,
     pub shared: Option<(String, Vec<String>)>,
     pub session: Option<Session>,
@@ -256,39 +327,37 @@ fn is_mine(message: &Message, self_id: &str, self_name: &str) -> bool {
 }
 
 fn reaction_glyph(key: &str) -> String {
-    teams_core::emoji::PICKER
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, glyph)| glyph.to_string())
-        .unwrap_or_else(|| key.to_string())
+    if teams_core::emoji::artwork(key).is_some() || teams_core::emoji::is_pack_key(key) {
+        format!(":{key}:")
+    } else {
+        key.to_string()
+    }
 }
 
-fn swap_emoji_shortcodes(md: &str) -> String {
-    let mut out = String::with_capacity(md.len());
-    let mut rest = md;
-    while let Some(at) = rest.find(':') {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + 1..];
-        let token_len = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-')).count();
-        let token = &after[..token_len];
-        if token_len >= 2 && after[token_len..].starts_with(':') {
-            if let Some(glyph) = teams_core::emoji::PICKER.iter().find(|(k, _)| *k == token).map(|(_, g)| *g) {
-                out.push_str(glyph);
-            } else if token.starts_with('x') && token.len() == 17 && token[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
-            } else {
-                out.push(':');
-                out.push_str(token);
-                out.push(':');
-            }
-            rest = &after[token_len + 1..];
+fn emoji_prose(md: &str) -> String {
+    if md.is_ascii() { return md.to_owned(); }
+    teams_core::emoji::map_prose(md, |key, _| format!(":{key}:"))
+}
+
+fn shortcode_keys(md: &str) -> Vec<String> {
+    let bytes = md.as_bytes();
+    let name = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-');
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(off) = bytes.get(i..).and_then(|rest| rest.iter().position(|&b| b == b':')) {
+        let open = i + off;
+        let len = bytes[open + 1..].iter().take_while(|&&b| name(b)).count();
+        let close = open + 1 + len;
+        if len > 0 && bytes.get(close) == Some(&b':') {
+            out.push(md[open + 1..close].to_string());
+            i = close + 1;
         } else {
-            out.push(':');
-            rest = after;
+            i = open + 1;
         }
     }
-    out.push_str(rest);
     out
 }
+
 
 fn bold_mentions(md: &str, name: &str) -> String {
     let needle = format!("@{name}");
@@ -345,16 +414,16 @@ fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>) -> String
     let mut has_quote = false;
     for block in teams_core::html::blocks(&message.html) {
         match block {
-            Block::Para(t) => push_block(&mut md, &t, false),
+            Block::Para(t) => push_block(&mut md, &emoji_prose(&t), false),
             Block::Item(t) => {
                 let numbered = t.split_once(". ").is_some_and(|(head, _)| !head.is_empty() && head.bytes().all(|b| b.is_ascii_digit()));
                 let text = if numbered { t } else { format!("- {t}") };
-                push_block(&mut md, &text, true);
+                push_block(&mut md, &emoji_prose(&text), true);
             }
             Block::Quote(t) => {
                 has_quote = true;
                 let text: Vec<String> = t.lines().map(|line| format!("> {line}")).collect();
-                push_block(&mut md, &text.join("\n"), false);
+                push_block(&mut md, &emoji_prose(&text.join("\n")), false);
             }
             Block::Code(t) => push_block(&mut md, &format!("```\n{}\n```", t.trim_end_matches('\n')), false),
             Block::Image(url) => {
@@ -363,7 +432,6 @@ fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>) -> String
             }
         }
     }
-    let mut md = swap_emoji_shortcodes(&md);
     for mention in &message.mentions {
         if !mention.name.is_empty() {
             md = bold_mentions(&md, &mention.name);
@@ -399,6 +467,33 @@ fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>) -> String
     md.trim().to_string()
 }
 
+pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>, body: El) -> El {
+    let meta = &s.fixture_run.fixture["teams"]["messages"][id];
+    if !meta.is_object() {
+        return match incoming {
+            Some(source) => col().child(body).children(session_view::timeline::default_user_menu(s, p, id, source)),
+            None => body,
+        };
+    }
+    let at = meta["at"].as_i64().filter(|ms| *ms > 0).map(|ms| opencode_ui::style::moment(rune::LocalTime::at(ms)));
+    let style = if meta["newDay"] == true { Style::MonthDayYearTime } else { Style::Time };
+    let stamp = at.map(|m| text(date::format(style, m)).key("teams-time").font(CAPTION).color(p.muted));
+    let Some(source) = incoming else {
+        let fill = opencode_ui::palette::flat(p.info.alpha(if p.dark { 0.18 } else { 0.10 }), p.layer1);
+        return col().key("teams-outgoing").shrink().items_end().gap(4.0).children(stamp).child(body.fill(fill));
+    };
+    let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
+    let initials = sender.split_whitespace().filter_map(|word| word.chars().next()).take(2).flat_map(char::to_uppercase).collect::<String>();
+    let avatar = el().key("teams-avatar").size(30.0, 30.0).radius(15.0).center().fill(p.info.alpha(0.14))
+        .child(text(initials).font(BODY_MED).color(p.info));
+    let header = row().key("teams-sender").center_y().gap(8.0)
+        .child(text(sender.to_owned()).font(BODY_MED).color(p.text).shrink().truncate()).children(stamp)
+        .children(session_view::timeline::default_user_menu(s, p, id, source));
+    let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(5.0).px(12.0).py(9.0)
+        .corners([3.0, 12.0, 12.0, 12.0]).fill(p.layer1).child(header).child(body);
+    row().w_full().child(row().w_frac(0.86).gap(9.0).child(avatar).child(bubble))
+}
+
 fn fixture_json(
     chats: &[Chat],
     folders: &[Folder],
@@ -432,6 +527,7 @@ fn fixture_json(
     let mut sessions: Vec<serde_json::Value> = Vec::new();
     let mut out_messages: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
     let mut teams_ext: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    let mut headers = serde_json::Map::new();
     let mut chat_by_session: HashMap<String, String> = HashMap::new();
     for (idx, chat) in chats.iter().enumerate() {
         let sid = session_id_for(&chat.id);
@@ -465,6 +561,7 @@ fn fixture_json(
             let mut sorted: Vec<&Message> = list.iter().collect();
             sorted.sort_by_key(|m| teams_core::client::arrival_ms(&m.arrival).unwrap_or(0));
             let by_id: HashMap<String, &Message> = sorted.iter().map(|m| (m.id.clone(), *m)).collect();
+            let mut last_day = None;
             let mut idx = 0;
             while idx < sorted.len() {
                 let first = sorted[idx];
@@ -487,24 +584,37 @@ fn fixture_json(
                     }
                     let next_ms = teams_core::client::arrival_ms(&next.arrival).unwrap_or(0);
                     let next_day = if next_ms > 0 { teams_core::client::local_day(next_ms) } else { i64::MIN };
-                    if next_day != first_day {
+                    if first_ms == 0 || next_day != first_day || next_ms.saturating_sub(first_ms) > 300_000 {
                         break;
                     }
                     end += 1;
                 }
-                let bodies: Vec<String> = sorted[idx..end].iter().map(|m| body_markdown(m, &by_id)).filter(|t| !t.trim().is_empty()).collect();
+                let group = &sorted[idx..end];
+                let bodies: Vec<String> = group.iter().map(|m| body_markdown(m, &by_id)).filter(|t| !t.trim().is_empty()).collect();
                 idx = end;
                 if bodies.is_empty() {
                     continue;
                 }
                 let at = teams_core::client::arrival_ms(&first.arrival).map(|v| v as i64).unwrap_or(updated);
                 let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, &first.id])[..24]);
-                let time_label = if first_ms > 0 { teams_core::client::local_time_label(first_ms) } else { String::new() };
-                if first_mine {
-                    let mut text = bodies.join("\n\n");
-                    if !time_label.is_empty() {
-                        text = format!("{text}\n\n*{time_label}*");
+                let new_day = last_day != Some(first_day);
+                last_day = Some(first_day);
+                let text = bodies.join("\n\n");
+                let mut emoji: HashMap<String, String> = group.iter().filter(|m| m.html.contains("Emoji"))
+                    .flat_map(|m| teams_core::html::inline_emojis(&m.html))
+                    .filter(|(_, url)| teams_core::client::media_access(url).is_ok()).collect();
+                for reaction in group.iter().flat_map(|m| m.reactions.iter()) {
+                    if teams_core::emoji::is_pack_key(&reaction.key) {
+                        emoji.entry(reaction.key.clone()).or_insert_with(|| teams_core::emoji::cdn_url(&reaction.key));
                     }
+                }
+                for key in shortcode_keys(&text) {
+                    if let Some(url) = teams_core::emoji::artwork(&key) {
+                        emoji.entry(key).or_insert(url);
+                    }
+                }
+                headers.insert(mid.clone(), serde_json::json!({"sender": first.sender_name, "at": first_ms, "newDay": new_day, "emoji": emoji}));
+                if first_mine {
                     items.push(serde_json::json!({
                         "id": mid,
                         "type": "user",
@@ -516,8 +626,6 @@ fn fixture_json(
                     if !people.contains(&name) {
                         people.push(name.clone());
                     }
-                    let header = if time_label.is_empty() { format!("**{name}**") } else { format!("**{name}** · {time_label}") };
-                    let text = format!("{header}\n\n{}", bodies.join("\n\n"));
                     items.push(serde_json::json!({
                         "id": mid,
                         "type": "assistant",
@@ -540,12 +648,14 @@ fn fixture_json(
             if !people.contains(&sender) {
                 people.push(sender.clone());
             }
+            let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, "preview"])[..24]);
+            headers.insert(mid.clone(), serde_json::json!({"sender": sender, "at": teams_core::client::arrival_ms(&chat.ts), "newDay": true}));
             items.push(serde_json::json!({
-                "id": format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, "preview"])[..24]),
+                "id": mid,
                 "type": "assistant",
                 "agent": "build",
                 "model": {"id": "teams-chat", "providerID": "teams", "variant": ""},
-                "content": [{"type": "text", "text": format!("{sender}: {}", chat.preview)}],
+                "content": [{"type": "text", "text": chat.preview}],
                 "time": {"created": updated, "completed": updated + 5_000}
             }));
         }
@@ -588,19 +698,19 @@ fn fixture_json(
         "vcs": {},
         "diffs": {},
         "file_contents": {},
-        "teams": {"chats": teams_ext}
+        "teams": {"chats": teams_ext, "messages": headers, "mapping": chat_by_session}
     });
     (root.to_string(), chat_by_session)
 }
 
-fn fixture_from_cache(cache: &Cache, session: Option<&Session>) -> Option<(String, HashMap<String, String>)> {
+fn fixture_from_cache(cache: &Cache, session: Option<&Session>, selected: Option<&str>) -> Option<(String, HashMap<String, String>)> {
     let chats = cache.load_chats();
     if chats.is_empty() {
         return None;
     }
     let folders = cache.load_folders();
     let mut messages: HashMap<String, Vec<Message>> = HashMap::new();
-    for chat in &chats {
+    if let Some(chat) = selected.map_or_else(|| chats.first(), |id| chats.iter().find(|c| c.id == id)) {
         let list = cache.load_messages(&chat.id);
         if !list.is_empty() {
             messages.insert(chat.id.clone(), list);
@@ -613,6 +723,9 @@ fn fixture_from_cache(cache: &Cache, session: Option<&Session>) -> Option<(Strin
 }
 
 fn fetch_data(session: &Session, cache: &Cache, selected: Option<String>) -> Result<FetchOk, String> {
+    if let Some(dir) = synthetic_teams_dir() {
+        return synthetic_fetch(&dir, cache, selected);
+    }
     let client = HttpTeamsRead::new(session.clone());
     let (mut chats, _) = client.chats(None)?;
     let folders = client.folders()?;
@@ -623,7 +736,6 @@ fn fetch_data(session: &Session, cache: &Cache, selected: Option<String>) -> Res
             .map(|f| f.id.clone());
     }
     let mut messages: Vec<(String, Vec<Message>)> = Vec::new();
-    let mut shared: Option<(String, Vec<String>)> = None;
     if let Some(chat_id) = &selected {
         let (msgs, _) = client.messages(chat_id, None)?;
         let is_unread = chats.iter().any(|c| &c.id == chat_id && c.unread);
@@ -640,27 +752,29 @@ fn fetch_data(session: &Session, cache: &Cache, selected: Option<String>) -> Res
             }
         }
         let _ = cache.save_messages(chat_id, &msgs);
-        if let Ok(items) = teams_core::client::shared_items(session, chat_id) {
-            let lines: Vec<String> = items
-                .iter()
-                .filter_map(|item| {
-                    let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
-                    if title.is_empty() {
-                        None
-                    } else if item.shared_by.is_empty() {
-                        Some(format!("{} - {}", item.kind, title))
-                    } else {
-                        Some(format!("{} - {} ({})", item.kind, title, item.shared_by))
-                    }
-                })
-                .collect();
-            shared = Some((session_id_for(chat_id), lines));
-        }
         messages.push((chat_id.clone(), msgs));
     }
     let _ = cache.save_chats(&chats);
     let _ = cache.save_folders(&folders);
-    Ok(FetchOk { chats, folders, messages, shared, session: None })
+    Ok(FetchOk { chats, folders, messages, shared: None, session: None })
+}
+
+fn shared_for_chat(session: &Session, chat_id: &str) -> Option<(String, Vec<String>)> {
+    let items = teams_core::client::shared_items(session, chat_id).ok()?;
+    let lines: Vec<String> = items
+        .iter()
+        .filter_map(|item| {
+            let title = if item.title.is_empty() { item.url.clone() } else { item.title.clone() };
+            if title.is_empty() {
+                None
+            } else if item.shared_by.is_empty() {
+                Some(format!("{} - {}", item.kind, title))
+            } else {
+                Some(format!("{} - {} ({})", item.kind, title, item.shared_by))
+            }
+        })
+        .collect();
+    Some((session_id_for(chat_id), lines))
 }
 
 fn run_fetch(session: Session, cache: Cache, selected: Option<String>) -> Result<FetchOk, String> {
@@ -689,9 +803,9 @@ fn spawn_renew(session: Session, tx: Sender<TeamsUpdate>) {
         let update = match teams_core::client::renew_session(&session) {
             Ok(renewed) => {
                 let _ = teams_core::keychain::save_session(&renewed);
-                TeamsUpdate { json: String::new(), shared: None, session: Some(renewed), renew_failed: false }
+                TeamsUpdate { session: Some(renewed), ..Default::default() }
             }
-            Err(_) => TeamsUpdate { json: String::new(), shared: None, session: None, renew_failed: true },
+            Err(_) => TeamsUpdate { renew_failed: true, ..Default::default() },
         };
         let _ = tx.send(update);
     });
@@ -705,7 +819,10 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
     if !enabled() || crate::demo::requested() {
         return None;
     }
-    let session = if crate::headless() {
+    let synthetic = synthetic_teams_dir().is_some();
+    let session = if synthetic {
+        Some(synthetic_session())
+    } else if crate::headless() {
         None
     } else {
         teams_core::keychain::load_session().filter(|s| s.is_signed_in())
@@ -713,35 +830,34 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
     let (json, mapping, live_session, cache, auth_failed) = match session {
         Some(sess) => {
             let cache = Cache::for_session(&sess.account_id, &sess.tenant_id);
-            match fixture_from_cache(&cache, Some(&sess)) {
+            rune::marks::mark("teams.fixture.cache");
+            match fixture_from_cache(&cache, Some(&sess), None) {
                 Some((json, mapping)) => (Some(json), mapping, Some(sess), cache, false),
-                None => match run_fetch(sess.clone(), cache.clone(), None) {
-                    Ok(ok) => {
-                        let messages: HashMap<String, Vec<Message>> = ok.messages.into_iter().collect();
-                        let (json, mapping) = fixture_json(&ok.chats, &ok.folders, &messages, &sess.display_name, &sess.account_id);
-                        (Some(json), mapping, Some(sess), cache, false)
-                    }
-                    Err(_) => (None, HashMap::new(), Some(sess), cache, true),
-                },
+                None => {
+                    let (json, mapping) = fixture_json(&[], &[], &HashMap::new(), &sess.display_name, &sess.account_id);
+                    (Some(json), mapping, Some(sess), cache, false)
+                }
             }
         }
         None => {
             let cache = Cache::unpartitioned();
-            match fixture_from_cache(&cache, None) {
+            match fixture_from_cache(&cache, None, None) {
                 Some((json, mapping)) => (Some(json), mapping, None, cache, false),
                 None => (None, HashMap::new(), None, cache, false),
             }
         }
     };
+    rune::marks::mark("teams.fixture.catalog");
     let (tx, rx) = channel();
     let last_fetch = if live_session.is_some() {
         Instant::now().checked_sub(Duration::from_secs(31))
     } else {
         Some(Instant::now())
     };
-    let renew_at_startup = live_session
-        .as_ref()
-        .is_some_and(|sess| !auth_failed && teams_core::client::proactive_renew_due(sess, teams_core::client::now_epoch_secs()));
+    let renew_at_startup = !synthetic
+        && live_session
+            .as_ref()
+            .is_some_and(|sess| !auth_failed && teams_core::client::proactive_renew_due(sess, teams_core::client::now_epoch_secs()));
     {
         let slot = app.kernel.slots.get_mut(&TEAMS);
         slot.session = live_session.clone();
@@ -764,6 +880,16 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
             spawn_renew(sess, tx);
         }
     }
+    rune::marks::mark("teams.fixture.ready");
+    if synthetic
+        && let Some(json) = &json
+    {
+        let sessions = serde_json::from_str::<serde_json::Value>(json)
+            .ok()
+            .and_then(|v| v["sessions"].as_array().map(|items| items.len()))
+            .unwrap_or(0);
+        println!("teams-fixture\t{sessions}");
+    }
     json
 }
 
@@ -771,11 +897,14 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     let _ = teams_core::keychain::save_session(&sess);
     teams_core::signin::silent_stop();
     let cache = Cache::for_session(&sess.account_id, &sess.tenant_id);
-    let cached = fixture_from_cache(&cache, Some(&sess));
+    let cached = fixture_from_cache(&cache, Some(&sess), None);
     {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         slot.session = Some(sess.clone());
         slot.cache = Some(cache);
+        slot.selected_chat = None;
+        slot.generation += 1;
+        slot.history = None;
         slot.auth_failed = false;
         slot.silent_running = false;
         slot.next_renew_at = Some(Instant::now() + Duration::from_secs(45 * 60));
@@ -868,21 +997,102 @@ fn drive_auth(s: &mut App) -> bool {
     changed
 }
 
+fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog: bool) -> bool {
+    use opencode_kit::model;
+    let Ok((mut data, transcripts)) = model::parse_fixture_json(json) else { return false };
+    let selected = target.map(session_id_for);
+    if catalog {
+        let mut sessions = model::parse_sessions(&data["sessions"]);
+        let ids: std::collections::HashSet<_> = sessions.iter().map(|v| v.id.clone()).collect();
+        sessions.extend(std::mem::take(&mut *s.sessions).into_iter().filter(|v| !ids.contains(&v.id)));
+        *s.sessions = sessions;
+        let mut projects = model::parse_projects(&data["projects"]);
+        let ids: std::collections::HashSet<_> = projects.iter().map(|v| v.id.clone()).collect();
+        projects.extend(std::mem::take(&mut *s.projects).into_iter().filter(|v| !ids.contains(&v.id)));
+        *s.projects = projects;
+        if let Some(mapping) = data["teams"]["mapping"].as_object() {
+            s.kernel.slots.get_mut(&TEAMS).chat_by_session.extend(mapping.iter().filter_map(|(k,v)| Some((k.clone(), v.as_str()?.to_owned()))));
+        }
+    }
+    for (sid, messages) in transcripts {
+        if selected.as_ref() == Some(&sid) || (catalog && s.transcripts.get(&sid).is_none()) {
+            s.transcripts.insert(sid.clone(), model::Transcript::new(sid, messages));
+        }
+    }
+    let mut emoji_urls: Vec<String> = Vec::new();
+    for key in ["messages", "chats"] {
+        if let Some(values) = data["teams"][key].take().as_object() {
+            let dest = &mut s.fixture_run.fixture["teams"][key];
+            if !dest.is_object() { *dest = serde_json::json!({}); }
+            for (id, value) in values {
+                if key == "messages" && let Some(emoji) = value["emoji"].as_object() {
+                    emoji_urls.extend(emoji.values().filter_map(|url| url.as_str().map(str::to_owned)));
+                }
+                if key == "messages" || selected.as_ref() == Some(id) || dest.get(id).is_none() {
+                    dest[id] = value.clone();
+                }
+            }
+        }
+    }
+    let store = &s.composer_ext.attach.store.markdown;
+    for url in emoji_urls {
+        let _ = store.read_image(None, &url);
+    }
+    true
+}
+
 pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
-    if !enabled() || crate::headless() {
+    if !enabled() || (crate::headless() && synthetic_teams_dir().is_none()) {
         return false;
     }
-    let update = {
+    let changed = poll_chat(s);
+    if synthetic_teams_dir().is_some() && s.kernel.slots.untracked(&TEAMS).fetching {
+        _tx.wake_after(Duration::from_millis(40));
+    }
+    changed
+}
+
+fn poll_chat(s: &mut App) -> bool {
+    let active = match &*s.route {
+        crate::Route::Session { id, .. } => s.kernel.slots.get(&TEAMS).chat_by_session.get(id.as_str()).cloned(),
+        _ => None,
+    };
+    let (update, switched, generation, cached) = {
         let slot = s.kernel.slots.get_mut(&TEAMS);
-        let update = slot.rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        if update.is_some() {
-            slot.fetching = false;
-            slot.renewing = false;
+        let switched = slot.selected_chat != active;
+        if switched {
+            slot.selected_chat = active.clone();
+            slot.generation += 1;
+            slot.history = None;
+            slot.last_fetch = Instant::now().checked_sub(Duration::from_secs(31));
+            if let (Some(cache), Some(id)) = (slot.cache.clone(), active.clone()) {
+                let (send, recv) = channel();
+                slot.history = Some(recv);
+                let session = slot.session.clone();
+                std::thread::spawn(move || {
+                    let chats = cache.load_chats();
+                    let Some(chat) = chats.into_iter().find(|c| c.id == id) else { return };
+                    let list = cache.load_messages(&id);
+                    if list.is_empty() { return; }
+                    let (name, account) = session.as_ref().map(|s| (s.display_name.as_str(), s.account_id.as_str())).unwrap_or_default();
+                    let (json, _) = fixture_json(&[chat], &[], &HashMap::from([(id, list)]), name, account);
+                    let _ = send.send(json);
+                });
+            }
         }
-        update
+        let cached = slot.history.take().and_then(|rx| match rx.try_recv() {
+            Ok(json) => Some(json),
+            Err(std::sync::mpsc::TryRecvError::Empty) => { slot.history = Some(rx); None }
+            Err(_) => None,
+        });
+        let update = slot.rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(u) = &update {
+            if u.generation.is_some() { slot.fetching = false; }
+            if u.session.is_some() || u.renew_failed { slot.renewing = false; }
+        }
+        (update, switched, slot.generation, cached)
     };
     if let Some(update) = update {
-        let applied = update.session.is_some() || update.renew_failed;
         {
             let slot = s.kernel.slots.get_mut(&TEAMS);
             if update.renew_failed {
@@ -893,20 +1103,29 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
                 slot.auth_failed = false;
                 slot.next_renew_at = Some(Instant::now() + Duration::from_secs(45 * 60));
             }
-            if let Some((sid, lines)) = &update.shared {
+            if update.generation.is_none_or(|g| g == generation) && let Some((sid, lines)) = &update.shared {
                 slot.shared_lines.insert(sid.clone(), lines.clone());
             }
         }
-        if !update.json.is_empty() {
-            s.load_fixture(&update.json);
-            return true;
-        }
-        if applied && update.session.is_some() {
-            sync_image_state(s);
-            return true;
+        if update.session.is_some() { sync_image_state(s); }
+        if !update.json.is_empty() && update.target == active && update.generation.is_none_or(|g| g == generation) {
+            rune::marks::mark("teams.fetch.merged");
+            s.kernel.slots.get_mut(&TEAMS).history = None;
+            let merged = merge_chat(s, &update.json, active.as_deref(), true);
+            if merged
+                && synthetic_teams_dir().is_some()
+                && !matches!(&*s.route, crate::Route::Session { .. })
+                && let Some(sid) = serde_json::from_str::<serde_json::Value>(&update.json).ok().and_then(|v| v["tabs"][0].as_str().map(str::to_owned))
+            {
+                *s.route = crate::Route::here(sid);
+            }
+            return merged;
         }
     }
-    let changed = drive_auth(s);
+    if cached.is_some() {
+        rune::marks::mark("teams.history.cached");
+    }
+    let changed = cached.is_some_and(|json| merge_chat(s, &json, active.as_deref(), false)) | drive_auth(s);
     let (session, cache, selected, tx, due) = {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         let route_chat = match &*s.route {
@@ -934,7 +1153,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     if due {
         if let (Some(session), Some(cache), Some(tx)) = (session, cache, tx) {
             std::thread::spawn(move || {
-                let update = match run_fetch(session.clone(), cache, selected) {
+                let update = match run_fetch(session.clone(), cache, selected.clone()) {
                     Ok(ok) => {
                         let messages: HashMap<String, Vec<Message>> = ok.messages.into_iter().collect();
                         let (json, _) = fixture_json(
@@ -944,9 +1163,11 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
                             &session.display_name,
                             &session.account_id,
                         );
-                        TeamsUpdate { json, shared: ok.shared, session: ok.session, renew_failed: false }
+                        TeamsUpdate { generation: Some(generation), target: selected.clone(), json, shared: ok.shared, session: ok.session, renew_failed: false }
                     }
                     Err(e) => TeamsUpdate {
+                        generation: Some(generation),
+                        target: selected.clone(),
                         json: String::new(),
                         shared: None,
                         session: None,
@@ -954,20 +1175,29 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
                     },
                 };
                 let _ = tx.send(update);
+                if synthetic_teams_dir().is_none() {
+                    if let Some(chat_id) = selected {
+                        if let Some(shared) = shared_for_chat(&session, &chat_id) {
+                            rune::marks::mark("teams.shared.done");
+                            let _ = tx.send(TeamsUpdate { generation: None, target: None, shared: Some(shared), ..Default::default() });
+                        }
+                    }
+                }
             });
         }
     }
-    changed
+    changed || switched
 }
 
 pub fn send_fixture(s: &App, session_id: &str, text: &str) -> bool {
-    let (session, cache, tx, chat_id) = {
+    let (session, cache, tx, chat_id, generation) = {
         let slot = s.kernel.slots.untracked(&TEAMS);
         (
             slot.session.clone(),
             slot.cache.clone(),
             slot.tx.clone(),
             slot.chat_by_session.get(session_id).cloned(),
+            slot.generation,
         )
     };
     let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (session, cache, tx, chat_id) else {
@@ -976,16 +1206,16 @@ pub fn send_fixture(s: &App, session_id: &str, text: &str) -> bool {
     let text = text.to_string();
     std::thread::spawn(move || {
         if teams_core::client::send_message(&session, &chat_id, &text, None).is_err() {
-            let _ = tx.send(TeamsUpdate { json: String::new(), shared: None, session: None, renew_failed: false });
+            let _ = tx.send(TeamsUpdate::default());
             return;
         }
         let client = HttpTeamsRead::new(session.clone());
         if let Ok((msgs, _)) = client.messages(&chat_id, None) {
             let _ = cache.save_messages(&chat_id, &msgs);
         }
-        let _ = tx.send(match fixture_from_cache(&cache, Some(&session)) {
-            Some((json, _)) => TeamsUpdate { json, shared: None, session: None, renew_failed: false },
-            None => TeamsUpdate { json: String::new(), shared: None, session: None, renew_failed: false },
+        let _ = tx.send(match fixture_from_cache(&cache, Some(&session), Some(&chat_id)) {
+            Some((json, _)) => TeamsUpdate { generation: Some(generation), target: Some(chat_id), json, ..Default::default() },
+            None => TeamsUpdate::default(),
         });
     });
     true
@@ -1161,6 +1391,17 @@ pub fn account_label(s: &App) -> Option<String> {
             sess.display_name.clone()
         }
     })
+}
+
+pub fn emoji_page(s: &App, filter: &str) -> usize {
+    let (page_filter, page) = &s.kernel.slots.untracked(&TEAMS).emoji_page;
+    if page_filter == filter { *page } else { 0 }
+}
+
+pub fn emoji_turn_page(s: &mut App, filter: &str, pages: usize) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let page = if slot.emoji_page.0 == filter { slot.emoji_page.1 } else { 0 };
+    slot.emoji_page = (filter.to_string(), (page + 1) % pages.max(1));
 }
 
 pub fn auth_ui_active(s: &App) -> bool {

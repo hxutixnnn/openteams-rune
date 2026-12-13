@@ -542,6 +542,7 @@ pub(crate) fn markdown_styled_wrap_scanned<S: TimelineHost, H: rune_kit::markdow
             })
             .collect();
         let (has_img, has_link) = hints.map_or((true, true), |h| (h.has_img, h.has_link));
+        let has_img = has_img || (S::inline_emoji() && md_src.contains(':'));
         let media = if has_img || has_link { make_media() } else { None };
         let link_opts = MarkdownLinkOpts {
             check_can_open_session: false,

@@ -840,7 +840,7 @@ pub enum MediaAccess {
 pub fn media_access(url: &str) -> Result<MediaAccess, String> {
     let target = fullsize_image_url(url);
     let host = host_of(&target).ok_or("unsafe media URL")?;
-    if media_is_plain_cdn(&host) {
+    if media_is_plain_cdn(&host) || crate::emoji::fluent_asset(&target) {
         return Ok(MediaAccess::Public);
     }
     if host.ends_with(".asm.skype.com") || host == "asyncgw.teams.microsoft.com" || host.ends_with(".asyncgw.teams.microsoft.com") {
@@ -1193,7 +1193,7 @@ fn escape_html(text: &str) -> String {
 pub fn new_client_message_id() -> String {
     let mut state = (now_ms() as u64)
         .wrapping_mul(0x9e3779b97f4a7c15)
-        .wrapping_add(std::process::id() as u64 * 0x2545f4914f6cdd1d);
+        .wrapping_add((std::process::id() as u64).wrapping_mul(0x2545f4914f6cdd1d));
     let mut out = String::with_capacity(19);
     for i in 0..19 {
         state ^= state << 13;
@@ -1268,6 +1268,20 @@ fn messaging_perform(
     Ok((text, location))
 }
 
+fn emoji_paragraphs(text: &str) -> Option<String> {
+    if text.is_ascii() { return None; }
+    let mut found = false;
+    let html = crate::emoji::map_prose(&escape_html(text), |key, glyph| {
+        if crate::emoji::artwork(key).is_some_and(|url| url.starts_with(crate::emoji::FLUENT)) {
+            return glyph.to_owned();
+        }
+        found = true;
+        let url = crate::emoji::cdn_url(key);
+        format!(r#"<img itemscope="" itemtype="http://schema.skype.com/Emoji" itemid="{key}" src="{url}" alt="{glyph}">"#)
+    });
+    found.then(|| html.split('\n').map(|line| format!("<p>{line}</p>")).collect())
+}
+
 pub fn send_message(
     session: &Session,
     chat_id: &str,
@@ -1288,10 +1302,10 @@ pub fn send_message(
             if let Some(obj) = properties.as_object_mut() {
                 obj.insert("qtdMsgs".to_string(), Value::String(quote.to_string()));
             }
-            let paragraphs: String = text
+            let paragraphs: String = emoji_paragraphs(text).unwrap_or_else(|| text
                 .split('\n')
                 .map(|line| format!("<p>{}</p>", escape_html(line)))
-                .collect();
+                .collect());
             let block = format!(
                 "<blockquote itemscope=\"\" itemtype=\"http://schema.skype.com/Reply\" itemid=\"{}\"><strong itemprop=\"mri\" itemid=\"{}\">{}</strong><span itemprop=\"time\" itemid=\"{}\"></span><p itemprop=\"preview\">{}</p></blockquote>",
                 r.message_id,
@@ -1302,7 +1316,10 @@ pub fn send_message(
             );
             (format!("{block}{paragraphs}"), "RichText/Html")
         }
-        None => (text.to_string(), "Text"),
+        None => match emoji_paragraphs(text) {
+            Some(html) if html.len() <= 28_000 => (html, "RichText/Html"),
+            _ => (text.to_string(), "Text"),
+        },
     };
     if content.len() > 28_000 {
         return Err("message too large".to_string());
@@ -1315,6 +1332,14 @@ pub fn send_message(
         "imdisplayname": session.display_name, "clientmessageid": new_client_message_id(),
         "callId": "", "state": 0, "version": "0", "amsreferences": [], "properties": properties
     });
+    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        let line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content});
+        use std::io::Write as _;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+        return Ok("1".to_string());
+    }
     let (_text, location) = messaging_perform(session, chat_id, "/messages", "POST", None, Some(body))?;
     let id = location
         .as_deref()

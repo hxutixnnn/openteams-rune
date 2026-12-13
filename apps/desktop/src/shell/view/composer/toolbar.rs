@@ -10,6 +10,60 @@ use opencode_i18n::t;
 use super::super::narrow::{self, Agent};
 use super::super::*;
 use super::picker_trigger;
+use session_view::TimelineHost as _;
+use session_view::composer::ComposerHost as _;
+
+fn emoji_query(s: &App) -> Option<&str> {
+    let (start, end) = s.composer.range();
+    if start != end || s.composer.is_composing() { return None; }
+    let before = s.composer.text.get(..end)?;
+    let word = before.rsplit(char::is_whitespace).next()?.strip_prefix(':')?;
+    (before.matches('`').count() % 2 == 0 && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).then_some(word)
+}
+
+fn emoji_items(s: &App, p: &Pal) -> Vec<El> {
+    let Some(query) = emoji_query(s) else {
+        return vec![row().key("teams-emoji").role("button").label("Search emoji").help("Type : to search emoji")
+            .size(28.0, 28.0).radius(6.0).hover(p.hover).center().child(text("☺").color(p.muted))
+            .on_press(|s: &mut App, tx: &mut rune::Tx| {
+                let start = s.composer.range().0;
+                let space = s.composer.text[..start].chars().next_back().is_some_and(|c| !c.is_whitespace());
+                s.composer.insert(if space { " :" } else { ":" });
+                s.composer.focused = true;
+                s.composer_on_change(tx);
+            })];
+    };
+    let filter = query.to_ascii_lowercase();
+    let hits = teams_core::emoji::search(&filter);
+    let limit = if s.narrow() { 4 } else { 8 };
+    let pages = hits.len().div_ceil(limit).max(1);
+    let page = crate::teams::emoji_page(s, &filter).min(pages - 1);
+    let start = page * limit;
+    let mut items: Vec<El> = hits[start..hits.len().min(start + limit)].iter().map(|&(key, glyph)| {
+        let face = match s.media_store().markdown.read_image(None, &teams_core::emoji::artwork(key).unwrap()) {
+            Ok(Some(img)) => el().size(21.0, 21.0).pixels_fit(img.pixels(), rune::SurfaceFit::Fit),
+            _ => text(glyph),
+        };
+        row().key(format!("emoji-{key}")).role("button").label(key).help(key).center().size(28.0, 28.0)
+            .radius(6.0).hover(p.hover).child(face).on_press(move |s: &mut App, tx: &mut rune::Tx| {
+                let Some(len) = emoji_query(s).map(str::len) else { return };
+                let end = s.composer.range().1;
+                s.composer.set_selection(end - len - 1, end);
+                s.composer.insert(glyph);
+                s.composer.focused = true;
+                s.composer_on_change(tx);
+            })
+    }).collect();
+    if pages > 1 {
+        let filter = filter.clone();
+        items.push(row().key("emoji-more").role("button").label(format!("more emoji {}/{}", page + 1, pages))
+            .help("Show more emoji results").center().size(28.0, 28.0).radius(6.0).hover(p.hover)
+            .child(text("›").color(p.muted)).on_press(move |s: &mut App, _tx: &mut rune::Tx| {
+                crate::teams::emoji_turn_page(s, &filter, pages);
+            }));
+    }
+    items
+}
 
 /// The leading items and spacer (`room`) before the trailing cluster in the bar under the editor,
 /// cached inside its own `region_with`.
@@ -30,7 +84,10 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
         (s.narrow(), s.layout.narrow.sm()),
         crate::keymap::overrides::version(),
         crate::speech::listening(s),
-        (queues, editing_ready),
+        (queues, editing_ready, crate::teams::enabled().then(|| {
+            let query = emoji_query(s);
+            (query, s.media_store().markdown.version(), query.map_or(0, |q| crate::teams::emoji_page(s, &q.to_ascii_lowercase())))
+        })),
         (&selected.model, &selected.agent, s.picker_show_agent(), presets, badge_stamp),
     );
     vec![rune::region_with(key.clone(), inputs, || {
@@ -137,6 +194,7 @@ fn items_inner(
     if !teams { out.push(crate::add_menu::trigger(s, p)); }
     if !teams { out.extend(agent.map(hidden)); }
     if teams {
+        out.extend(emoji_items(s, p));
     } else if presets {
         out.push(hidden(session_view::pickers::presets::view::trigger(s, p, fold.chevrons).shrink().min_w(0.0)));
     } else {

@@ -753,7 +753,10 @@ pub(super) fn toggle_button(s: &App, p: &Pal, open: bool) -> El {
 /// to the collapsed spot past the traffic lights while its glyph turns (`sidebar-toggle.tsx`).
 pub(super) fn sidebar_toggle(s: &App, p: &Pal, open: bool, w: f32) -> El {
     let drag = *s.gestures.sidebar_drag;
-    let mut toggle = if open && let Resize::Dragging(from) = drag {
+    let mut toggle = if cfg!(target_os = "macos") && crate::teams::enabled() {
+        let (x, y) = chrome().toggle_at(false, w);
+        toggle_button(s, p, open).absolute(x, y).no_window_drag()
+    } else if open && let Resize::Dragging(from) = drag {
         let (x, y) = chrome().toggle_at(open, from);
         let dx = sidebar_direction().apply(w - from);
         let lv = s.kernel.slots.untracked(&SIDEBAR_LIVE);
