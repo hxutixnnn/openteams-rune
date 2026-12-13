@@ -39,6 +39,10 @@ pub struct Chat {
     pub last_id: String,
     #[serde(default)]
     pub last_sender: String,
+    #[serde(default)]
+    pub presence: String,
+    #[serde(default)]
+    pub typing: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

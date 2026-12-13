@@ -321,6 +321,14 @@ mod teams {
         None
     }
 
+    pub fn sidebar_presence_dot(_s: &App, _p: &Pal, _session_id: &str) -> Option<El> {
+        None
+    }
+
+    pub fn header_presence_badge(_s: &App, _p: &Pal, _session_id: &str) -> Option<El> {
+        None
+    }
+
     pub fn sign_out(_s: &mut App) {}
 
     pub fn force_signin_sheet(_s: &mut App) {}

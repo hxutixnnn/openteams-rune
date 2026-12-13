@@ -124,6 +124,7 @@ pub struct TeamsSlot {
     pub unread_version: u64,
     pub inspector_visible: Option<bool>,
     pub pinned_overrides: HashMap<String, bool>,
+    pub typing_cleared: std::collections::HashSet<String>,
 }
 
 pub struct ImageFetchState {
@@ -1162,7 +1163,9 @@ fn fixture_json(
                 "messages": search_msgs,
                 "shared": shared_items,
                 "unread": chat.unread || unread_count > 0,
-                "unreadCount": unread_count
+                "unreadCount": unread_count,
+                "presence": chat.presence,
+                "typing": chat.typing
             }),
         );
     }
@@ -1867,6 +1870,53 @@ pub fn pinned_banner(s: &App, p: &Pal, session_id: &str) -> Option<El> {
     )
 }
 
+fn presence_info(p: &Pal, status: &str) -> Option<(&'static str, rune::Color)> {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "available" | "online" => Some(("Available", p.success)),
+        "busy" => Some(("Busy", p.danger)),
+        "dnd" | "donotdisturb" | "do not disturb" => Some(("Do not disturb", p.danger)),
+        "away" | "berightback" => Some(("Away", p.warning)),
+        "offline" => Some(("Offline", p.muted)),
+        _ => None,
+    }
+}
+
+pub fn sidebar_presence_dot(s: &App, p: &Pal, session_id: &str) -> Option<El> {
+    if !enabled() {
+        return None;
+    }
+    let status = s.fixture_run.fixture["teams"]["chats"][session_id]["presence"].as_str()?;
+    let (label, color) = presence_info(p, status)?;
+    Some(
+        el()
+            .key(format!("teams-presence-dot-{session_id}"))
+            .size(8.0, 8.0)
+            .radius(4.0)
+            .fill(color)
+            .label(label),
+    )
+}
+
+pub fn header_presence_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
+    if !enabled() {
+        return None;
+    }
+    let status = s.fixture_run.fixture["teams"]["chats"][session_id]["presence"].as_str()?;
+    let (label, color) = presence_info(p, status)?;
+    Some(
+        row()
+            .key("teams-header-presence")
+            .center_y()
+            .gap(5.0)
+            .px(7.0)
+            .py(2.0)
+            .radius(999.0)
+            .fill(p.layer1)
+            .child(el().size(7.0, 7.0).radius(3.5).fill(color))
+            .child(text(label).font(CAPTION).color(p.muted)),
+    )
+}
+
 pub fn header_unread_button(s: &App, p: &Pal, session_id: &str) -> El {
     let is_unread = unread_count(s, session_id) > 0;
     let label = if is_unread { "Mark as read" } else { "Mark as unread" };
@@ -2270,40 +2320,60 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
             );
         }
     }
-    let (sid, quote) = slot.reply_to.as_ref()?;
-    if sid != active {
-        return None;
-    }
-    let summary = if quote.preview.is_empty() {
-        format!("Replying to {}", quote.sender_name)
-    } else {
-        format!("Replying to {}: {}", quote.sender_name, quote.preview)
-    };
-    Some(
-        row()
-            .key("teams-reply-banner")
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .px(10.0)
-            .py(6.0)
-            .radius(6.0)
-            .fill(p.layer1)
-            .child(text(summary).font(CAPTION).color(p.text).grow(1.0).shrink().truncate())
-            .child(
+    if let Some((sid, quote)) = slot.reply_to.as_ref() {
+        if sid == active {
+            let summary = if quote.preview.is_empty() {
+                format!("Replying to {}", quote.sender_name)
+            } else {
+                format!("Replying to {}: {}", quote.sender_name, quote.preview)
+            };
+            return Some(
                 row()
-                    .key("teams-reply-cancel")
-                    .role("button")
-                    .label("Cancel reply")
-                    .px(6.0)
-                    .py(2.0)
-                    .radius(4.0)
-                    .on_press(|s: &mut App, _tx: &mut Tx| {
-                        s.kernel.slots.get_mut(&TEAMS).reply_to = None;
-                    })
-                    .child(text("Cancel").font(CAPTION).color(p.muted)),
-            ),
-    )
+                    .key("teams-reply-banner")
+                    .w_full()
+                    .center_y()
+                    .gap(8.0)
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(6.0)
+                    .fill(p.layer1)
+                    .child(text(summary).font(CAPTION).color(p.text).grow(1.0).shrink().truncate())
+                    .child(
+                        row()
+                            .key("teams-reply-cancel")
+                            .role("button")
+                            .label("Cancel reply")
+                            .px(6.0)
+                            .py(2.0)
+                            .radius(4.0)
+                            .on_press(|s: &mut App, _tx: &mut Tx| {
+                                s.kernel.slots.get_mut(&TEAMS).reply_to = None;
+                            })
+                            .child(text("Cancel").font(CAPTION).color(p.muted)),
+                    ),
+            );
+        }
+    }
+    if !slot.typing_cleared.contains(active) {
+        if let Some(who) = s.fixture_run.fixture["teams"]["chats"][active]["typing"]
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            return Some(
+                row()
+                    .key("teams-typing-indicator")
+                    .w_full()
+                    .center_y()
+                    .gap(6.0)
+                    .px(10.0)
+                    .py(4.0)
+                    .child(el().size(6.0, 6.0).radius(3.0).fill(p.info))
+                    .child(text(format!("{who} is typing...")).font(CAPTION).color(p.muted)),
+            );
+        }
+    }
+    None
 }
 
 pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
@@ -2355,6 +2425,7 @@ pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
             Some((sid, _)) if sid == session_id => slot.reply_to.take().map(|(_, q)| q),
             _ => None,
         };
+        slot.typing_cleared.insert(session_id.to_string());
         (
             slot.session.clone(),
             slot.cache.clone(),

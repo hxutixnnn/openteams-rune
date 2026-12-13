@@ -404,6 +404,8 @@ impl HttpTeamsRead {
             team_name: String::new(),
             last_id,
             last_sender,
+            presence: String::new(),
+            typing: None,
         })
     }
 

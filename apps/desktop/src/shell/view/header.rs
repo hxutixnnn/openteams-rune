@@ -242,6 +242,7 @@ fn header_in_with_toggle(
         .gap(8.0)
         .center_y()
         .children(crate::session_state::status(s, p))
+        .children(crate::teams::enabled().then(|| info.and_then(|i| crate::teams::header_presence_badge(s, p, &i.id))).flatten())
         .children(crate::teams::enabled().then(|| info.map(|i| crate::teams::header_unread_button(s, p, &i.id))).flatten())
         .children(crate::find::bar(s, p).map(|bar| bar.shrink().min_w(0.0)))
         .children(slots)
