@@ -275,7 +275,11 @@ mod teams {
         false
     }
 
-    pub fn send_fixture(_s: &App, _session_id: &str, _text: &str) -> bool {
+    pub fn reply_banner(_s: &App, _p: &opencode_ui::palette::Pal) -> Option<El> {
+        None
+    }
+
+    pub fn send_fixture(_s: &mut App, _session_id: &str, _text: &str) -> bool {
         false
     }
 

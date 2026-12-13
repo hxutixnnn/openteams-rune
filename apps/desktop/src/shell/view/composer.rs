@@ -584,6 +584,9 @@ impl ComposerHost for App {
         toolbar::trailing(self, p, scope)
     }
     fn composer_below_toolbar(&self, p: &Pal) -> Option<El> {
+        if crate::teams::enabled() {
+            return crate::teams::reply_banner(self, p);
+        }
         crate::dictation::status(self, p)
     }
     fn composer_held_height(&self) -> Option<f32> {

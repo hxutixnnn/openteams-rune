@@ -1150,6 +1150,7 @@ fn search_correlation() -> String {
     format!("{mixed:032x}")
 }
 
+#[derive(Clone)]
 pub struct ReplyQuote {
     pub message_id: String,
     pub sender_id: String,
@@ -1333,7 +1334,16 @@ pub fn send_message(
         "callId": "", "state": 0, "version": "0", "amsreferences": [], "properties": properties
     });
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-        let line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content});
+        let reply_json = reply.map(|r| {
+            serde_json::json!({
+                "messageId": r.message_id,
+                "senderId": r.sender_id,
+                "senderName": r.sender_name,
+                "arrivalMs": r.arrival_ms,
+                "preview": r.preview
+            })
+        });
+        let line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json});
         use std::io::Write as _;
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(file, "{line}");

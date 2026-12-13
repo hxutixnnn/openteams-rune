@@ -109,6 +109,7 @@ pub struct TeamsSlot {
     pub image_state: Option<Arc<Mutex<ImageFetchState>>>,
     pub image_fetch_installed: bool,
     pub emoji_page: (String, usize),
+    pub reply_to: Option<(String, teams_core::client::ReplyQuote)>,
 }
 
 pub struct ImageFetchState {
@@ -478,9 +479,35 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let at = meta["at"].as_i64().filter(|ms| *ms > 0).map(|ms| opencode_ui::style::moment(rune::LocalTime::at(ms)));
     let style = if meta["newDay"] == true { Style::MonthDayYearTime } else { Style::Time };
     let stamp = at.map(|m| text(date::format(style, m)).key("teams-time").font(CAPTION).color(p.muted));
+    let reply_button = meta["messageId"].as_str().filter(|m| !m.is_empty()).map(|msg_id| {
+        let quote = teams_core::client::ReplyQuote {
+            message_id: msg_id.to_string(),
+            sender_id: meta["senderId"].as_str().unwrap_or("").to_string(),
+            sender_name: meta["sender"].as_str().unwrap_or("Unknown").to_string(),
+            arrival_ms: meta["at"].as_i64().unwrap_or(0),
+            preview: meta["preview"].as_str().unwrap_or("").to_string(),
+        };
+        let key = format!("teams-reply-{id}");
+        row()
+            .key(key)
+            .role("button")
+            .label("Reply")
+            .px(6.0)
+            .py(2.0)
+            .radius(4.0)
+            .on_press(move |s: &mut App, _tx: &mut Tx| {
+                let sid = match &*s.route {
+                    crate::Route::Session { id, .. } => id.clone(),
+                    _ => return,
+                };
+                s.kernel.slots.get_mut(&TEAMS).reply_to = Some((sid, quote.clone()));
+            })
+            .child(text("Reply").font(CAPTION).color(p.muted))
+    });
     let Some(source) = incoming else {
         let fill = opencode_ui::palette::flat(p.info.alpha(if p.dark { 0.18 } else { 0.10 }), p.layer1);
-        return col().key("teams-outgoing").shrink().items_end().gap(4.0).children(stamp).child(body.fill(fill));
+        let top = row().center_y().gap(8.0).children(reply_button).children(stamp);
+        return col().key("teams-outgoing").shrink().items_end().gap(4.0).child(top).child(body.fill(fill));
     };
     let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
     let initials = sender.split_whitespace().filter_map(|word| word.chars().next()).take(2).flat_map(char::to_uppercase).collect::<String>();
@@ -488,6 +515,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .child(text(initials).font(BODY_MED).color(p.info));
     let header = row().key("teams-sender").center_y().gap(8.0)
         .child(text(sender.to_owned()).font(BODY_MED).color(p.text).shrink().truncate()).children(stamp)
+        .children(reply_button)
         .children(session_view::timeline::default_user_menu(s, p, id, source));
     let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(5.0).px(12.0).py(9.0)
         .corners([3.0, 12.0, 12.0, 12.0]).fill(p.layer1).child(header).child(body);
@@ -613,7 +641,16 @@ fn fixture_json(
                         emoji.entry(key).or_insert(url);
                     }
                 }
-                headers.insert(mid.clone(), serde_json::json!({"sender": first.sender_name, "at": first_ms, "newDay": new_day, "emoji": emoji}));
+                let preview: String = teams_core::html::one_line(&text).chars().take(120).collect();
+                headers.insert(mid.clone(), serde_json::json!({
+                    "sender": first.sender_name,
+                    "senderId": first.sender_id,
+                    "messageId": first.id,
+                    "preview": preview,
+                    "at": first_ms,
+                    "newDay": new_day,
+                    "emoji": emoji
+                }));
                 if first_mine {
                     items.push(serde_json::json!({
                         "id": mid,
@@ -1189,15 +1226,61 @@ fn poll_chat(s: &mut App) -> bool {
     changed || switched
 }
 
-pub fn send_fixture(s: &App, session_id: &str, text: &str) -> bool {
-    let (session, cache, tx, chat_id, generation) = {
-        let slot = s.kernel.slots.untracked(&TEAMS);
+pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
+    let active = match &*s.route {
+        crate::Route::Session { id, .. } => id.as_str(),
+        _ => return None,
+    };
+    let (sid, quote) = s.kernel.slots.get(&TEAMS).reply_to.as_ref()?;
+    if sid != active {
+        return None;
+    }
+    let summary = if quote.preview.is_empty() {
+        format!("Replying to {}", quote.sender_name)
+    } else {
+        format!("Replying to {}: {}", quote.sender_name, quote.preview)
+    };
+    Some(
+        row()
+            .key("teams-reply-banner")
+            .w_full()
+            .center_y()
+            .gap(8.0)
+            .px(10.0)
+            .py(6.0)
+            .radius(6.0)
+            .fill(p.layer1)
+            .child(text(summary).font(CAPTION).color(p.text).grow(1.0).shrink().truncate())
+            .child(
+                row()
+                    .key("teams-reply-cancel")
+                    .role("button")
+                    .label("Cancel reply")
+                    .px(6.0)
+                    .py(2.0)
+                    .radius(4.0)
+                    .on_press(|s: &mut App, _tx: &mut Tx| {
+                        s.kernel.slots.get_mut(&TEAMS).reply_to = None;
+                    })
+                    .child(text("Cancel").font(CAPTION).color(p.muted)),
+            ),
+    )
+}
+
+pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
+    let (session, cache, tx, chat_id, generation, reply) = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        let reply = match &slot.reply_to {
+            Some((sid, _)) if sid == session_id => slot.reply_to.take().map(|(_, q)| q),
+            _ => None,
+        };
         (
             slot.session.clone(),
             slot.cache.clone(),
             slot.tx.clone(),
             slot.chat_by_session.get(session_id).cloned(),
             slot.generation,
+            reply,
         )
     };
     let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (session, cache, tx, chat_id) else {
@@ -1205,7 +1288,7 @@ pub fn send_fixture(s: &App, session_id: &str, text: &str) -> bool {
     };
     let text = text.to_string();
     std::thread::spawn(move || {
-        if teams_core::client::send_message(&session, &chat_id, &text, None).is_err() {
+        if teams_core::client::send_message(&session, &chat_id, &text, reply.as_ref()).is_err() {
             let _ = tx.send(TeamsUpdate::default());
             return;
         }
