@@ -28,6 +28,9 @@ fn on_key_inner(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.kernel.slots.get(&crate::panels::SIDE).focus.is_quiet() && tx.focused().is_some() && !s.composer.focused {
         s.kernel.slots.get_mut(&crate::panels::SIDE).focus.wake_on_key();
     }
+    if crate::teams::enabled() && crate::teams::shortcut_key(s, ev, tx) {
+        return true;
+    }
     if overlays_and_shortcuts(s, ev, tx, true) || global(s, ev, tx) {
         return true;
     }

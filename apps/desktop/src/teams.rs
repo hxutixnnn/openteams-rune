@@ -122,6 +122,7 @@ pub struct TeamsSlot {
     pub unread_overrides: HashMap<String, usize>,
     pub unread_only: bool,
     pub unread_version: u64,
+    pub inspector_visible: Option<bool>,
 }
 
 pub struct ImageFetchState {
@@ -299,8 +300,8 @@ pub fn enabled() -> bool {
     })
 }
 
-pub fn inspector_open() -> bool {
-    enabled() && crate::flag("--teams-inspector")
+pub fn inspector_open(s: &App) -> bool {
+    enabled() && s.kernel.slots.get(&TEAMS).inspector_visible.unwrap_or_else(|| crate::flag("--teams-inspector"))
 }
 
 fn session_id_for(chat_id: &str) -> String {
@@ -1712,6 +1713,181 @@ pub fn mention_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         }
         _ => false,
     }
+}
+
+fn shortcut_char(ev: &rune::KeyEvent) -> Option<char> {
+    match &ev.key {
+        rune::Key::Command(c) => Some(c.to_ascii_lowercase()),
+        rune::Key::Text(t) if t.chars().count() == 1 => t.chars().next().map(|c| c.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+fn open_search_shortcut(s: &mut App, tx: &mut Tx) -> bool {
+    if active_session_id(s).is_none() {
+        return false;
+    }
+    {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.inspector_visible = Some(true);
+        slot.inspector_tab = "search".to_string();
+        slot.search_query.focused = true;
+    }
+    tx.focus("teams-search-input", false);
+    tx.instant();
+    true
+}
+
+fn edit_last_own_message(s: &mut App, tx: &mut Tx) -> bool {
+    let Some(sid) = active_session_id(s).map(str::to_string) else {
+        return false;
+    };
+    let found = {
+        let slot = s.kernel.slots.get(&TEAMS);
+        s.transcripts
+            .get(&sid)
+            .into_iter()
+            .flat_map(|t| t.messages.iter().rev())
+            .find_map(|item| {
+                let id = match item {
+                    opencode_kit::model::Message::User { id, .. } => id.as_str(),
+                    _ => return None,
+                };
+                let meta = &s.fixture_run.fixture["teams"]["messages"][id];
+                let mid = meta["messageId"].as_str().filter(|m| !m.is_empty())?;
+                if slot.deleted_ids.contains(mid) {
+                    return None;
+                }
+                let body = slot
+                    .edited_text
+                    .get(mid)
+                    .cloned()
+                    .unwrap_or_else(|| meta["preview"].as_str().unwrap_or("").to_string());
+                let arrival = meta["arrival"].as_str().unwrap_or("").to_string();
+                Some((mid.to_string(), body, arrival))
+            })
+    };
+    let Some((mid, body, arrival)) = found else {
+        return false;
+    };
+    {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.reply_to = None;
+        slot.editing = Some((sid, mid, body.clone(), arrival));
+    }
+    let len = body.len();
+    s.composer.text = body;
+    s.composer.set_selection(len, len);
+    tx.instant();
+    true
+}
+
+fn reply_latest_incoming(s: &mut App, tx: &mut Tx) -> bool {
+    let Some(sid) = active_session_id(s).map(str::to_string) else {
+        return false;
+    };
+    let found = {
+        let slot = s.kernel.slots.get(&TEAMS);
+        s.transcripts
+            .get(&sid)
+            .into_iter()
+            .flat_map(|t| t.messages.iter().rev())
+            .find_map(|item| {
+                let id = match item {
+                    opencode_kit::model::Message::Assistant(a) => a.id.as_str(),
+                    _ => return None,
+                };
+                let meta = &s.fixture_run.fixture["teams"]["messages"][id];
+                let mid = meta["messageId"].as_str().filter(|m| !m.is_empty())?;
+                if slot.deleted_ids.contains(mid) {
+                    return None;
+                }
+                Some(teams_core::client::ReplyQuote {
+                    message_id: mid.to_string(),
+                    sender_id: meta["senderId"].as_str().unwrap_or("").to_string(),
+                    sender_name: meta["sender"].as_str().unwrap_or("Unknown").to_string(),
+                    arrival_ms: meta["at"].as_i64().unwrap_or(0),
+                    preview: meta["preview"].as_str().unwrap_or("").to_string(),
+                })
+            })
+    };
+    let Some(quote) = found else {
+        return false;
+    };
+    {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.editing = None;
+        slot.reply_to = Some((sid, quote));
+    }
+    tx.focus("prompt", false);
+    tx.instant();
+    true
+}
+
+fn cancel_active_state(s: &mut App, tx: &mut Tx) -> bool {
+    let mut cleared_edit = false;
+    let handled = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        if slot.editing.is_some() {
+            slot.editing = None;
+            cleared_edit = true;
+            true
+        } else if slot.reply_to.is_some() {
+            slot.reply_to = None;
+            true
+        } else if slot.highlighted_message.is_some() {
+            slot.highlighted_message = None;
+            slot.reaction_version = slot.reaction_version.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    };
+    if cleared_edit {
+        s.composer.text.clear();
+        s.composer.set_selection(0, 0);
+    }
+    if handled {
+        tx.instant();
+    }
+    handled
+}
+
+pub fn shortcut_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if !enabled() {
+        return false;
+    }
+    let ch = shortcut_char(ev);
+    let primary = matches!(ev.key, rune::Key::Command(_)) || ev.mods.cmd || ev.mods.ctrl;
+    if primary && !ev.mods.alt && !ev.mods.shift && ch == Some('f') {
+        return open_search_shortcut(s, tx);
+    }
+    let reply_chord = (primary && ev.mods.shift && !ev.mods.alt && ch == Some('r'))
+        || (ev.mods.alt && !ev.mods.cmd && !ev.mods.ctrl && ch == Some('r'));
+    if reply_chord {
+        return reply_latest_incoming(s, tx);
+    }
+    if ev.key == rune::Key::Escape && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift {
+        return cancel_active_state(s, tx);
+    }
+    false
+}
+
+pub fn composer_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if !enabled() {
+        return false;
+    }
+    if ev.key == rune::Key::Up
+        && !ev.mods.cmd
+        && !ev.mods.ctrl
+        && !ev.mods.alt
+        && !ev.mods.shift
+        && s.composer.text.is_empty()
+        && !s.composer.is_composing()
+    {
+        return edit_last_own_message(s, tx);
+    }
+    shortcut_key(s, ev, tx)
 }
 
 fn mention_popover(s: &App, p: &Pal) -> Option<El> {

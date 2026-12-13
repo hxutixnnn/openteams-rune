@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+BIN = os.environ.get("OPENTEAMS_RUNE_BIN", "target/debug/opencode-desktop")
+OUT = pathlib.Path(os.environ.get("SHORTCUTS_PROOF_OUT", "target/shortcuts-proof"))
+ACCOUNT = "00000000-0000-0000-0000-0000000000a1"
+TENANT = "00000000-0000-0000-0000-0000000000b1"
+
+
+def seed(dir_path, cache_path):
+    dir_path.mkdir(parents=True, exist_ok=True)
+    (dir_path / "messages").mkdir(exist_ok=True)
+    chats = [
+        {
+            "id": "chat-shortcuts-1",
+            "title": "Shortcuts Team",
+            "preview": "Shipped the draft",
+            "unread": False,
+            "unread_count": 0,
+            "ts": "2026-12-13T09:05:00Z",
+            "folder_id": None,
+            "members": [
+                {"id": ACCOUNT, "name": "Synthetic User"},
+                {"id": "8:orgid:sam-1", "name": "Sam Sample"},
+            ],
+            "muted": False,
+            "thread_type": "chat",
+            "team_name": "",
+            "last_id": "m2",
+            "last_sender": "Synthetic User",
+        },
+    ]
+    msgs = [
+        {
+            "id": "m1",
+            "chat_id": "chat-shortcuts-1",
+            "sender_name": "Sam Sample",
+            "sender_id": "8:orgid:sam-1",
+            "html": "<p>Can you check the roadmap doc?</p>",
+            "arrival": "2026-12-13T09:04:00Z",
+            "client_message_id": None,
+            "reactions": [],
+            "links": [],
+            "mentions_me": False,
+            "mentions": [],
+            "reply_to": None,
+            "attachments": [],
+            "pinned": False,
+            "compose_time": "2026-12-13T09:04:00Z",
+            "properties": None,
+        },
+        {
+            "id": "m2",
+            "chat_id": "chat-shortcuts-1",
+            "sender_name": "Synthetic User",
+            "sender_id": ACCOUNT,
+            "html": "<p>Shipped the draft</p>",
+            "arrival": "2026-12-13T09:05:00Z",
+            "client_message_id": None,
+            "reactions": [],
+            "links": [],
+            "mentions_me": False,
+            "mentions": [],
+            "reply_to": None,
+            "attachments": [],
+            "pinned": False,
+            "compose_time": "2026-12-13T09:05:00Z",
+            "properties": None,
+        },
+    ]
+    (dir_path / "chats.json").write_text(json.dumps(chats))
+    (dir_path / "folders.json").write_text(json.dumps([]))
+    (dir_path / "messages" / "chat-shortcuts-1.json").write_text(json.dumps(msgs))
+
+    envelope = lambda payload: {"version": 1, "accountID": ACCOUNT, "tenantID": TENANT, "payload": payload}
+    name = "chat-" + hashlib.sha256(b"chat-shortcuts-1").hexdigest() + ".json"
+    (cache_path / name).write_text(json.dumps(envelope(msgs)))
+    (cache_path / "chats.json").write_text(json.dumps(envelope(chats)))
+    (cache_path / "folders.json").write_text(json.dumps(envelope([])))
+
+
+def run_case(name, actions, syn, cache):
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        home = root / "home"
+        dirs = root / "dirs"
+        home.mkdir()
+        dirs.mkdir()
+        script = root / f"{name}.json"
+        script.write_text(json.dumps(actions))
+        env = os.environ.copy()
+        env["HOME"] = str(home)
+        env["RUNE_DIRS_ROOT"] = str(dirs)
+        env["OPENTEAMS_RUNE_CACHE_DIR"] = str(cache)
+        env["OPENTEAMS_RUNE_SYNTHETIC_TEAMS"] = str(syn)
+        env["OPENTEAMS_RUNE_SYNTHETIC_LATENCY_MS"] = "50"
+        snap = OUT / f"{name}.png"
+        tree = OUT / f"{name}.tree.json"
+        res = subprocess.run(
+            [BIN, "--teams", "--no-local-server", "--scene", "session", "--settle", "--realtime",
+             "--size", "1440x900", "--scale", "1", "--script", str(script),
+             "--snap", str(snap), "--tree", str(tree)],
+            env=env,
+            text=True,
+            capture_output=True,
+        )
+        (OUT / f"{name}.stdout.log").write_text(res.stdout)
+        (OUT / f"{name}.stderr.log").write_text(res.stderr)
+        if res.returncode != 0:
+            print(f"FAIL {name}: exit {res.returncode}\n{res.stderr[-500:]}", file=sys.stderr)
+            sys.exit(1)
+        return json.loads(tree.read_text())
+
+
+def keys_of(tree):
+    return {e.get("key") for e in tree.get("elements", []) if e.get("key")}
+
+
+def all_text(tree):
+    return " ".join((e.get("text") or "") for e in tree.get("elements", []))
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        syn = tmp / "syn"
+        cache = tmp / "cache"
+        cache.mkdir(parents=True, exist_ok=True)
+        seed(syn, cache)
+
+        t_edit = run_case(
+            "01-up-edits-last-own",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "key", "name": "Up"},
+                {"t": 1.3, "type": "mark", "name": "editing"},
+            ],
+            syn,
+            cache,
+        )
+        assert "teams-edit-banner" in keys_of(t_edit), f"Expected teams-edit-banner: {sorted(k for k in keys_of(t_edit) if 'teams' in k)}"
+        assert "Editing message" in all_text(t_edit), "Expected Editing message banner text"
+        print("PASS Up in empty composer opens edit mode on last own message")
+
+        t_edit_esc = run_case(
+            "02-esc-cancels-edit",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "key", "name": "Up"},
+                {"t": 1.3, "type": "key", "name": "Escape"},
+                {"t": 1.7, "type": "mark", "name": "cancelled"},
+            ],
+            syn,
+            cache,
+        )
+        assert "teams-edit-banner" not in keys_of(t_edit_esc), "Escape should cancel active edit banner"
+        print("PASS Escape cancels active edit banner cleanly")
+
+        t_search = run_case(
+            "03-cmd-f-opens-search",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "key", "name": "f", "cmd": True},
+                {"t": 1.3, "type": "type", "text": "roadmap"},
+                {"t": 1.7, "type": "mark", "name": "searched"},
+            ],
+            syn,
+            cache,
+        )
+        assert "teams-search-input" in keys_of(t_search), f"Expected teams-search-input: {sorted(k for k in keys_of(t_search) if 'search' in k)}"
+        assert "Messages (1)" in all_text(t_search), f"Expected Messages (1) in search results"
+        print("PASS Cmd+F opens and focuses Inspector Search")
+
+        t_reply = run_case(
+            "04-reply-shortcut-and-esc",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "key", "name": "r", "alt": True},
+                {"t": 1.3, "type": "mark", "name": "replying"},
+            ],
+            syn,
+            cache,
+        )
+        assert "teams-reply-banner" in keys_of(t_reply), f"Expected teams-reply-banner: {sorted(k for k in keys_of(t_reply) if 'reply' in k)}"
+        assert "Replying to Sam Sample" in all_text(t_reply), "Expected Replying to Sam Sample banner"
+        print("PASS Alt+R opens reply banner for latest incoming message")
+
+    print("ALL SHORTCUTS E2E CHECKS PASSED (4/4)")
+
+
+if __name__ == "__main__":
+    main()

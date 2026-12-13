@@ -259,7 +259,7 @@ mod teams {
         false
     }
 
-    pub fn inspector_open() -> bool {
+    pub fn inspector_open(_s: &App) -> bool {
         false
     }
 
@@ -308,6 +308,14 @@ mod teams {
     pub fn open_signin(_s: &mut App, _tx: &mut Tx) {}
 
     pub fn close_signin(_s: &mut App) {}
+
+    pub fn shortcut_key(_s: &mut App, _ev: &rune::KeyEvent, _tx: &mut Tx) -> bool {
+        false
+    }
+
+    pub fn composer_key(_s: &mut App, _ev: &rune::KeyEvent, _tx: &mut Tx) -> bool {
+        false
+    }
 
     pub fn sign_out(_s: &mut App) {}
 

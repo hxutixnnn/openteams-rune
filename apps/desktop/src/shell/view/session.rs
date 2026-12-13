@@ -32,7 +32,7 @@ pub(crate) fn session_page(s: &App, p: &Pal, id: &str) -> El {
         return crate::narrow::session::page(s, p, id, || session_body(s, p, id, "conversation", true, false));
     }
     let body = session_body(s, p, id, "session", false, true);
-    if crate::teams::inspector_open() {
+    if crate::teams::inspector_open(s) {
         return row()
             .key("teams-session-row")
             .grow(1.0)
