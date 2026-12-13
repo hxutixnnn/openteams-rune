@@ -533,6 +533,9 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
         if let Some(muted) = crate::teams::sidebar_muted_badge(s, p, &info.id) {
             end = end.child(muted);
         }
+        if let Some(draft) = crate::teams::sidebar_draft_badge(s, p, &info.id) {
+            end = end.child(draft);
+        }
         let count = crate::teams::unread_count(s, &info.id);
         if count > 0 {
             end = end.child(
@@ -595,8 +598,12 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
         .on_press(move |s: &mut App, tx: &mut Tx| {
             if !tx.by_keys() { s.inbox_focus.note_pointer(); }
             if !super::sidebar::selection::handle_press(s, &sel_press, tx) {
+                if crate::teams::enabled() {
+                    crate::teams::sync_draft(s);
+                }
                 s.open_inbox_session(&id, tx);
                 if crate::teams::enabled() {
+                    crate::teams::sync_draft(s);
                     crate::teams::mark_read(s, &sid_for_read);
                 }
             }

@@ -126,6 +126,8 @@ pub struct TeamsSlot {
     pub pinned_overrides: HashMap<String, bool>,
     pub chat_pinned_overrides: HashMap<String, bool>,
     pub chat_muted_overrides: HashMap<String, bool>,
+    pub drafts: HashMap<String, String>,
+    pub active_draft_session: Option<String>,
     pub typing_cleared: std::collections::HashSet<String>,
 }
 
@@ -1553,7 +1555,8 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     if !enabled() || (crate::headless() && synthetic_teams_dir().is_none()) {
         return false;
     }
-    let changed = poll_chat(s);
+    let draft_changed = sync_draft(s);
+    let changed = poll_chat(s) || draft_changed;
     if synthetic_teams_dir().is_some() && s.kernel.slots.untracked(&TEAMS).fetching {
         _tx.wake_after(Duration::from_millis(40));
     }
@@ -1986,6 +1989,74 @@ pub fn sidebar_muted_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
             .fill(p.layer1)
             .center()
             .child(text("Muted").font(CAPTION).color(p.muted)),
+    )
+}
+
+pub fn has_draft(s: &App, session_id: &str) -> bool {
+    s.kernel.slots.get(&TEAMS).drafts.get(session_id).is_some_and(|d| !d.trim().is_empty())
+}
+
+pub fn sync_draft(s: &mut App) -> bool {
+    if !enabled() {
+        return false;
+    }
+    let current = active_session_id(s).map(str::to_string);
+    let (prev, is_editing) = {
+        let slot = s.kernel.slots.get(&TEAMS);
+        (slot.active_draft_session.clone(), slot.editing.is_some())
+    };
+    if is_editing {
+        if prev != current {
+            s.kernel.slots.get_mut(&TEAMS).active_draft_session = current;
+        }
+        return false;
+    }
+    if prev == current {
+        let Some(sid) = current else { return false };
+        let text_now = s.composer.text.clone();
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        if text_now.trim().is_empty() {
+            if slot.drafts.remove(&sid).is_some() {
+                slot.unread_version = slot.unread_version.wrapping_add(1);
+                return true;
+            }
+            return false;
+        }
+        let changed = slot.drafts.get(&sid).map(|d| d != &text_now).unwrap_or(true);
+        if changed {
+            let had = slot.drafts.contains_key(&sid);
+            slot.drafts.insert(sid, text_now);
+            if !had {
+                slot.unread_version = slot.unread_version.wrapping_add(1);
+                return true;
+            }
+        }
+        return false;
+    }
+    let restored = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.active_draft_session = current.clone();
+        current.as_ref().and_then(|sid| slot.drafts.get(sid).cloned()).unwrap_or_default()
+    };
+    let len = restored.len();
+    s.composer.text = restored;
+    s.composer.set_selection(len, len);
+    true
+}
+
+pub fn sidebar_draft_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
+    if !enabled() || !has_draft(s, session_id) {
+        return None;
+    }
+    Some(
+        row()
+            .key(format!("teams-draft-badge-{session_id}"))
+            .px(5.0)
+            .py(1.0)
+            .radius(999.0)
+            .fill(p.warning.alpha(0.18))
+            .center()
+            .child(text("Draft").font(CAPTION).color(p.warning)),
     )
 }
 
@@ -2534,6 +2605,9 @@ pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
             _ => None,
         };
         slot.typing_cleared.insert(session_id.to_string());
+        if slot.drafts.remove(session_id).is_some() {
+            slot.unread_version = slot.unread_version.wrapping_add(1);
+        }
         (
             slot.session.clone(),
             slot.cache.clone(),
