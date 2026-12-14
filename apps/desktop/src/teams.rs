@@ -633,6 +633,49 @@ fn date_divider(p: &Pal, id: &str, meta: &serde_json::Value) -> Option<El> {
     )
 }
 
+fn unread_divider(s: &App, p: &Pal, id: &str) -> Option<El> {
+    let sid = active_session_id(s)?;
+    let count = unread_count(s, sid);
+    if count == 0 {
+        return None;
+    }
+    let incoming = s.fixture_run.fixture["teams"]["chats"][sid]["incomingIds"].as_array()?;
+    if incoming.is_empty() {
+        return None;
+    }
+    let idx = incoming.len().saturating_sub(count);
+    if incoming.get(idx).and_then(|v| v.as_str()) != Some(id) {
+        return None;
+    }
+    let sid_owned = sid.to_string();
+    Some(
+        row()
+            .key(format!("teams-unread-divider-{id}"))
+            .w_full()
+            .py(6.0)
+            .gap(10.0)
+            .center_y()
+            .child(el().h(1.0).grow(1.0).fill(p.danger.alpha(0.55)))
+            .child(
+                row()
+                    .key("teams-unread-divider-pill")
+                    .role("button")
+                    .label("Mark as read")
+                    .px(10.0)
+                    .py(2.0)
+                    .radius(999.0)
+                    .fill(p.danger.alpha(0.14))
+                    .hover(p.danger.alpha(0.24))
+                    .on_press(move |s: &mut App, tx: &mut Tx| {
+                        mark_read(s, &sid_owned);
+                        tx.instant();
+                    })
+                    .child(text("New").key(format!("teams-unread-label-{id}")).font(CAPTION).color(p.danger)),
+            )
+            .child(el().h(1.0).grow(1.0).fill(p.danger.alpha(0.55))),
+    )
+}
+
 pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>, body: El) -> El {
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
     if !meta.is_object() {
@@ -882,8 +925,14 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if compact { 4.0 } else { 9.0 })
         .corners(if compact { [3.0, 8.0, 8.0, 8.0] } else { [3.0, 12.0, 12.0, 12.0] }).fill(if highlighted { p.info.alpha(0.14) } else { p.layer1 }).child(header).child(body).children(cards_row).children(reactions_row);
     let inc_row = row().w_full().child(row().w_frac(0.86).gap(if compact { 6.0 } else { 9.0 }).child(avatar).child(bubble));
-    if let Some(div) = divider {
-        return col().w_full().gap(if compact { 3.0 } else { 6.0 }).child(div).child(inc_row);
+    let u_divider = unread_divider(s, p, id);
+    if divider.is_some() || u_divider.is_some() {
+        return col()
+            .w_full()
+            .gap(if compact { 3.0 } else { 6.0 })
+            .children(divider)
+            .children(u_divider)
+            .child(inc_row);
     }
     inc_row
 }
@@ -1278,6 +1327,11 @@ fn fixture_json(
                 }
             }
         }
+        let incoming_ids: Vec<String> = items
+            .iter()
+            .filter(|it| it["type"].as_str() == Some("assistant"))
+            .filter_map(|it| it["id"].as_str().map(str::to_string))
+            .collect();
         out_messages.insert(sid.clone(), serde_json::Value::Array(items));
         let unread_count = if chat.unread_count > 0 { chat.unread_count } else if chat.unread { 1 } else { 0 };
         teams_ext.insert(
@@ -1287,6 +1341,7 @@ fn fixture_json(
                 "peopleIds": people_ids,
                 "messages": search_msgs,
                 "shared": shared_items,
+                "incomingIds": incoming_ids,
                 "unread": chat.unread || unread_count > 0,
                 "unreadCount": unread_count,
                 "muted": chat.muted,
@@ -1940,6 +1995,7 @@ pub fn mark_read(s: &mut App, session_id: &str) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     slot.unread_overrides.insert(session_id.to_string(), 0);
     slot.unread_version = slot.unread_version.wrapping_add(1);
+    slot.reaction_version = slot.reaction_version.wrapping_add(1);
 }
 
 pub fn toggle_unread(s: &mut App, session_id: &str) {
@@ -1947,6 +2003,7 @@ pub fn toggle_unread(s: &mut App, session_id: &str) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     slot.unread_overrides.insert(session_id.to_string(), next);
     slot.unread_version = slot.unread_version.wrapping_add(1);
+    slot.reaction_version = slot.reaction_version.wrapping_add(1);
 }
 
 pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
