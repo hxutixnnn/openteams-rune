@@ -298,6 +298,9 @@ pub fn chat_width(host: &dyn PanelsHost, zoomed_w: f32) -> f32 {
         return (avail - COMPACT_SIDE_W).max(SESSION_MIN_W).min(avail);
     }
     let (width, resized) = stored_session_width(host);
+    if host.teams_mode() && !resized {
+        return (avail - SIDE_PANE_MIN_W).max(SESSION_MIN_W).min(avail);
+    }
     clamp_session_width(width, avail, side_wide(host), resized)
 }
 

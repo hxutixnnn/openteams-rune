@@ -214,7 +214,7 @@ doctor() {
     fi
   done
   local out_dir="$EVIDENCE_ROOT/doctor"
-  render_fixture_scene main session "$out_dir"
+  render_fixture_scene main session "$out_dir" --no-teams-inspector
   assert_png_not_blank "$out_dir/main.png"
   assert_tree_contains "$out_dir/main.tree.json" \
     "Verify Team Chat" "Sam Sample" "Quarterly plan is ready" "Message"
@@ -236,7 +236,7 @@ reading() {
   local out_dir="$EVIDENCE_ROOT/reading"
   mkdir -p "$out_dir"
   OPENTEAMS_RUNE_CACHE_DIR="$scratch/cache" "$BIN" \
-    --scene session --teams --teams-inspector \
+    --scene session --teams \
     --snap "$out_dir/cache-main.png" \
     --settle --scale 1 --size 1440x900 \
     --tree "$out_dir/cache-main.tree.json" >/dev/null
@@ -255,9 +255,9 @@ reading() {
 scenes() {
   ensure_binary
   local out_dir="$EVIDENCE_ROOT/scenes"
-  render_fixture_scene main session "$out_dir"
+  render_fixture_scene main session "$out_dir" --no-teams-inspector
   render_fixture_scene sidebar home "$out_dir"
-  render_fixture_scene inspector session "$out_dir" --teams-inspector
+  render_fixture_scene inspector session "$out_dir"
   render_fixture_scene palette teams-palette "$out_dir"
   local name
   for name in main sidebar inspector palette; do

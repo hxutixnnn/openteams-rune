@@ -150,7 +150,7 @@ def run_case(name, actions, syn, cache):
         snap = OUT / f"{name}.png"
         tree = OUT / f"{name}.tree.json"
         res = subprocess.run(
-            [BIN, "--teams", "--teams-inspector", "--teams-inspector-tab", "search",
+            [BIN, "--teams", "--teams-inspector-tab", "search",
              "--no-local-server", "--scene", "session", "--settle", "--realtime",
              "--size", "1440x900", "--scale", "1", "--script", str(script),
              "--snap", str(snap), "--tree", str(tree)],

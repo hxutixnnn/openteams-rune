@@ -25,7 +25,7 @@ Ready means the binary answers the scene list and prints the Teams scenes.
 ./target/debug/opencode-desktop --list-scenes
 ```
 
-Expected Teams scenes: `session` (main chat), `home` (Teams list), `teams-palette` (chat search palette). The Teams Inspector is an arg on the session scene: `--teams-inspector` (tabs selectable with `--teams-inspector-tab=people|search|shared`).
+Expected Teams scenes: `session` (main chat), `home` (Teams list), `teams-palette` (chat search palette). The Teams Inspector opens by default on the session scene at its minimum width (tabs selectable with `--teams-inspector-tab=people|search|shared`; `--no-teams-inspector` renders the chat without it).
 
 The bundled demo data is `apps/desktop/assets/fixture.json` (invented Teams chats; the untouched upstream fixture is kept beside it as `fixture.upstream.json`). Pass it with `--fixture`. A verification run never reads the macOS Keychain (headless startup skips the session load) and never writes the real cache at `~/Library/Application Support/OpenTeamsRune/ReadCache` when `OPENTEAMS_RUNE_CACHE_DIR` points at a scratch dir.
 
@@ -47,7 +47,7 @@ Doctor checks that the debug binary exists, that `--list-scenes` prints `session
 .agents/skills/verify-openteams-rune/verify.sh reading
 ```
 
-That command is the recipe for the reading feature. It seeds a scratch `teams-core` cache with two invented chats (`Verify Team Chat` first, `Quarterly plan` second), renders `--scene session --teams --teams-inspector` with no `--fixture`, and asserts the converted shell: chat title, both seeded message bodies, and Inspector People names. This proves the cache-to-shell bridge without any network or sign-in.
+That command is the recipe for the reading feature. It seeds a scratch `teams-core` cache with two invented chats (`Verify Team Chat` first, `Quarterly plan` second), renders `--scene session --teams` with no `--fixture`, and asserts the converted shell: chat title, both seeded message bodies, and Inspector People names. This proves the cache-to-shell bridge without any network or sign-in.
 
 ```sh
 .agents/skills/verify-openteams-rune/verify.sh scenes
@@ -61,7 +61,7 @@ Scene selection rules.
 
 - `session` proves the main chat layout: top tab strip, breadcrumb header, timeline, and the Message composer with no model or agent picker.
 - `home` proves the Teams list: Teams column with no Automations row, `Search chats`, and `New chat`.
-- `session --teams-inspector` proves the Teams Inspector (People, Search, Shared) beside the chat.
+- `session` proves the Teams Inspector (People, Search, Shared) beside the chat.
 - `teams-palette` proves chat/people search: `Search chats, people, and commands`, `New chat`, `Recent chats`, and no terminal or review commands.
 - No scene proves typing-to-send against a live account, inspector tab clicks, palette selection, emoji reactions, edit/delete, or sign-in. Polling, mark-read, and send are wired on background threads for a signed-in session; headless evidence covers the cache and fixture paths only. Report gestures and live behaviour as not verified.
 

@@ -343,7 +343,7 @@ pub fn enabled() -> bool {
 }
 
 pub fn inspector_open(s: &App) -> bool {
-    enabled() && s.kernel.slots.get(&TEAMS).inspector_visible.unwrap_or_else(|| crate::flag("--teams-inspector"))
+    enabled() && s.kernel.slots.get(&TEAMS).inspector_visible.unwrap_or_else(|| !crate::flag("--no-teams-inspector"))
 }
 
 pub fn toggle_inspector(s: &mut App, _tx: &mut Tx) {
