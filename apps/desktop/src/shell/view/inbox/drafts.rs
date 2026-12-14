@@ -102,9 +102,10 @@ pub(super) fn draft_card(s: &App, p: &Pal, tab: &crate::tabs::Tab) -> El {
     let project = (tab.server == crate::servers::runtime::current()).then(|| s.project_at(&tab.directory)).flatten();
     let name = project_or_dir(project, &tab.directory);
     let title = crate::tabs::draft_title(draft_text_borrowed(s, s.kernel.slots.untracked(&crate::restore::RESTORE), &tab.id));
+    let avatar = crate::icons::badge(s, p, project, &name);
     let (open, menu) = (tab.uid(), tab.uid());
     let sub = row().key("sub").w_full().h(16.0).pl(24.0).center_y().child(sub_label(p, name.clone()));
-    inbox_card_base(s, p, format!("ib-{}", tab.id), title, project, &name, selected, selected, None, sub)
+    inbox_card_base(p, format!("ib-{}", tab.id), title, avatar, selected, selected, None, sub)
         .preserve_focus_on_press(true)
         .on_press(move |s: &mut App, tx: &mut Tx| s.select_tab(&open, tx))
         .on_secondary_press(move |s: &mut App, press: rune::PointerPress, tx: &mut Tx| {

@@ -11,11 +11,16 @@ BIN = os.environ.get("OPENTEAMS_RUNE_BIN", "target/debug/opencode-desktop")
 OUT = pathlib.Path(os.environ.get("SEARCH_PROOF_OUT", "target/search-proof"))
 ACCOUNT = "00000000-0000-0000-0000-0000000000a1"
 TENANT = "00000000-0000-0000-0000-0000000000b1"
+SAM = "00000000-0000-0000-0000-0000000000c1"
 
 
 def seed(dir_path, cache_path):
     dir_path.mkdir(parents=True, exist_ok=True)
     (dir_path / "messages").mkdir(exist_ok=True)
+    images = cache_path / "images"
+    images.mkdir(exist_ok=True)
+    photo = pathlib.Path(__file__).resolve().parents[1] / "apps/desktop/assets/teams-inline.png"
+    (images / hashlib.sha256(f"photo:{SAM}".encode()).hexdigest()).write_bytes(photo.read_bytes())
     chats = [
         {
             "id": "chat-search-1",
@@ -27,7 +32,7 @@ def seed(dir_path, cache_path):
             "folder_id": None,
             "members": [
                 {"id": ACCOUNT, "name": "Synthetic User"},
-                {"id": "8:orgid:sam-1", "name": "Sam Sample"},
+                {"id": f"8:orgid:{SAM}", "name": "Sam Sample"},
             ],
             "muted": False,
             "thread_type": "chat",
@@ -59,7 +64,7 @@ def seed(dir_path, cache_path):
             "id": "m1",
             "chat_id": "chat-search-1",
             "sender_name": "Sam Sample",
-            "sender_id": "8:orgid:sam-1",
+            "sender_id": f"8:orgid:{SAM}",
             "html": "<p>Morning standup notes</p>",
             "arrival": "2026-12-13T09:01:00Z",
             "client_message_id": None,
@@ -77,7 +82,7 @@ def seed(dir_path, cache_path):
             "id": "m2",
             "chat_id": "chat-search-1",
             "sender_name": "Sam Sample",
-            "sender_id": "8:orgid:sam-1",
+            "sender_id": f"8:orgid:{SAM}",
             "html": "<p>Deploy checklist ready</p>",
             "arrival": "2026-12-13T09:15:00Z",
             "client_message_id": None,
@@ -180,6 +185,29 @@ def main():
         mid2 = f"msg_teams{hashlib.sha256(b'chat-search-1\nm2').hexdigest()[:24]}"
         sid1 = f"ses_teams{hashlib.sha256(b'chat-search-1').hexdigest()[:24]}"
         sid2 = f"ses_teams{hashlib.sha256(b'chat-search-2').hexdigest()[:24]}"
+
+        close = {"t": 0.5, "type": "tap", "key": "teams-inspector-toggle", "wait_s": 10}
+        closed = run_case("inspector-closed", [close, {"t": 1.1, "type": "mark", "name": "closed"}], syn, cache)
+        assert "teams-inspector-toggle" in keys_of(closed) and "teams-inspector-frame" not in keys_of(closed)
+        assert "teams-search-input" not in keys_of(closed)
+        photos = [e for e in closed["elements"] if e.get("label") == "Profile photo"]
+        assert any(e["rect"][2] == 16 for e in photos), "Missing cached chat photo"
+        assert any(e.get("key") == "teams-avatar" for e in photos), "Missing sender photo"
+        reopened = run_case("inspector-reopened", [
+            close,
+            dict(close, t=1.0),
+            {"t": 1.5, "type": "move", "key": f"teams-copy-{mid2}"},
+            {"t": 2.0, "type": "mark", "name": "open"},
+        ], syn, cache)
+        elements = {e.get("key"): e for e in reopened["elements"]}
+        assert "teams-search-input" in elements
+        x, y, width, height = elements["panel"]["rect"]
+        right = elements["teams-inspector-frame"]
+        assert right["rect"][0] > x + width and right["radius"] > 0, "Inspector must be a separate card"
+        assert right["rect"][2] == 340 and right["rect"][0] + right["rect"][2] <= reopened["viewport"][0]
+        assert elements[f"teams-actions-{mid2}"]["opacity"] == 1
+        assert elements[f"teams-actions-{mid1}"]["opacity"] == 0
+        print("PASS cached chat and sender photos, inspector closes and reopens on Search as a separate card")
 
         t_msg = run_case(
             "01-search-message-highlight",

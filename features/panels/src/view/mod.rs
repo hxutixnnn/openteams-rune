@@ -38,13 +38,13 @@ const INSTANT: Anim = Anim::INSTANT;
 
 /// The review toggle's own glyph (`session-header-actions.tsx`), mirrored so its pane sits on
 /// the right, as Desktop draws it at 16 px.
-static LAYOUT_RIGHT: Icon = Icon {
+pub static LAYOUT_RIGHT: Icon = Icon {
     name: "layout-right",
     view: 20.0,
     body: r#"<g transform="matrix(-1 0 0 1 20 0)"><path d="M2.917 2.916H17.084V17.083H2.917ZM7.917 2.916V17.083" stroke="currentColor" stroke-linecap="square"/></g>"#,
 };
 
-static LAYOUT_RIGHT_FULL: Icon = Icon {
+pub static LAYOUT_RIGHT_FULL: Icon = Icon {
     name: "layout-right-full",
     view: 20.0,
     body: r#"<g transform="matrix(-1 0 0 1 20 0)"><path d="M2.917 2.916H7.917V17.083H2.917Z" fill="currentColor"/><path d="M2.917 2.916H17.084V17.083H2.917ZM7.917 2.916V17.083" stroke="currentColor" stroke-linecap="square"/></g>"#,

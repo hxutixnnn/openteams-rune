@@ -156,7 +156,7 @@ assert_png_not_blank() {
     return 1
   fi
   local size
-  size="$(stat -f %z "$png_file" 2>/dev/null || stat -c %s "$png_file")"
+  size="$(wc -c < "$png_file")"
   if [ "$size" -lt 8000 ]; then
     echo "png too small to be a rendered scene: $png_file ($size bytes)" >&2
     return 1

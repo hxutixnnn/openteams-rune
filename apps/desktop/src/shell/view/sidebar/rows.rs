@@ -83,7 +83,9 @@ pub(super) fn session_row(s: &App, p: &Pal, key: String, r: SessionRow) -> El {
     if let Some(m) = mark {
         row = row.child(el().key("status").size(20.0, 20.0).center().child(m));
     }
-    if r.open_tab {
+    if crate::teams::enabled() {
+        row = row.child(el().key("avatar").pin(Some(8.0), None, None, None).size(16.0, 16.0).center().child(crate::teams::chat_avatar(s, p, &id, &r.session.title)));
+    } else if r.open_tab {
         row = row.child(el().key("open-tab").label(t!("sidebar.organize.openTab")).pin(Some(8.0), None, None, None).size(16.0, 16.0).center().child(el().size(4.0, 4.0).radius(2.0).fill(p.icon_faint)));
     } else if let Some(proj) = r.project {
         row = row.child(el().key("avatar").pin(Some(8.0), None, None, None).size(16.0, 16.0).center().child(crate::icons::badge(s, p, Some(proj), &proj.name)));
@@ -305,7 +307,9 @@ pub(super) fn recent_tab_row(
     let editing = row_data.editor.is_some();
     let two_line = row_data.subtitle.is_some();
     let h = if two_line { RECENT_TWO_LINE_H } else { RECENT_ROW_H };
-    let avatar = if row_data.hide_avatar && !(row_data.show_hints && row_data.shortcut.is_some()) {
+    let avatar = if crate::teams::enabled() && !(row_data.show_hints && row_data.shortcut.is_some()) {
+        crate::teams::chat_avatar(s, p, id, &title)
+    } else if row_data.hide_avatar && !(row_data.show_hints && row_data.shortcut.is_some()) {
         el().size(16.0, 16.0)
     } else {
         crate::icons::tab_badge(s, p, s.project_for_session(row_data.info), &row_data.info.title, row_data.shortcut, row_data.show_hints)

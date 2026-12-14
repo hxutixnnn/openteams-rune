@@ -164,7 +164,7 @@ pub(crate) fn recent(s: &App, p: &Pal) -> El {
             .gap(8.0)
             .pb(10.0)
             .child(section_title(p, "recent-list-title", t!("sidebar.recent.section.recent")))
-            .child(virtual_list(p, "recent-tabs", here.clone(), lines, false, false, ROW_H + ROW_GAP));
+            .child(virtual_list(s, p, "recent-tabs", here.clone(), lines, false, false, ROW_H + ROW_GAP));
         list = list.child(group);
     }
     if drafts.is_empty() && pinned.is_empty() && recent.is_empty() && !more {
@@ -381,7 +381,7 @@ pub(crate) fn recent_consolidated(s: &App, p: &Pal) -> El {
             lines.push(RecentLine::More);
         }
         let est = if view.metadata { TWO_LINE_H + ROW_GAP } else { ROW_H + ROW_GAP };
-        list = list.child(virtual_list(p, "sidebar-recent-groups", here, lines, true, hide_avatars, est).pb(10.0));
+        list = list.child(virtual_list(s, p, "sidebar-recent-groups", here, lines, true, hide_avatars, est).pb(10.0));
     } else if drafts.is_empty() && crate::tabs::pins::state(s).doc.items.is_empty() {
         list = list.child(text(t!("sidebar.recent.empty")).key("recent-empty").font(UI).color(p.faint).px(6.0).py(8.0));
     }
@@ -491,6 +491,7 @@ struct GroupHeader {
 /// `inbox.rs`): windows against `recent-scroll` directly using real measured row heights and
 /// scroll anchoring, avoiding nested `TabStrip` scrollers and their viewport-offset band bug.
 fn virtual_list(
+    s: &App,
     p: &Pal,
     list_key: &'static str,
     here: opencode_kit::servers::ServerKey,
@@ -529,7 +530,7 @@ fn virtual_list(
                 el().w_full().pt(above).child(child)
             },
         )
-        .virtual_rows_version(version)
+        .virtual_rows_version((version, crate::teams::photo_version(s)))
         .virtual_overscan(0.5, 0.25)
 }
 
@@ -602,6 +603,7 @@ fn session_row(
             (here.as_str(), id, &*info.title, project_key, subtitle.as_deref()),
             (pos, size, shortcut, active, marked, multi_selected),
             (muted, raw_mark, mark, hide_avatars, show_hints, consolidated),
+            crate::teams::photo_version(s),
         )
             .hash(&mut h);
         h.finish()
@@ -631,7 +633,11 @@ fn pinned_strip(s: &App, p: &Pal, strip_key: &str, sessions: &[&SessionInfo], pi
             .status(status(s, &info.id, muted))
             .closable(false)
             .marked(s.kernel.slots.get(&crate::session_menu::MENUS).on.as_ref() == Some(&target) || multi_selected)
-            .avatar(crate::icons::tab_badge(s, p, s.project_for_session(info), &info.title, shortcut, show_hints));
+            .avatar(if crate::teams::enabled() && !(show_hints && shortcut.is_some()) {
+                crate::teams::chat_avatar(s, p, &info.id, &info.title)
+            } else {
+                crate::icons::tab_badge(s, p, s.project_for_session(info), &info.title, shortcut, show_hints)
+            });
         if let Some(field) = crate::session_menu_view::field(s, p, &target, UI_MED) {
             item = item.editor(field);
         }

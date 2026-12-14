@@ -95,6 +95,7 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         ui,
         drafts.to_vec(),
         crate::teams::enabled().then(|| (crate::teams::unread_version(s), crate::teams::sidebar_filter_query(s))),
+        crate::teams::photo_version(s),
     );
     let (keys, built, pal) = (Rc::clone(&items), items, *p);
     let (key_order, built_order) = (order.clone(), order.clone());
@@ -483,10 +484,10 @@ fn sub_label(p: &Pal, label: String) -> El {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn inbox_card_base(s: &App, p: &Pal, key: String, title: String, project: Option<&model::Project>, name: &str, selected: bool, highlighted: bool, pin: Option<El>, sub: El) -> El {
+fn inbox_card_base(p: &Pal, key: String, title: String, avatar: El, selected: bool, highlighted: bool, pin: Option<El>, sub: El) -> El {
     // Title and project in their own direction (`inbox.tsx:610`, `:625`).
     let head = row().key("head").w_full().h(16.0).gap(8.0).center_y()
-        .child(el().key("avatar").size(16.0, 16.0).center().child(crate::icons::badge(s, p, project, name)))
+        .child(el().key("avatar").size(16.0, 16.0).center().child(avatar))
         .child(text(title.clone()).font(TITLE).color(p.text).grow(1.0).shrink().min_w(0.0).truncate().dir(rune::Direction::Auto))
         .children(pin);
     let card = col().key(key).role("button").label(title).w_full().h(CARD_H).padding(8.0).gap(6.0).radius(6.0)
@@ -527,6 +528,7 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
     let project = e.project;
     let name = project_or_dir(project, &info.directory);
     let title = crate::tabs::tab_title(&info.title);
+    let avatar = if crate::teams::enabled() { crate::teams::chat_avatar(s, p, &info.id, &title) } else { crate::icons::badge(s, p, project, &name) };
     let mut place = row().key("place").grow(1.0).shrink().min_w(0.0).gap(8.0).center_y().clip_x().child(sub_label(p, name.clone()));
     if e.worktree {
         place = place.child(icon(&ic::OUTLINE_WORKTREE, 16.0).key("worktree").color(p.icon_muted).help(info.directory.clone()).help_side(rune::Side::Right));
@@ -605,7 +607,7 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
     // to a surviving neighbour on removal or section collapse; show ring and scroll only when
     // driven by NAVIGATION keys (`focus-rescue.tsx:58-209`, `inbox.tsx:329`, `opencode#65690`, `opencode#66547`).
     let sid_for_read = info.id.to_string();
-    let mut card = inbox_card_base(s, p, card_key, title, project, &name, selected, highlighted, pin, sub)
+    let mut card = inbox_card_base(p, card_key, title, avatar, selected, highlighted, pin, sub)
         .on_focus_change(move |s: &mut App, focused: bool, tx: &mut Tx| {
             on_card_focus_change(s, focused, &follow_key, group, in_shelf, &card_epoch, tx);
         })

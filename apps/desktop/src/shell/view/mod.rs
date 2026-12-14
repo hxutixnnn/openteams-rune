@@ -438,7 +438,7 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
                 s.effective_zoom_for(cx.system_text_scale()).to_bits(),
                 *s.sidebar_open,
                 s.can_tear(),
-                crate::tab_hints::shown(s),
+                (crate::tab_hints::shown(s), crate::teams::photo_version(s)),
                 (top || chrome_now.narrow || !*s.sidebar_open)
                     .then(|| tab_strip::open_tabs_sessions_stamp(s, include_pins)),
                 crate::plugin_host::titlebar_surfaces_version(s, top),
@@ -465,7 +465,7 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
     // the side region's flight by layout in Desktop too, on whole device pixels. Under a phone's
     // side insets the frame reaches the screen's edge and the page (`panel`) sits inside them.
     let surface = |frame: El| {
-        let frame = frame.grow(1.0).shrink().min_w(0.0).min_h(0.0).ml(inset).mt(chrome().top()).mr(inset).mb(8.0 + chrome().foot())
+        let frame = frame.min_h(0.0).ml(inset).mt(chrome().top()).mr(inset).mb(8.0 + chrome().foot())
             .radius(10.0).fill(p.bg_base).elevate(p.raised).clip_soft(0.0);
         if switching { frame.motion(GLIDE).raise() } else { frame.motion(crate::panels::view::SIDE_SPRING).motion_snaps() }
     };
@@ -494,15 +494,19 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
             Route::Draft(_) => draft_region(s, p, panel_sz.0),
         } })
         .child(crate::dropzone::overlay(s, p, panel_sz)));
-    let panel = if inset_l + inset_r > 0.0 {
+    let panel = (if inset_l + inset_r > 0.0 {
         surface(col().key("panel-frame").pl(inset_l).pr(inset_r)).child(page.grow(1.0).w_full().min_h(0.0))
     } else {
         surface(page)
-    };
+    }).grow(1.0).shrink().min_w(0.0);
     // Ground comes from `window-column`, leaving `root` transparent at `0..chrome().row_h` so the
     // full-width `titlebar-band` and `drag-inset` pinned on `window-body` stay visible above both
     // `window-main` and `plugin-window-right` (keeping native caption buttons on the true top-right
     // edge without reserving dead space mid-window).
+    let chat = s.active_session_id().filter(|id| {
+        crate::teams::enabled() && !s.settings_open() && !s.narrow() && s.fixture_run.stage.is_none()
+            && crate::session_state::view(s, id) == crate::session_state::View::Session
+    });
     let root = row().key("window").role("window").w_full().h_full();
     // Catch a single external `.runecap` dropped over sibling chrome or the composer dock (which
     // rejects external files in favor of `page`/`window`), keeping mixed/multiple drops untouched.
@@ -514,6 +518,17 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
         // rather than on them, and its menu opens.
         .children(sidebar::peek(s))
         .child(sidebar_region(s, p))
+        .children(chat.map(|_| {
+            let open = crate::teams::inspector_open(s);
+            let label = if open { "Hide chat details" } else { "Show chat details" };
+            let glyph = if open { &crate::panels::view::LAYOUT_RIGHT_FULL } else { &crate::panels::view::LAYOUT_RIGHT };
+            el().key("teams-inspector-toggle").role("button").label(label).help(label).expanded(open)
+                .pin(None, Some(chrome().top() + 10.0), Some(20.0), None)
+                .size(28.0, 28.0).radius(6.0).center().hover(p.hover).press(p.pressed)
+                .on_press(crate::teams::toggle_inspector)
+                .child(icon(glyph, 16.0).color(p.icon_muted).mirror_in_rtl())
+                .paint_order(1).paint_contained(main)
+        }))
         // Toggle review comes next, before the page (`screen.tsx`: its `z-30` row ahead of the
         // chat panel), and paints over the page and the panels after it.
         // It is drawn at the window's level over the session header's slot, and Desktop's is inside the
@@ -540,6 +555,10 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
             }
             col().key("main-content").grow(1.0).min_w(0.0).h_full().paint_contained(main).child(panel).child(bottom_spacer)
         })
+        .children(chat.filter(|_| crate::teams::inspector_open(s)).map(|id| {
+            surface(col().key("teams-inspector-frame")).ml(0.0).w(340.0)
+                .child(crate::teams::inspector(s, p, id))
+        }))
         .child(crate::panels::view::side_region(s, p, win_w, bottom_reserve, main, cx));
     let live_main_w = open && sidebar_dragging && measured_w > 0.0;
     if let Some(dock) = dock {

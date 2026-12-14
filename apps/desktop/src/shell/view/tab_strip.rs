@@ -420,10 +420,13 @@ fn item<'a>(
     let mark = status(s, t);
     let muted = !draft && crate::session_menu::preferences::muted(&t.server, &t.id) && mark != Some(TabItemStatus::Busy);
     let display_mark = if muted { None } else { mark };
+    let chat_avatar = (!draft && crate::teams::enabled() && !(show_hints && shortcut.is_some())).then(|| crate::teams::chat_avatar(s, p, &t.id, &face.title));
     let mut item = TabItem::new(uid, face.title).status(display_mark).marked(marked);
     let active_tab = ctx.active_index == Some(index);
     item = if draft && shortcut.is_none() {
         item.icon(&DRAFT_PENCIL)
+    } else if let Some(avatar) = chat_avatar {
+        item.avatar(avatar)
     } else {
         let show_badge = !draft && (!hide_avatar || (show_hints && shortcut.is_some()));
         let project_key = show_badge.then_some(face.project).flatten().map(|pr| {
