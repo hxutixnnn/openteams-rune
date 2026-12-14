@@ -87,6 +87,7 @@ fn side_toggle_shown(host: &dyn PanelsHost) -> bool {
 /// chromeless sole-tab compact strip so the chat header reserves `header-side-slot` beside the
 /// sliding toggle.
 pub fn toggle_in_strip(host: &dyn PanelsHost) -> bool {
+    if host.teams_mode() { return side_open(host); }
     side_toggle_shown(host) && side_open(host) && !crate::width::side_bar_hidden(host)
 }
 

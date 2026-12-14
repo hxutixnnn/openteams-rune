@@ -556,7 +556,7 @@ pub fn find_panel(host: &dyn PanelsHost, plugin: &str) -> Option<PanelRegistrati
 /// The side region shows: open for the routed session, in a wide window (a narrow one folds
 /// it into its views and keeps it open for when the window widens, as Desktop's `sideVisible`).
 pub fn side_open(host: &dyn PanelsHost) -> bool {
-    side_stored_open(host) && !host.narrow()
+    !host.narrow() && if host.teams_mode() { host.inspector_open() } else { side_stored_open(host) }
 }
 
 /// Whether `session`'s side region is open, respecting `sharedSidePanel` (#64950).

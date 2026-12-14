@@ -143,7 +143,12 @@ pub fn side_region<H: PanelsHost + 'static>(
             .no_focus_ring()
             .grow(1.0)
             .min_h(0.0);
-        if shown && side_mounted(host) {
+        if host.teams_mode() {
+            card = card.key("teams-inspector-frame").label("Chat details").clip_soft(0.0);
+            if shown {
+                card = card.children(host.inspector_body(p));
+            }
+        } else if shown && side_mounted(host) {
             let compact = crate::width::active_compact_in_pane(host, SessionPane::Side);
             let compact_bar = w <= 88.0;
             let bucket_step = side_needs_bucket_commits(host);

@@ -378,7 +378,7 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
     // Measure against `window-main` (fallback `zoom`) so side_region, bottom_dock, side_toggle,
     // and resize_handle automatically subtract any open `window.right` slot width. Keep `narrow`
     // in `app()` on `zoom` so opening `window.right` near the breakpoint never oscillates.
-    let measured_w = if s.side_mounted() || bottom_candidate || sidebar_dragging {
+    let measured_w = if crate::teams::enabled() || s.side_mounted() || bottom_candidate || sidebar_dragging {
         cx.layout_size("window-main")
             .or_else(|| cx.layout_size("zoom"))
             .map_or(0.0, |[w, _]| w)
@@ -388,7 +388,7 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
     if measured_w > 0.0 {
         s.kernel.slots.get(&crate::panels::SIDE).laid_w.set(measured_w);
     }
-    let win_w = if s.side_mounted() { measured_w } else { 0.0 };
+    let win_w = if s.side_mounted() || crate::teams::enabled() { measured_w } else { 0.0 };
     let need_panel_sz = (!s.settings_open() && matches!(*s.route, Route::Draft(_) | Route::Home | Route::Automations)) || s.composer_ext.attach.drop.present();
     let panel_sz = if need_panel_sz {
         cx.layout_size("panel").map_or((0.0, 0.0), |[w, h]| (w, h))
@@ -521,12 +521,14 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
         .children(chat.map(|_| {
             let open = crate::teams::inspector_open(s);
             let label = if open { "Hide chat details" } else { "Show chat details" };
-            let glyph = if open { &crate::panels::view::LAYOUT_RIGHT_FULL } else { &crate::panels::view::LAYOUT_RIGHT };
+            let glyph = |icon_ref, visible: bool| icon(icon_ref, 16.0).color(p.icon_muted).mirror_in_rtl()
+                .absolute(6.0, 6.0).opacity(if visible { 1.0 } else { 0.0 }).opacity_motion(crate::panels::view::SIDE_SPRING);
             el().key("teams-inspector-toggle").role("button").label(label).help(label).expanded(open)
                 .pin(None, Some(chrome().top() + 10.0), Some(20.0), None)
                 .size(28.0, 28.0).radius(6.0).center().hover(p.hover).press(p.pressed)
                 .on_press(crate::teams::toggle_inspector)
-                .child(icon(glyph, 16.0).color(p.icon_muted).mirror_in_rtl())
+                .child(glyph(&crate::panels::view::LAYOUT_RIGHT_FULL, open))
+                .child(glyph(&crate::panels::view::LAYOUT_RIGHT, !open))
                 .paint_order(1).paint_contained(main)
         }))
         // Toggle review comes next, before the page (`screen.tsx`: its `z-30` row ahead of the
@@ -555,10 +557,6 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
             }
             col().key("main-content").grow(1.0).min_w(0.0).h_full().paint_contained(main).child(panel).child(bottom_spacer)
         })
-        .children(chat.filter(|_| crate::teams::inspector_open(s)).map(|id| {
-            surface(col().key("teams-inspector-frame")).ml(0.0).w(340.0)
-                .child(crate::teams::inspector(s, p, id))
-        }))
         .child(crate::panels::view::side_region(s, p, win_w, bottom_reserve, main, cx));
     let live_main_w = open && sidebar_dragging && measured_w > 0.0;
     if let Some(dock) = dock {

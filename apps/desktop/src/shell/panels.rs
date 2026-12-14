@@ -108,6 +108,15 @@ impl PanelsHost for App {
         self.settings.terminal_placement
     }
 
+    fn inspector_open(&self) -> bool {
+        crate::teams::inspector_open(self) && !self.stage_active() && !self.settings_open()
+            && self.active_session_id().is_some_and(|id| self.session_has_header(id))
+    }
+
+    fn inspector_body(&self, p: &Pal) -> Option<El> {
+        Some(crate::teams::inspector(self, p, self.active_session_id()?))
+    }
+
     fn teams_mode(&self) -> bool {
         crate::teams::enabled()
     }

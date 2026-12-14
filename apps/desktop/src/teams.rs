@@ -318,10 +318,9 @@ pub fn inspector_open(s: &App) -> bool {
     enabled() && s.kernel.slots.get(&TEAMS).inspector_visible.unwrap_or_else(|| crate::flag("--teams-inspector"))
 }
 
-pub fn toggle_inspector(s: &mut App, tx: &mut Tx) {
+pub fn toggle_inspector(s: &mut App, _tx: &mut Tx) {
     let open = inspector_open(s);
     s.kernel.slots.get_mut(&TEAMS).inspector_visible = Some(!open);
-    tx.instant();
 }
 
 fn session_id_for(chat_id: &str) -> String {

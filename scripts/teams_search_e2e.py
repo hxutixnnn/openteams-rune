@@ -188,7 +188,7 @@ def main():
 
         close = {"t": 0.5, "type": "tap", "key": "teams-inspector-toggle", "wait_s": 10}
         closed = run_case("inspector-closed", [close, {"t": 1.1, "type": "mark", "name": "closed"}], syn, cache)
-        assert "teams-inspector-toggle" in keys_of(closed) and "teams-inspector-frame" not in keys_of(closed)
+        assert "teams-inspector-toggle" in keys_of(closed) and "side-resize" not in keys_of(closed)
         assert "teams-search-input" not in keys_of(closed)
         photos = [e for e in closed["elements"] if e.get("label") == "Profile photo"]
         assert any(e["rect"][2] == 16 for e in photos), "Missing cached chat photo"
@@ -204,7 +204,7 @@ def main():
         x, y, width, height = elements["panel"]["rect"]
         right = elements["teams-inspector-frame"]
         assert right["rect"][0] > x + width and right["radius"] > 0, "Inspector must be a separate card"
-        assert right["rect"][2] == 340 and right["rect"][0] + right["rect"][2] <= reopened["viewport"][0]
+        assert "side-resize" in elements and right["rect"][2] > 0 and right["rect"][0] + right["rect"][2] <= reopened["viewport"][0]
         assert elements[f"teams-actions-{mid2}"]["opacity"] == 1
         assert elements[f"teams-actions-{mid1}"]["opacity"] == 0
         print("PASS cached chat and sender photos, inspector closes and reopens on Search as a separate card")
