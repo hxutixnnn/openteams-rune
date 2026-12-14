@@ -200,6 +200,14 @@ impl Cache {
         self.read("prefs.json")
     }
 
+    pub fn save_json<T: Serialize>(&self, name: &str, payload: &T) -> Result<(), String> {
+        self.write(name, payload)
+    }
+
+    pub fn load_json<T: for<'de> Deserialize<'de>>(&self, name: &str) -> Option<T> {
+        self.read(name)
+    }
+
     fn images_dir(&self) -> PathBuf {
         self.dir.join("images")
     }

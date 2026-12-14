@@ -1,8 +1,14 @@
+pub mod avatars;
 pub mod cache;
 pub mod client;
 pub mod domain;
 pub mod emoji;
 pub mod html;
+pub mod jumbo;
 pub mod keychain;
+pub mod lanes;
 pub mod notify;
+pub mod outbox;
+pub mod recent_emoji;
 pub mod signin;
+pub mod typing;

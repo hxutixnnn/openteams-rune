@@ -134,7 +134,12 @@ def main():
             {"t": 1.0, "type": "mark", "name": "removed"},
         ], syn, cache, outbound)
         assert label_of(removed, pill) == "Toggle like reaction (1)"
-        assert json.loads(outbound.read_text())["action"] == "remove"
+        removed_events = [
+            json.loads(line)
+            for line in outbound.read_text().splitlines()
+            if line.strip() and json.loads(line).get("type") == "reaction"
+        ]
+        assert len(removed_events) == 1 and removed_events[0]["action"] == "remove", removed_events
         source.write_text(original)
         print("PASS reactor names and removing a pre-existing own reaction")
         added_tree = run_case(
@@ -172,6 +177,7 @@ def main():
         print("PASS toggling heart reaction off removes pill")
 
         events = [json.loads(line) for line in outbound2.read_text().splitlines() if line.strip()]
+        events = [event for event in events if event.get("type") == "reaction"]
         (OUT / "outbound.json").write_text(json.dumps(events, indent=2))
         assert len(events) == 2, f"expected 2 reaction events, got {events}"
         assert events[0] == {"type": "reaction", "action": "add", "chat": "chat-react-1", "messageId": "m1", "key": "heart"}, events[0]

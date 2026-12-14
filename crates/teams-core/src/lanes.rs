@@ -1,0 +1,514 @@
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::client::HttpTeamsRead;
+use crate::domain::{Reaction, Session};
+
+pub const SIDEBAR_INTERVAL_SECS: u64 = 120;
+pub const MESSAGES_INTERVAL_SECS: u64 = 30;
+pub const REACTION_GROUPS_MAX: usize = 10;
+pub const REACTION_PAGE_SIZE: usize = 200;
+
+const ANNOTATION_KEYS: [&str; 3] = ["follow", "star", "acks"];
+const CONVERSATION_PAGE_SIZE: usize = 200;
+const CONVERSATION_PAGES_MAX: usize = 100;
+const FOLDER_QUERY: &str = "supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true";
+const MESSAGING_BASE_PREFIX: &str = "https://teams.cloud.microsoft/api/chatsvc";
+const PIN_NO_OP_CODES: [&str; 2] = ["ConversationAlreadyLinkedWithFolder", "ItemNotFound"];
+const BODY_LIMIT: u64 = 4_000_000;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Lane {
+    interval: Duration,
+    last: Option<Instant>,
+    running: bool,
+}
+
+impl Lane {
+    pub fn new(secs: u64) -> Self {
+        Self {
+            interval: Duration::from_secs(secs),
+            last: None,
+            running: false,
+        }
+    }
+
+    pub fn due(&self) -> bool {
+        !self.running && self.last.is_none_or(|last| last.elapsed() >= self.interval)
+    }
+
+    pub fn start(&mut self) {
+        self.running = true;
+        self.last = Some(Instant::now());
+    }
+
+    pub fn finish(&mut self) {
+        self.running = false;
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.running
+    }
+
+    pub fn force(&mut self) {
+        self.last = None;
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Lanes {
+    pub sidebar: Lane,
+    pub messages: Lane,
+    pub reactions: Lane,
+    pub settings: Lane,
+}
+
+impl Default for Lanes {
+    fn default() -> Self {
+        Self {
+            sidebar: Lane::new(SIDEBAR_INTERVAL_SECS),
+            messages: Lane::new(MESSAGES_INTERVAL_SECS),
+            reactions: Lane::new(MESSAGES_INTERVAL_SECS),
+            settings: Lane::new(u64::MAX),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReactionUpdate {
+    pub message_id: String,
+    pub reactions: Vec<Reaction>,
+    pub properties: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatSetting {
+    Muted,
+    Pinned,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatSettings {
+    pub muted: Vec<String>,
+    pub pinned: Vec<String>,
+}
+
+pub fn reaction_window(
+    session: &Session,
+    chat_id: &str,
+    anchor_ms: i64,
+    page_size: usize,
+) -> Result<Vec<ReactionUpdate>, String> {
+    if let Some(path) = synthetic_path() {
+        let line = serde_json::json!({
+            "type": "reaction_window",
+            "chat": chat_id,
+            "anchorMs": anchor_ms,
+            "pageSize": page_size
+        });
+        record(&path, &line);
+        return Ok(Vec::new());
+    }
+    if anchor_ms <= 0 {
+        return Err("invalid reaction anchor".to_string());
+    }
+    let url = format!(
+        "{}/v1/users/ME/conversations/{}/messages/epochTimeStamp/{anchor_ms}?pageSize={}&direction=BACKWARD&includeMetadata=true&locationType=Primary",
+        messaging_base(session)?,
+        esc(chat_id),
+        page_size.clamp(1, REACTION_PAGE_SIZE)
+    );
+    let (status, body) = request(&url, messaging_token(session)?, "GET", None)?;
+    ok(status)?;
+    Ok(reaction_updates(&body))
+}
+
+pub fn chat_settings(session: &Session) -> Result<ChatSettings, String> {
+    if let Some(path) = synthetic_path() {
+        let line = serde_json::json!({"type": "chat_settings"});
+        record(&path, &line);
+        return Ok(ChatSettings::default());
+    }
+    Ok(ChatSettings {
+        muted: muted_chats(session)?,
+        pinned: pinned_chats(session)?,
+    })
+}
+
+pub fn set_chat_setting(
+    session: &Session,
+    chat_id: &str,
+    setting: ChatSetting,
+    value: bool,
+) -> Result<(), String> {
+    if let Some(path) = synthetic_path() {
+        let kind = match (setting, value) {
+            (ChatSetting::Muted, true) => "mute_chat",
+            (ChatSetting::Muted, false) => "unmute_chat",
+            (ChatSetting::Pinned, true) => "pin_chat",
+            (ChatSetting::Pinned, false) => "unpin_chat",
+        };
+        let line = serde_json::json!({"type": kind, "chat": chat_id});
+        record(&path, &line);
+        return Ok(());
+    }
+    match setting {
+        ChatSetting::Muted => set_muted(session, chat_id, value),
+        ChatSetting::Pinned => set_pinned(session, chat_id, value),
+    }
+}
+
+fn reaction_updates(body: &Value) -> Vec<ReactionUpdate> {
+    let Some(messages) = body.get("messages").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut updates: Vec<ReactionUpdate> = Vec::new();
+    for message in messages {
+        let Some(message_id) = id_text(message.get("id")) else {
+            continue;
+        };
+        let properties = properties_of(message);
+        let reactions = emotion_reactions(properties.as_ref());
+        if reactions.is_empty() {
+            continue;
+        }
+        updates.push(ReactionUpdate {
+            message_id,
+            reactions,
+            properties: properties.map(|value| value.to_string()),
+        });
+    }
+    updates
+}
+
+fn emotion_reactions(properties: Option<&Value>) -> Vec<Reaction> {
+    let Some(entries) = properties
+        .and_then(|value| value.get("emotions"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut reactions: Vec<Reaction> = Vec::new();
+    for entry in entries {
+        let Some(key) = entry
+            .get("key")
+            .and_then(Value::as_str)
+            .filter(|key| !key.is_empty() && !ANNOTATION_KEYS.contains(key))
+        else {
+            continue;
+        };
+        let count = entry
+            .get("users")
+            .and_then(Value::as_array)
+            .map_or(0, |users| users.len() as u32);
+        if count == 0 {
+            continue;
+        }
+        match reactions.iter_mut().find(|reaction| reaction.key == key) {
+            Some(reaction) => reaction.count += count,
+            None => reactions.push(Reaction {
+                key: key.to_string(),
+                count,
+            }),
+        }
+    }
+    reactions
+}
+
+fn properties_of(message: &Value) -> Option<Value> {
+    let properties = message.get("properties")?;
+    match properties {
+        Value::String(text) => serde_json::from_str(text).ok(),
+        Value::Array(_) | Value::Object(_) => Some(properties.clone()),
+        _ => None,
+    }
+}
+
+fn id_text(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::String(text) if !text.is_empty() => Some(text.clone()),
+        Value::Number(number) => Some(match number.as_f64() {
+            Some(float) if number.is_f64() && float.fract() == 0.0 && float >= 0.0 => {
+                format!("{float:.0}")
+            }
+            _ => number.to_string(),
+        }),
+        _ => None,
+    }
+}
+
+fn muted_chats(session: &Session) -> Result<Vec<String>, String> {
+    let base = messaging_base(session)?;
+    let token = messaging_token(session)?;
+    let mut url = format!(
+        "{base}/v1/users/ME/conversations?view=msnp24Equivalent&pageSize={CONVERSATION_PAGE_SIZE}"
+    );
+    let mut muted: Vec<String> = Vec::new();
+    for _ in 0..CONVERSATION_PAGES_MAX {
+        let (status, body) = request(&url, token, "GET", None)?;
+        ok(status)?;
+        let Some(conversations) = body.get("conversations").and_then(Value::as_array) else {
+            break;
+        };
+        if conversations.is_empty() {
+            break;
+        }
+        for conversation in conversations {
+            if conversation
+                .pointer("/properties/alerts")
+                .and_then(Value::as_str)
+                == Some("false")
+                && let Some(id) = id_text(conversation.get("id"))
+            {
+                muted.push(id);
+            }
+        }
+        let Some(next) = next_page(&body, &base) else {
+            break;
+        };
+        if next == url {
+            break;
+        }
+        url = next;
+    }
+    Ok(muted)
+}
+
+fn pinned_chats(session: &Session) -> Result<Vec<String>, String> {
+    let (status, body) = request(&folders_url(session)?, csa_token(session)?, "GET", None)?;
+    ok(status)?;
+    Ok(pinned_chat_ids(&body))
+}
+
+fn set_muted(session: &Session, chat_id: &str, muted: bool) -> Result<(), String> {
+    let url = format!(
+        "{}/v1/users/ME/conversations/{}/properties?name=alerts",
+        messaging_base(session)?,
+        esc(chat_id)
+    );
+    let alerts = if muted { "false" } else { "true" };
+    let body = serde_json::json!({"alerts": alerts});
+    let (status, _) = request(&url, messaging_token(session)?, "PUT", Some(&body))?;
+    ok(status)
+}
+
+fn set_pinned(session: &Session, chat_id: &str, pinned: bool) -> Result<(), String> {
+    let url = folders_url(session)?;
+    let token = csa_token(session)?;
+    for _ in 0..2 {
+        let (status, state) = request(&url, token, "GET", None)?;
+        ok(status)?;
+        let folder_id = favorites_folder(&state)
+            .and_then(|folder| folder.get("id"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| "no favorites folder".to_string())?;
+        let version = hierarchy_version(&state)
+            .ok_or_else(|| "folder hierarchy version missing".to_string())?;
+        let action = if pinned { "AddItem" } else { "RemoveItem" };
+        let body = serde_json::json!({
+            "folderHierarchyVersion": version,
+            "supportsAdditionalSystemGeneratedFolders": true,
+            "supportsSliceItems": true,
+            "actions": [{"action": action, "folderId": folder_id, "itemId": chat_id}]
+        });
+        let (status, answer) = request(&url, token, "POST", Some(&body))?;
+        if (200..300).contains(&status) || (status == 400 && no_op(&answer)) {
+            return Ok(());
+        }
+        if status != 412 {
+            return Err(format!("Teams HTTP {status}"));
+        }
+    }
+    Err("Teams HTTP 412".to_string())
+}
+
+fn favorites_folder(body: &Value) -> Option<&Value> {
+    body.get("conversationFolders")?
+        .as_array()?
+        .iter()
+        .find(|folder| {
+            folder.get("folderType").and_then(Value::as_str) == Some("Favorites")
+                && folder.get("isDeleted").and_then(Value::as_bool) != Some(true)
+        })
+}
+
+fn pinned_chat_ids(body: &Value) -> Vec<String> {
+    favorites_folder(body)
+        .and_then(|folder| folder.get("conversationFolderItems"))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter(|item| {
+                    item.get("itemType")
+                        .and_then(Value::as_str)
+                        .is_none_or(|kind| kind == "Conversation")
+                })
+                .filter_map(|item| {
+                    item.get("conversationId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn hierarchy_version(body: &Value) -> Option<i64> {
+    match body.get("folderHierarchyVersion")? {
+        Value::Number(number) => number.as_i64().or_else(|| {
+            number
+                .as_f64()
+                .filter(|float| float.is_finite() && float.fract() == 0.0)
+                .map(|float| float as i64)
+        }),
+        Value::String(text) => text.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn no_op(body: &Value) -> bool {
+    body.pointer("/error/errorCode")
+        .or_else(|| body.pointer("/error/code"))
+        .and_then(Value::as_str)
+        .is_some_and(|code| PIN_NO_OP_CODES.contains(&code))
+}
+
+fn next_page(body: &Value, base: &str) -> Option<String> {
+    let link = body
+        .pointer("/_metadata/backwardLink")
+        .and_then(Value::as_str)
+        .filter(|link| !link.is_empty())?;
+    if link.starts_with(base) {
+        return Some(link.to_string());
+    }
+    let host = link
+        .strip_prefix("https://")?
+        .split(['/', '?', ':'])
+        .next()?;
+    if host.is_empty() || host.contains('@') {
+        return None;
+    }
+    (host == "teams.cloud.microsoft" || host.ends_with(".teams.microsoft.com"))
+        .then(|| link.to_string())
+}
+
+fn folders_url(session: &Session) -> Result<String, String> {
+    Ok(format!(
+        "{}/api/v1/teams/users/me/conversationFolders?{FOLDER_QUERY}",
+        csa_base(session)?
+    ))
+}
+
+fn messaging_base(session: &Session) -> Result<String, String> {
+    let base = session.messaging_base.trim_end_matches('/');
+    if base == MESSAGING_BASE_PREFIX {
+        return Ok(base.to_string());
+    }
+    let region = base
+        .strip_prefix(MESSAGING_BASE_PREFIX)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .ok_or_else(|| "Unsafe Teams base URL".to_string())?;
+    if region.is_empty()
+        || !region
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err("Unsafe Teams base URL".to_string());
+    }
+    Ok(base.to_string())
+}
+
+fn csa_base(session: &Session) -> Result<String, String> {
+    if !HttpTeamsRead::validate_csa_base(&session.csa_base) {
+        return Err("Unsafe Teams base URL".to_string());
+    }
+    Ok(session.csa_base.trim_end_matches('/').to_string())
+}
+
+fn messaging_token(session: &Session) -> Result<&str, String> {
+    if session.messaging_token.is_empty() {
+        return Err("no messaging token".to_string());
+    }
+    Ok(session.messaging_token.as_str())
+}
+
+fn csa_token(session: &Session) -> Result<&str, String> {
+    if session.csa_token.is_empty() {
+        return Err("no csa token".to_string());
+    }
+    Ok(session.csa_token.as_str())
+}
+
+fn esc(id: &str) -> String {
+    let mut out = String::new();
+    for b in id.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn synthetic_path() -> Option<std::ffi::OsString> {
+    std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND")
+}
+
+fn record(path: &std::ffi::OsString, line: &Value) {
+    use std::io::Write as _;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn authorized<T>(request: ureq::RequestBuilder<T>, token: &str) -> ureq::RequestBuilder<T> {
+    request
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Accept", "application/json")
+}
+
+fn request(
+    url: &str,
+    token: &str,
+    method: &str,
+    body: Option<&Value>,
+) -> Result<(u16, Value), String> {
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build(),
+    );
+    let sent = match (method, body) {
+        ("PUT", Some(body)) => authorized(agent.put(url), token).send_json(body),
+        ("POST", Some(body)) => authorized(agent.post(url), token).send_json(body),
+        _ => authorized(agent.get(url), token).call(),
+    };
+    let mut response = sent.map_err(|e| match e {
+        ureq::Error::StatusCode(code) => format!("Teams HTTP {code}"),
+        other => other.to_string(),
+    })?;
+    let status = response.status().as_u16();
+    let text = response
+        .body_mut()
+        .with_config()
+        .limit(BODY_LIMIT)
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
+    Ok((status, serde_json::from_str(&text).unwrap_or(Value::Null)))
+}
+
+fn ok(status: u16) -> Result<(), String> {
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(format!("Teams HTTP {status}"))
+    }
+}

@@ -154,6 +154,7 @@ def main():
         print("PASS selecting from popover inserts @Sam Sample and sends to transcript")
 
         lines = [json.loads(line) for line in outbound.read_text().splitlines() if line.strip()]
+        lines = [record for record in lines if "type" not in record]
         assert len(lines) == 1, f"Expected 1 outbound record, got {len(lines)}: {lines}"
         rec = lines[0]
         assert rec["messageType"] == "RichText/Html", f"Expected RichText/Html: {rec}"

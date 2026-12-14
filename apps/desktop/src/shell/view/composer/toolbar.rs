@@ -13,16 +13,16 @@ use super::picker_trigger;
 use session_view::TimelineHost as _;
 use session_view::composer::ComposerHost as _;
 
-fn emoji_query(s: &App) -> Option<&str> {
+fn emoji_query(s: &App) -> Option<(usize, usize, String)> {
     let (start, end) = s.composer.range();
     if start != end || s.composer.is_composing() { return None; }
     let before = s.composer.text.get(..end)?;
-    let word = before.rsplit(char::is_whitespace).next()?.strip_prefix(':')?;
-    (before.matches('`').count() % 2 == 0 && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).then_some(word)
+    if before.matches('`').count() % 2 != 0 { return None; }
+    teams_core::typing::active_query(before, end)
 }
 
 fn emoji_items(s: &App, p: &Pal) -> Vec<El> {
-    let Some(query) = emoji_query(s) else {
+    let Some((_, _, query)) = emoji_query(s) else {
         return vec![row().key("teams-emoji").role("button").label("Search emoji").help("Type : to search emoji")
             .size(28.0, 28.0).radius(6.0).hover(p.hover).center().child(crate::teams::pack_face(s, "smile", 21.0, p))
             .on_press(|s: &mut App, tx: &mut rune::Tx| {
@@ -34,7 +34,7 @@ fn emoji_items(s: &App, p: &Pal) -> Vec<El> {
             })];
     };
     let filter = query.to_ascii_lowercase();
-    let hits = teams_core::emoji::search(&filter);
+    let hits = teams_core::recent_emoji::rank(crate::teams::recent_emoji(s), teams_core::emoji::search(&filter));
     let limit = if s.narrow() { 4 } else { 8 };
     let pages = hits.len().div_ceil(limit).max(1);
     let page = crate::teams::emoji_page(s, &filter).min(pages - 1);
@@ -43,11 +43,11 @@ fn emoji_items(s: &App, p: &Pal) -> Vec<El> {
         let face = crate::teams::pack_face(s, key, 21.0, p);
         row().key(format!("emoji-{key}")).role("button").label(key).help(key).center().size(28.0, 28.0)
             .radius(6.0).hover(p.hover).child(face).on_press(move |s: &mut App, tx: &mut rune::Tx| {
-                let Some(len) = emoji_query(s).map(str::len) else { return };
-                let end = s.composer.range().1;
-                s.composer.set_selection(end - len - 1, end);
+                let Some((from, to, _)) = emoji_query(s) else { return };
+                s.composer.set_selection(from, to);
                 s.composer.insert(glyph);
                 s.composer.focused = true;
+                crate::teams::touch_recent_emoji(s, key);
                 s.composer_on_change(tx);
             })
     }).collect();
@@ -83,7 +83,8 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
         crate::speech::listening(s),
         (queues, editing_ready, crate::teams::enabled().then(|| {
             let query = emoji_query(s);
-            (query, s.media_store().markdown.version(), query.map_or(0, |q| crate::teams::emoji_page(s, &q.to_ascii_lowercase())))
+            let page = query.as_ref().map_or(0, |(_, _, q)| crate::teams::emoji_page(s, &q.to_ascii_lowercase()));
+            (query, s.media_store().markdown.version(), page, crate::teams::recent_emoji(s))
         })),
         (&selected.model, &selected.agent, s.picker_show_agent(), presets, badge_stamp),
     );

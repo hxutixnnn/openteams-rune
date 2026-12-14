@@ -176,7 +176,8 @@ def main():
         assert f"teams-edited-{mid1}" in ek, "missing (edited) marker"
         assert "Original draft revised" in et, f"updated text not shown in transcript"
         edit_events = [json.loads(l) for l in outbound_edit.read_text().splitlines() if l.strip()]
-        assert len(edit_events) == 1 and edit_events[0]["type"] == "edit" and edit_events[0]["messageId"] == "m1", edit_events
+        edit_events = [event for event in edit_events if event.get("type") == "edit"]
+        assert len(edit_events) == 1 and edit_events[0]["messageId"] == "m1", edit_events
         assert "revised" in edit_events[0]["text"], edit_events[0]
         print("PASS editing own message updates transcript with (edited) and records outbound edit JSONL")
 
@@ -198,6 +199,7 @@ def main():
         assert "This message has been deleted" in dt, "missing deleted placeholder text"
         assert f"teams-menu-{mid1}" not in dk
         del_events = [json.loads(l) for l in outbound_del.read_text().splitlines() if l.strip()]
+        del_events = [event for event in del_events if event.get("type") == "delete"]
         assert len(del_events) == 1 and del_events[0] == {"type": "delete", "chat": "chat-ed-1", "messageId": "m1"}, del_events
         (OUT / "outbound.json").write_text(json.dumps({"edit": edit_events, "delete": del_events}, indent=2))
         print("PASS deleting own message shows soft-deleted state and records outbound delete JSONL")

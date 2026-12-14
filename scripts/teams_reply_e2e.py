@@ -164,6 +164,7 @@ def main():
 
         assert outbound.exists(), "outbound.jsonl missing"
         lines = [json.loads(line) for line in outbound.read_text().splitlines() if line.strip()]
+        lines = [record for record in lines if "type" not in record]
         assert len(lines) >= 1, f"expected outbound message, got {len(lines)}"
         msg = lines[-1]
         (OUT / "outbound.json").write_text(json.dumps(msg, indent=2))

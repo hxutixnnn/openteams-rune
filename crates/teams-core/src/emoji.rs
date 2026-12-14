@@ -66,6 +66,28 @@ pub fn artwork(key: &str) -> Option<String> {
     Some(if path == "-" { cdn_url(key) } else { format!("{FLUENT}{path}") })
 }
 
+pub fn glyph_of(key: &str) -> Option<&'static str> {
+    BY_KEY.get(key).map(|entry| entry.1)
+}
+
+pub fn label_of(key: &str) -> Option<&'static str> {
+    BY_KEY.get(key).map(|entry| entry.2)
+}
+
+pub struct Art {
+    pub url: String,
+    pub glyph: Option<&'static str>,
+    pub label: Option<&'static str>,
+}
+
+pub fn resolve(key: &str) -> Art {
+    Art {
+        url: artwork(key).unwrap_or_else(|| cdn_url(key)),
+        glyph: glyph_of(key),
+        label: label_of(key),
+    }
+}
+
 pub fn fluent_asset(url: &str) -> bool {
     url.strip_prefix(FLUENT).is_some_and(|path| path.starts_with("assets/") && CATALOG.iter().any(|e| e.3 == path))
 }

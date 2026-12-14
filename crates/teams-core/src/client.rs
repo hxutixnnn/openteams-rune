@@ -1155,7 +1155,7 @@ fn search_correlation() -> String {
     format!("{mixed:032x}")
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ReplyQuote {
     pub message_id: String,
     pub sender_id: String,
@@ -1164,14 +1164,14 @@ pub struct ReplyQuote {
     pub preview: String,
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
 
-fn iso_now() -> String {
+pub fn iso_now() -> String {
     let total = now_ms().div_euclid(1000);
     let days = total.div_euclid(86_400);
     let rem = total.rem_euclid(86_400);
@@ -1188,7 +1188,7 @@ fn iso_now() -> String {
     format!("{year:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
 }
 
-fn escape_html(text: &str) -> String {
+pub fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

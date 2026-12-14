@@ -203,6 +203,13 @@ impl MdStore {
         notify_landed(&self.version, &self.landed, None);
     }
 
+    pub fn forget(&self, directory: Option<&str>, src: &str) {
+        if let Some(source) = image_source(directory, src) {
+            self.slots.borrow_mut().remove(&source);
+            self.changed();
+        }
+    }
+
     fn send(&self, event: FetcherEvent) {
         let mut fetcher = self.fetcher.borrow_mut();
         *fetcher = step(std::mem::take(&mut *fetcher), event);
