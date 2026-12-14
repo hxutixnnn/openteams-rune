@@ -109,6 +109,7 @@ def seed(dir_path, cache_path):
 
 
 def run_case(name, actions, syn, cache, photos):
+    actions = [{"t": 1.0, "type": "mark", "name": "boot"}, *actions]
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td)
         home = root / "home"
