@@ -339,6 +339,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
     let mut mode = Mode::Para;
     let mut cur = String::new();
     let mut ol_counters: Vec<u32> = Vec::new();
+    let mut table: Option<Vec<Vec<String>>> = None;
     let mut link_href: Option<String> = None;
     let mut link_open = false;
     let mut mention_span = false;
@@ -410,6 +411,40 @@ pub fn blocks(html: &str) -> Vec<Block> {
                     ol_counters.push(0);
                 }
             }
+            "table" if !lower.starts_with('/') && table.is_none() => {
+                flush(mode, &mut cur, &mut out);
+                table = Some(Vec::new());
+            }
+            "table" if lower.starts_with('/') && table.is_some() => {
+                let rows = table.take().unwrap();
+                cur.clear();
+                let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+                if width > 0 {
+                    let mut lines = Vec::new();
+                    for mut cells in rows {
+                        cells.resize(width, String::new());
+                        lines.push(format!("| {} |", cells.join(" | ")));
+                        if lines.len() == 1 {
+                            lines.push(format!("{}|", "| --- ".repeat(width)));
+                        }
+                    }
+                    out.push(Block::Para(lines.join("\n")));
+                }
+            }
+            "tr" if table.is_some() => {
+                if !lower.starts_with('/') {
+                    table.as_mut().unwrap().push(Vec::new());
+                }
+                cur.clear();
+            }
+            "td" | "th" if table.is_some() => {
+                close_link(&mut cur, &mut link_href, &mut link_open);
+                if lower.starts_with('/') && let Some(row) = table.as_mut().and_then(|rows| rows.last_mut()) {
+                    row.push(decode_entities(&cur).split_whitespace().collect::<Vec<_>>().join(" ").replace('|', "\\|"));
+                }
+                cur.clear();
+            }
+            "p" | "div" if table.is_some() => cur.push(' '),
             "td" | "th" => {
                 if lower.starts_with('/') && !cur.is_empty() && !cur.ends_with(' ') {
                     cur.push(' ');

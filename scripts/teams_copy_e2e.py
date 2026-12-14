@@ -137,17 +137,18 @@ def main():
         seed(syn, cache)
 
         t_init = run_case("01-copy-buttons-present", [{"t": 0.6, "type": "mark", "name": "init"}], syn, cache, outbound)
-        copy_btns = keys_with_prefix(t_init, "teams-copy-")
+        copy_btns = keys_with_prefix(t_init, "teams-menu-")
         assert len(copy_btns) == 2, f"Expected 2 copy buttons (incoming + outgoing), got: {copy_btns}"
         assert not keys_with_prefix(t_init, "teams-copied-badge-"), "Expected no Copied badge initially"
         print(f"PASS non-deleted messages render Copy buttons ({copy_btns})")
 
         first_btn = copy_btns[0]
-        first_id = first_btn.removeprefix("teams-copy-")
+        first_id = first_btn.removeprefix("teams-menu-")
         t_copied = run_case(
             "02-copy-shows-copied-pill",
             [
-                {"t": 0.6, "type": "tap", "key": first_btn, "wait_s": 10},
+                {"t": 0.40, "type": "tap", "key": first_btn, "wait_s": 10},
+                {"t": 0.6, "type": "tap", "key": "popup-item-copy", "wait_s": 10},
                 {"t": 1.2, "type": "mark", "name": "copied"},
             ],
             syn,
@@ -159,22 +160,25 @@ def main():
         print(f"PASS clicking {first_btn} displays Copied feedback pill")
 
         second_btn = copy_btns[1]
-        second_id = second_btn.removeprefix("teams-copy-")
+        second_id = second_btn.removeprefix("teams-menu-")
         t_switched = run_case(
             "03-copy-moves-copied-pill-and-delete-hides",
             [
-                {"t": 0.6, "type": "tap", "key": first_btn, "wait_s": 10},
-                {"t": 1.0, "type": "tap", "key": second_btn, "wait_s": 10},
-                {"t": 1.5, "type": "tap", "key": f"teams-delete-{second_id}", "wait_s": 10},
+                {"t": 0.40, "type": "tap", "key": first_btn, "wait_s": 10},
+                {"t": 0.6, "type": "tap", "key": "popup-item-copy", "wait_s": 10},
+                {"t": 0.80, "type": "tap", "key": second_btn, "wait_s": 10},
+                {"t": 1.0, "type": "tap", "key": "popup-item-copy", "wait_s": 10},
+                {"t": 1.30, "type": "tap", "key": f"teams-menu-{second_id}", "wait_s": 10},
+                {"t": 1.5, "type": "tap", "key": "popup-item-delete", "wait_s": 10},
                 {"t": 2.0, "type": "mark", "name": "deleted"},
             ],
             syn,
             cache,
             outbound,
         )
-        copy_after_del = keys_with_prefix(t_switched, "teams-copy-")
+        copy_after_del = keys_with_prefix(t_switched, "teams-menu-")
         badges_after_del = keys_with_prefix(t_switched, "teams-copied-badge-")
-        assert f"teams-copy-{second_id}" not in copy_after_del, f"Deleted message should not show Copy button: {copy_after_del}"
+        assert f"teams-menu-{second_id}" not in copy_after_del, f"Deleted message should not show Copy button: {copy_after_del}"
         assert not badges_after_del, f"Deleted message should not show Copied badge: {badges_after_del}"
         print("PASS soft-deleting copied message hides Copy button and Copied pill cleanly")
 

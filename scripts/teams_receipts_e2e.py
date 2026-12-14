@@ -164,12 +164,12 @@ def main():
         assert "Sent" in r_sent.values(), f"Expected Sent receipt on newly sent own message: {r_sent}"
         print("PASS newly sent own message shows Sent receipt")
 
-        del_keys = sorted(k for k in keys_of(t_init) if k.startswith("teams-delete-"))
-        assert del_keys, "Expected teams-delete-* button on own message"
+        delete_menu = own_rcpt_key.replace("teams-receipt-", "teams-menu-")
         t_del = run_case(
             "03-delete-clears-receipt",
             [
-                {"t": 0.5, "type": "tap", "key": del_keys[0], "wait_s": 10},
+                {"t": 0.30, "type": "tap", "key": delete_menu, "wait_s": 10},
+                {"t": 0.5, "type": "tap", "key": "popup-item-delete", "wait_s": 10},
                 {"t": 1.1, "type": "mark", "name": "deleted"},
             ],
             syn,

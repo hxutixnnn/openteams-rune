@@ -1,3 +1,6 @@
+use session_view::palette::Elevate;
+use opencode_ui::popup::{Align, Item, Menu, MenuButton as _};
+use rune_theme_opencode::icons as ic;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -462,14 +465,6 @@ pub fn photo_version(s: &App) -> u64 {
     if enabled() { s.composer_ext.attach.store.markdown.version() } else { 0 }
 }
 
-fn reaction_glyph(key: &str) -> String {
-    if teams_core::emoji::artwork(key).is_some() || teams_core::emoji::is_pack_key(key) {
-        format!(":{key}:")
-    } else {
-        key.to_string()
-    }
-}
-
 fn emoji_prose(md: &str) -> String {
     if md.is_ascii() { return md.to_owned(); }
     teams_core::emoji::map_prose(md, |key, _| format!(":{key}:"))
@@ -596,10 +591,6 @@ fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>) -> String
         let dest = if attachment.url.contains([' ', '(', ')']) { format!("<{}>", attachment.url) } else { attachment.url.clone() };
         md = format!("{md}\n\n📎 [{label}]({dest}){size}");
     }
-    if !message.reactions.is_empty() {
-        let marks: Vec<String> = message.reactions.iter().map(|r| format!("{} {}", reaction_glyph(&r.key), r.count)).collect();
-        md = format!("{md}\n\n{}", marks.join("  "));
-    }
     md.trim().to_string()
 }
 
@@ -612,14 +603,47 @@ const QUICK_REACTIONS: &[(&str, &str)] = &[
     ("angry", "😡"),
 ];
 
-fn toggle_reaction(s: &mut App, msg_id: &str, key: &str) {
+fn reaction_metadata(message: &Message, chat: &Chat, own_id: &str) -> Vec<serde_json::Value> {
+    let props = message.properties.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok()).unwrap_or_default();
+    let normalize = |id: &str| id.trim_start_matches("8:orgid:").to_ascii_lowercase();
+    message.reactions.iter().map(|reaction| {
+        let mut names = Vec::new();
+        let mut users = std::collections::HashSet::new();
+        let mut mine = false;
+        for source in [&props["emotions"], &props["reactions"]] {
+            let entries = source.as_array().into_iter().flatten().filter(|item| item["key"] == reaction.key || item["type"] == reaction.key)
+                .chain(source.get(&reaction.key));
+            for entry in entries {
+                let people = entry["users"].as_array().or_else(|| entry.as_array()).map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(entry));
+                for person in people {
+                    let Some(id) = person["mri"].as_str().or_else(|| person["userId"].as_str()).or_else(|| person.as_str()).filter(|id| !id.is_empty()) else { continue };
+                    let key = normalize(id);
+                    if !users.insert(key.clone()) { continue; }
+                    if key == normalize(own_id) {
+                        mine = true;
+                    } else if let Some(name) = chat.members.iter().find(|m| normalize(&m.id) == key).map(|m| m.name.as_str())
+                        .filter(|name| !name.is_empty()).or_else(|| person["displayName"].as_str()) {
+                        names.push(name);
+                    }
+                }
+            }
+        }
+        serde_json::json!({"key": reaction.key, "count": users.len().max(reaction.count as usize), "mine": mine, "names": names})
+    }).collect()
+}
+
+fn own_reaction(meta: &serde_json::Value, key: &str) -> bool {
+    meta["reactions"].as_array().into_iter().flatten().any(|r| r["key"] == key && r["mine"] == true)
+}
+
+fn toggle_reaction(s: &mut App, msg_id: &str, key: &str, mine: bool) {
     let active_sid = match &*s.route {
         crate::Route::Session { id, .. } => id.clone(),
         _ => return,
     };
     let (session, chat_id, added) = {
         let slot = s.kernel.slots.get_mut(&TEAMS);
-        let entry = slot.local_reactions.entry((msg_id.to_string(), key.to_string())).or_insert(false);
+        let entry = slot.local_reactions.entry((msg_id.to_string(), key.to_string())).or_insert(mine);
         *entry = !*entry;
         let added = *entry;
         slot.reaction_version = slot.reaction_version.wrapping_add(1);
@@ -647,8 +671,9 @@ fn reaction_strip(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Optio
         for item in arr {
             let Some(k) = item["key"].as_str() else { continue };
             let base = item["count"].as_u64().unwrap_or(0) as usize;
-            let active = local.get(&(msg_id.to_string(), k.to_string())).copied().unwrap_or(false);
-            let total = if active { base + 1 } else { base };
+            let mine = item["mine"] == true;
+            let active = local.get(&(msg_id.to_string(), k.to_string())).copied().unwrap_or(mine);
+            let total = base.saturating_sub(usize::from(mine)) + usize::from(active);
             if total > 0 {
                 counts.push((k.to_string(), total, active));
             }
@@ -666,13 +691,33 @@ fn reaction_strip(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Optio
     for (rkey, count, active) in counts {
         let mid_owned = msg_id.to_string();
         let rk_owned = rkey.clone();
-        let glyph = reaction_glyph(&rkey);
-        let fill = if active { p.info.alpha(0.22) } else { p.layer2 };
+        let image = teams_core::emoji::artwork(&rkey)
+            .or_else(|| teams_core::emoji::is_pack_key(&rkey).then(|| teams_core::emoji::cdn_url(&rkey)))
+            .and_then(|url| s.composer_ext.attach.store.markdown.image(None, &url))
+            .filter(|img| img.is_ready() && img.error().is_none());
+        let glyph = match image {
+            Some(img) => el().size(16.0, 16.0).pixels_fit(img.pixels(), rune::SurfaceFit::Fill),
+            None => text(rkey.clone()).font(CAPTION).color(p.muted),
+        };
+        let mine = own_reaction(meta, &rkey);
+        let mut people = Vec::new();
+        if active { people.push("You".to_owned()); }
+        if let Some(item) = meta["reactions"].as_array().into_iter().flatten().find(|r| r["key"] == rkey) {
+            people.extend(item["names"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)));
+        }
+        if people.is_empty() {
+            people.push(format!("{count} reacted"));
+        } else if people.len() < count {
+            people.push(format!("{} more", count - people.len()));
+        }
+        let fill = if active { p.info.alpha(0.15) } else { p.layer2 };
         strip = strip.child(
             row()
                 .key(format!("teams-pill-{id}-{rkey}"))
                 .role("button")
                 .label(format!("Toggle {rkey} reaction ({count})"))
+                .help(format!("{rkey}: {}", people.join(", ")))
+                .border(1.0, if active { p.info } else { p.info.alpha(0.0) })
                 .center_y()
                 .gap(4.0)
                 .px(7.0)
@@ -680,9 +725,10 @@ fn reaction_strip(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Optio
                 .radius(10.0)
                 .fill(fill)
                 .on_press(move |s: &mut App, _tx: &mut Tx| {
-                    toggle_reaction(s, &mid_owned, &rk_owned);
+                    toggle_reaction(s, &mid_owned, &rk_owned, mine);
                 })
-                .child(text(format!("{glyph} {count}")).font(CAPTION).color(p.text)),
+                .child(glyph)
+                .child(text(count.to_string()).font(CAPTION).color(p.text)),
         );
     }
     Some(strip)
@@ -690,11 +736,13 @@ fn reaction_strip(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Optio
 
 fn quick_reactions(s: &App, p: &Pal, id: &str, msg_id: &str) -> El {
     let local = &s.kernel.slots.get(&TEAMS).local_reactions;
-    let mut strip = row().center_y().gap(1.0);
+    let mut strip = row().key(format!("teams-quick-{id}")).center_y().gap(1.0)
+        .px(4.0).py(3.0).radius(15.0).fill(p.bg_base).elevate(p.raised);
     for &(rkey, glyph) in QUICK_REACTIONS {
         let mid_owned = msg_id.to_string();
         let rk_owned = rkey.to_string();
-        let active = local.get(&(msg_id.to_string(), rkey.to_string())).copied().unwrap_or(false);
+        let mine = own_reaction(&s.fixture_run.fixture["teams"]["messages"][id], rkey);
+        let active = local.get(&(msg_id.to_string(), rkey.to_string())).copied().unwrap_or(mine);
         strip = strip.child(
             row()
                 .key(format!("teams-react-{id}-{rkey}"))
@@ -706,7 +754,7 @@ fn quick_reactions(s: &App, p: &Pal, id: &str, msg_id: &str) -> El {
                 .fill(if active { p.info.alpha(0.18) } else { p.layer1 })
                 .hover(p.hover)
                 .on_press(move |s: &mut App, _tx: &mut Tx| {
-                    toggle_reaction(s, &mid_owned, &rk_owned);
+                    toggle_reaction(s, &mid_owned, &rk_owned, mine);
                 })
                 .child(text(glyph).font(CAPTION).color(p.muted)),
         );
@@ -799,6 +847,108 @@ fn unread_divider(s: &App, p: &Pal, id: &str) -> Option<El> {
     )
 }
 
+fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Option<&str>) -> El {
+    let meta = &s.fixture_run.fixture["teams"]["messages"][id];
+    let mut menu = Menu::new("Message actions").above().align(Align::End).min_width(160.0);
+    menu = menu.item(Item::new("copy", "Copy message").icon(&ic::OUTLINE_COPY));
+    if meta["messageId"].as_str().is_some_and(|mid| !mid.is_empty()) {
+        menu = menu.item(Item::new("reply", "Reply").icon(&ic::OUTLINE_UNDO))
+            .item(Item::new("pin", if is_message_pinned(s, meta) { "Unpin" } else { "Pin" }));
+        if incoming.is_none() {
+            menu = menu.separator().item(Item::new("edit", "Edit").icon(&ic::EDIT))
+                .item(Item::new("delete", "Delete").icon(&ic::OUTLINE_TRASH).danger(true));
+        }
+    }
+    let copy_text = edited.or(incoming).or_else(|| meta["preview"].as_str()).unwrap_or_default().to_owned();
+    let key = format!("teams-menu-{id}");
+    let open = s.popup.open_at(&key);
+    let id = id.to_owned();
+    let session = active_session_id(s).map(str::to_owned);
+    session_view::timeline::user_menu_button(p, key.clone(), "Message actions", open)
+        .child(rune::icon(&ic::CHEVRON_DOWN, 16.0).color(p.icon_muted))
+        .menu_button(key.clone(), move |s: &mut App, tx: &mut Tx| {
+            let (id, session, copy_text) = (id.clone(), session.clone(), copy_text.clone());
+            crate::popup::open_drawn(s, menu.clone(), key.clone(), tx, move |s, picked, tx| {
+                if active_session_id(s) == session.as_deref() {
+                    if let Some(action) = picked { run_message_action(s, &id, action, copy_text, tx); }
+                }
+            });
+        })
+}
+
+fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx: &mut Tx) {
+    let Some(sid) = active_session_id(s).map(str::to_owned) else { return };
+    let meta = &s.fixture_run.fixture["teams"]["messages"][id];
+    let msg_id = meta["messageId"].as_str().unwrap_or_default();
+    let mid_owned = msg_id.to_owned();
+    match action {
+        "reply" => {
+            let quote = teams_core::client::ReplyQuote {
+                message_id: msg_id.to_string(),
+                sender_id: meta["senderId"].as_str().unwrap_or("").to_string(),
+                sender_name: meta["sender"].as_str().unwrap_or("Unknown").to_string(),
+                arrival_ms: meta["at"].as_i64().unwrap_or(0),
+                preview: meta["preview"].as_str().unwrap_or("").to_string(),
+            };
+            s.kernel.slots.get_mut(&TEAMS).reply_to = Some((sid, quote));
+        }
+        "pin" => {
+            let next_pinned = !is_message_pinned(s, meta);
+            let (session, chat_id) = {
+                let slot = s.kernel.slots.get_mut(&TEAMS);
+                slot.pinned_overrides.insert(mid_owned.clone(), next_pinned);
+                slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                (slot.session.clone(), slot.chat_by_session.get(&sid).cloned())
+            };
+            if let (Some(session), Some(chat_id)) = (session, chat_id) {
+                let m = mid_owned;
+                std::thread::spawn(move || {
+                    let _ = teams_core::client::set_pinned(&session, &chat_id, &m, next_pinned);
+                });
+            }
+            tx.instant();
+        }
+        "copy" => {
+            let id_owned = id.to_owned();
+            tx.copy(copy_text);
+            let slot = s.kernel.slots.get_mut(&TEAMS);
+            slot.copied_message = Some(id_owned);
+            slot.reaction_version = slot.reaction_version.wrapping_add(1);
+            tx.instant();
+        }
+        "edit" => {
+            let orig = copy_text;
+            let arrival = meta["arrival"].as_str().unwrap_or_default().to_owned();
+            {
+                let slot = s.kernel.slots.get_mut(&TEAMS);
+                slot.reply_to = None;
+                slot.editing = Some((sid, mid_owned, orig.clone(), arrival.clone()));
+            }
+            let len = orig.len();
+            s.composer.text = orig;
+            s.composer.set_selection(len, len);
+        }
+        "delete" => {
+            let (session, chat_id) = {
+                let slot = s.kernel.slots.get_mut(&TEAMS);
+                slot.deleted_ids.insert(mid_owned.clone());
+                if slot.editing.as_ref().is_some_and(|(_, m, _, _)| m == &mid_owned) {
+                    slot.editing = None;
+                }
+                slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                (slot.session.clone(), slot.chat_by_session.get(&sid).cloned())
+            };
+            if let (Some(session), Some(chat_id)) = (session, chat_id) {
+                let m = mid_owned;
+                std::thread::spawn(move || {
+                    let _ = teams_core::client::delete_message(&session, &chat_id, &m);
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>, body: El) -> El {
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
     if !meta.is_object() {
@@ -807,7 +957,6 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
             None => col()
                 .key("teams-outgoing")
                 .shrink()
-                .items_end()
                 .gap(4.0)
                 .child(body)
                 .child(text("Sent").key(format!("teams-receipt-{id}")).font(CAPTION).color(p.muted)),
@@ -816,32 +965,6 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let at = meta["at"].as_i64().filter(|ms| *ms > 0).map(|ms| opencode_ui::style::moment(rune::LocalTime::at(ms)));
     let style = Style::Time;
     let stamp = at.map(|m| text(date::format(style, m)).key("teams-time").font(CAPTION).color(p.muted));
-    let reply_button = meta["messageId"].as_str().filter(|m| !m.is_empty()).map(|msg_id| {
-        let quote = teams_core::client::ReplyQuote {
-            message_id: msg_id.to_string(),
-            sender_id: meta["senderId"].as_str().unwrap_or("").to_string(),
-            sender_name: meta["sender"].as_str().unwrap_or("Unknown").to_string(),
-            arrival_ms: meta["at"].as_i64().unwrap_or(0),
-            preview: meta["preview"].as_str().unwrap_or("").to_string(),
-        };
-        let key = format!("teams-reply-{id}");
-        row()
-            .key(key)
-            .role("button")
-            .label("Reply")
-            .px(4.0)
-            .py(2.0)
-            .hover(p.hover)
-            .radius(4.0)
-            .on_press(move |s: &mut App, _tx: &mut Tx| {
-                let sid = match &*s.route {
-                    crate::Route::Session { id, .. } => id.clone(),
-                    _ => return,
-                };
-                s.kernel.slots.get_mut(&TEAMS).reply_to = Some((sid, quote.clone()));
-            })
-            .child(text("Reply").font(CAPTION).color(p.muted))
-    });
     let msg_id_str = meta["messageId"].as_str().filter(|m| !m.is_empty());
     let (is_deleted, edited_body) = {
         let slot = s.kernel.slots.get(&TEAMS);
@@ -854,43 +977,6 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let cards_row = if is_deleted { None } else { attachment_and_link_cards(p, id, meta) };
     let is_pinned = !is_deleted && is_message_pinned(s, meta);
     let pinned_tag = is_pinned.then(|| text("Pinned").key(format!("teams-pinned-badge-{id}")).font(CAPTION).color(p.info));
-    let pin_button = if is_deleted {
-        None
-    } else {
-        msg_id_str.map(|mid| {
-            let mid_owned = mid.to_string();
-            let next_pinned = !is_pinned;
-            let label = if is_pinned { "Unpin" } else { "Pin" };
-            row()
-                .key(format!("teams-pin-{id}"))
-                .role("button")
-                .label(label)
-                .px(4.0)
-                .py(2.0)
-                .hover(p.hover)
-                .radius(4.0)
-                .on_press(move |s: &mut App, tx: &mut Tx| {
-                    let sid = match &*s.route {
-                        crate::Route::Session { id, .. } => id.clone(),
-                        _ => return,
-                    };
-                    let (session, chat_id) = {
-                        let slot = s.kernel.slots.get_mut(&TEAMS);
-                        slot.pinned_overrides.insert(mid_owned.clone(), next_pinned);
-                        slot.reaction_version = slot.reaction_version.wrapping_add(1);
-                        (slot.session.clone(), slot.chat_by_session.get(&sid).cloned())
-                    };
-                    if let (Some(session), Some(chat_id)) = (session, chat_id) {
-                        let m = mid_owned.clone();
-                        std::thread::spawn(move || {
-                            let _ = teams_core::client::set_pinned(&session, &chat_id, &m, next_pinned);
-                        });
-                    }
-                    tx.instant();
-                })
-                .child(text(label).font(CAPTION).color(p.muted))
-        })
-    };
     let is_copied = !is_deleted && s.kernel.slots.get(&TEAMS).copied_message.as_deref() == Some(id);
     let copied_tag = is_copied.then(|| {
         row()
@@ -901,152 +987,36 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
             .fill(p.info.alpha(0.16))
             .child(text("Copied").font(CAPTION).color(p.info))
     });
-    let copy_button = if is_deleted {
-        None
-    } else {
-        let copy_text = edited_body
-            .clone()
-            .unwrap_or_else(|| incoming.or_else(|| meta["preview"].as_str()).unwrap_or("").to_string());
-        let id_owned = id.to_string();
-        Some(
-            row()
-                .key(format!("teams-copy-{id}"))
-                .role("button")
-                .label("Copy")
-                .px(4.0)
-                .py(2.0)
-                .hover(p.hover)
-                .radius(4.0)
-                .on_press(move |s: &mut App, tx: &mut Tx| {
-                    tx.copy(copy_text.clone());
-                    let slot = s.kernel.slots.get_mut(&TEAMS);
-                    slot.copied_message = Some(id_owned.clone());
-                    slot.reaction_version = slot.reaction_version.wrapping_add(1);
-                    tx.instant();
-                })
-                .child(text("Copy").font(CAPTION).color(p.muted)),
-        )
-    };
     let compact = is_compact_density(s);
     let divider = date_divider(p, id, meta);
     let actions = row()
         .key(format!("teams-actions-{id}"))
         .center_y()
         .gap(2.0)
-        .wrap()
-        .children(msg_id_str.map(|mid| quick_reactions(s, p, id, mid)))
-        .children(reply_button)
-        .children(copy_button)
-        .children(pin_button);
-    let Some(_) = incoming else {
-        let fill = opencode_ui::palette::flat(p.info.alpha(if p.dark { 0.18 } else { 0.10 }), p.layer1);
-        if is_deleted {
-            let deleted_el = row()
-                .key(format!("teams-deleted-{id}"))
-                .px(if compact { 8.0 } else { 12.0 })
-                .py(if compact { 4.0 } else { 8.0 })
-                .radius(if compact { 8.0 } else { 12.0 })
-                .fill(p.layer1)
-                .child(text("This message has been deleted").font(CAPTION).color(p.muted));
-            return col().key("teams-outgoing").shrink().items_end().gap(if compact { 2.0 } else { 4.0 }).children(stamp).child(deleted_el);
-        }
-        let edit_btn = msg_id_str.map(|mid| {
-            let mid_owned = mid.to_string();
-            let orig = edited_body.clone().unwrap_or_else(|| meta["preview"].as_str().unwrap_or("").to_string());
-            let arrival = meta["arrival"].as_str().unwrap_or("").to_string();
-            row()
-                .key(format!("teams-edit-{id}"))
-                .role("button")
-                .label("Edit")
-                .px(4.0)
-                .py(2.0)
-                .hover(p.hover)
-                .radius(4.0)
-                .on_press(move |s: &mut App, _tx: &mut Tx| {
-                    let sid = match &*s.route {
-                        crate::Route::Session { id, .. } => id.clone(),
-                        _ => return,
-                    };
-                    {
-                        let slot = s.kernel.slots.get_mut(&TEAMS);
-                        slot.reply_to = None;
-                        slot.editing = Some((sid, mid_owned.clone(), orig.clone(), arrival.clone()));
-                    }
-                    let len = orig.len();
-                    s.composer.text = orig.clone();
-                    s.composer.set_selection(len, len);
-                })
-                .child(text("Edit").font(CAPTION).color(p.muted))
-        });
-        let delete_btn = msg_id_str.map(|mid| {
-            let mid_owned = mid.to_string();
-            row()
-                .key(format!("teams-delete-{id}"))
-                .role("button")
-                .label("Delete")
-                .px(4.0)
-                .py(2.0)
-                .hover(p.hover)
-                .radius(4.0)
-                .on_press(move |s: &mut App, _tx: &mut Tx| {
-                    let sid = match &*s.route {
-                        crate::Route::Session { id, .. } => id.clone(),
-                        _ => return,
-                    };
-                    let (session, chat_id) = {
-                        let slot = s.kernel.slots.get_mut(&TEAMS);
-                        slot.deleted_ids.insert(mid_owned.clone());
-                        if slot.editing.as_ref().is_some_and(|(_, m, _, _)| m == &mid_owned) {
-                            slot.editing = None;
-                        }
-                        slot.reaction_version = slot.reaction_version.wrapping_add(1);
-                        (slot.session.clone(), slot.chat_by_session.get(&sid).cloned())
-                    };
-                    if let (Some(session), Some(chat_id)) = (session, chat_id) {
-                        let m = mid_owned.clone();
-                        std::thread::spawn(move || {
-                            let _ = teams_core::client::delete_message(&session, &chat_id, &m);
-                        });
-                    }
-                })
-                .child(text("Delete").font(CAPTION).color(p.muted))
-        });
-        let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
-        let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
-        let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
-        let actions = opencode_ui::style::hover_reveal(actions.children(edit_btn).children(delete_btn));
-        let out_fill = if highlighted { p.info.alpha(0.14) } else { fill };
-        let bubble_body = match edited_body {
-            Some(new_text) => col()
-                .key(format!("teams-edited-body-{id}"))
-                .px(if compact { 8.0 } else { 12.0 })
-                .py(if compact { 4.0 } else { 9.0 })
-                .radius(if compact { 8.0 } else { 12.0 })
-                .fill(out_fill)
-                .child(text(new_text).font(BODY).color(p.text)),
-            None => body.fill(out_fill),
-        };
-        let receipt_tag = if is_deleted {
-            None
-        } else {
-            let status = meta["receipt"].as_str().unwrap_or("sent");
-            let (label, color) = match status {
-                "seen" => ("Seen", p.info),
-                "failed" => ("Failed", p.danger),
-                _ => ("Sent", p.muted),
-            };
-            let receipt = text(label).key(format!("teams-receipt-{id}")).font(CAPTION).color(color);
-            Some(if status == "failed" { receipt } else { opencode_ui::style::hover_reveal(receipt) })
-        };
-        let top = row().center_y().gap(5.0).wrap().child(actions).children(copied_tag).children(pinned_tag).children(highlight_tag).children(edited_tag).children(stamp).children(receipt_tag);
-        let out_col = col().key("teams-outgoing").shrink().items_end().gap(if compact { 2.0 } else { 4.0 }).hover_group_focus().child(top).child(bubble_body).children(cards_row).children(reactions_row);
-        if let Some(div) = divider {
-            return col().w_full().gap(if compact { 3.0 } else { 6.0 }).child(div).child(col().w_full().items_end().child(out_col));
-        }
-        return out_col;
-    };
+        .child(message_menu(s, p, id, incoming, edited_body.as_deref()));
+    let mine = incoming.is_none();
+    let floating = msg_id_str.filter(|_| !is_deleted).map(|mid| {
+        opencode_ui::style::hover_reveal(quick_reactions(s, p, id, mid).absolute(0.0, -24.0))
+    });
     let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
     let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
+    let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
+    let receipt = (mine && !is_deleted).then(|| {
+        let (label, color) = match meta["receipt"].as_str() {
+            Some("seen") => ("Seen", p.info),
+            Some("failed") => ("Failed", p.danger),
+            _ => ("Sent", p.muted),
+        };
+        let tag = text(label).key(format!("teams-receipt-{id}")).font(CAPTION).color(color);
+        if label == "Failed" { tag } else { opencode_ui::style::hover_reveal(tag) }
+    });
+    let body = if is_deleted {
+        text("This message has been deleted").key(format!("teams-deleted-{id}")).font(CAPTION).color(p.muted)
+    } else if let Some(value) = edited_body {
+        text(value).key(format!("teams-edited-body-{id}")).font(BODY).color(p.text)
+    } else {
+        body
+    };
     let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
     let key = meta["senderId"].as_str().and_then(person_photo_key);
     let avatar = avatar(s, p, key.as_deref(), sender, if compact { 22.0 } else { 30.0 }).key("teams-avatar");
@@ -1055,11 +1025,12 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .children(copied_tag)
         .children(pinned_tag)
         .children(highlight_tag)
-        .child(opencode_ui::style::hover_reveal(actions));
-    let bubble = col().key("teams-incoming").min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if compact { 4.0 } else { 9.0 })
-        .corners(if compact { [3.0, 8.0, 8.0, 8.0] } else { [3.0, 12.0, 12.0, 12.0] }).fill(if highlighted { p.info.alpha(0.14) } else { p.layer1 }).hover_group_focus().child(header).child(body).children(cards_row).children(reactions_row);
+        .children(edited_tag).children(receipt)
+        .children((!is_deleted).then(|| opencode_ui::style::hover_reveal(actions)));
+    let bubble = col().key(if mine { "teams-outgoing" } else { "teams-incoming" }).min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if compact { 4.0 } else { 9.0 })
+        .corners(if compact { [3.0, 8.0, 8.0, 8.0] } else { [3.0, 12.0, 12.0, 12.0] }).fill(if highlighted { p.info.alpha(0.14) } else { p.bg_base.alpha(0.0) }).hover_group_focus().child(header).child(body).children(cards_row).children(reactions_row).children(floating);
     let inc_row = row().w_full().child(row().w_frac(0.86).gap(if compact { 6.0 } else { 9.0 }).child(avatar).child(bubble));
-    let u_divider = unread_divider(s, p, id);
+    let u_divider = if mine { None } else { unread_divider(s, p, id) };
     if divider.is_some() || u_divider.is_some() {
         return col()
             .w_full()
@@ -1267,61 +1238,29 @@ fn fixture_json(
             sorted.sort_by_key(|m| teams_core::client::arrival_ms(&m.arrival).unwrap_or(0));
             let by_id: HashMap<String, &Message> = sorted.iter().map(|m| (m.id.clone(), *m)).collect();
             let mut last_day = None;
-            let mut idx = 0;
-            while idx < sorted.len() {
-                let first = sorted[idx];
+            for first in sorted {
                 let first_mine = is_mine(first, self_id, self_name);
                 let first_ms = teams_core::client::arrival_ms(&first.arrival).unwrap_or(0);
                 let first_day = if first_ms > 0 { teams_core::client::local_day(first_ms) } else { i64::MIN };
-                let mut end = idx + 1;
-                while end < sorted.len() {
-                    let next = sorted[end];
-                    if is_mine(next, self_id, self_name) != first_mine {
-                        break;
-                    }
-                    let same_sender = if !first.sender_id.is_empty() && !next.sender_id.is_empty() {
-                        next.sender_id == first.sender_id
-                    } else {
-                        !first.sender_name.is_empty() && next.sender_name == first.sender_name
-                    };
-                    if !same_sender {
-                        break;
-                    }
-                    let next_ms = teams_core::client::arrival_ms(&next.arrival).unwrap_or(0);
-                    let next_day = if next_ms > 0 { teams_core::client::local_day(next_ms) } else { i64::MIN };
-                    if first_ms == 0 || next_day != first_day || next_ms.saturating_sub(first_ms) > 300_000 {
-                        break;
-                    }
-                    end += 1;
-                }
-                let group = &sorted[idx..end];
-                let bodies: Vec<String> = group.iter().map(|m| body_markdown(m, &by_id)).filter(|t| !t.trim().is_empty()).collect();
-                idx = end;
-                if bodies.is_empty() {
+                let text = body_markdown(first, &by_id);
+                if text.is_empty() {
                     continue;
                 }
                 let at = teams_core::client::arrival_ms(&first.arrival).map(|v| v as i64).unwrap_or(updated);
                 let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, &first.id])[..24]);
                 let new_day = last_day != Some(first_day);
                 last_day = Some(first_day);
-                let text = bodies.join("\n\n");
-                let mut emoji: HashMap<String, String> = group.iter().filter(|m| m.html.contains("Emoji"))
-                    .flat_map(|m| teams_core::html::inline_emojis(&m.html))
+                let mut emoji: HashMap<String, String> = teams_core::html::inline_emojis(&first.html).into_iter()
                     .filter(|(_, url)| teams_core::client::media_access(url).is_ok()).collect();
-                for reaction in group.iter().flat_map(|m| m.reactions.iter()) {
-                    if teams_core::emoji::is_pack_key(&reaction.key) {
-                        emoji.entry(reaction.key.clone()).or_insert_with(|| teams_core::emoji::cdn_url(&reaction.key));
-                    }
-                }
                 for key in shortcode_keys(&text) {
                     if let Some(url) = teams_core::emoji::artwork(&key) {
                         emoji.entry(key).or_insert(url);
                     }
                 }
                 let preview: String = teams_core::html::one_line(&text).chars().take(120).collect();
-                let reactions_meta: Vec<serde_json::Value> = first.reactions.iter().map(|r| serde_json::json!({"key": r.key, "count": r.count})).collect();
+                let reactions_meta = reaction_metadata(first, chat, self_id);
                 let mut attachments_meta: Vec<serde_json::Value> = Vec::new();
-                for att in group.iter().flat_map(|m| m.attachments.iter()) {
+                for att in &first.attachments {
                     if att.name.is_empty() && att.url.is_empty() {
                         continue;
                     }
@@ -1347,7 +1286,7 @@ fn fixture_json(
                     }));
                 }
                 let mut links_meta: Vec<serde_json::Value> = Vec::new();
-                for link in group.iter().flat_map(|m| m.links.iter()) {
+                for link in &first.links {
                     if link.url.is_empty() {
                         continue;
                     }

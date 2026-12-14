@@ -118,8 +118,8 @@ pub fn user_bubble<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, bod
         .key("bubble")
         .max_w(crate::style::bubble_max())
         .shrink()
-        .px(12.0)
-        .py(8.0)
+        .px(if s.chat_layout() { 0.0 } else { 12.0 })
+        .py(if s.chat_layout() { 0.0 } else { 8.0 })
         .corners([10.0, top, end, 10.0])
         .fill(fill)
         .hover_group_focus()
@@ -245,13 +245,13 @@ pub fn user_bubble<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &str, bod
         face = face.child(if open || crate::style::hover_none() { corner.opacity(1.0).opacity_motion(INSTANT) } else { corner.group_opacity(0.0, 1.0) });
     }
     // A right-click anywhere on the bubble opens the chevron's menu, at the pointer.
-    let face = crate::images::menu::on_message::<S>(face, session, id);
+    let face = if s.chat_layout() { face.fill(p.bg_base.alpha(0.0)) } else { crate::images::menu::on_message::<S>(face, session, id) };
     let face = s.message_surface(p, id, None, face);
     let status = s.user_status(p, id);
     let c = col()
         .w_full()
         .pt(over)
-        .child(row().w_full().justify_end().child(row().w_frac(0.82).justify_end().child(face)));
+        .child(if s.chat_layout() { face } else { row().w_full().justify_end().child(row().w_frac(0.82).justify_end().child(face)) });
     match status {
         Some(status) => c.child(row().key("actions").w_full().h(20.0).mt(8.0).justify_end().child(status)),
         None => c,

@@ -65,7 +65,8 @@ def seed(dir_path, cache_path):
             "chat_id": "chat-search-1",
             "sender_name": "Sam Sample",
             "sender_id": f"8:orgid:{SAM}",
-            "html": "<p>Morning standup notes</p>",
+            "html": "<p>Morning standup notes</p><table><tr><th>Topic</th><th>Owner</th></tr>"
+                    "<tr><td><p>Schedule</p></td><td><p>Casey</p></td></tr></table>",
             "arrival": "2026-12-13T09:01:00Z",
             "client_message_id": None,
             "reactions": [],
@@ -190,13 +191,16 @@ def main():
         closed = run_case("inspector-closed", [close, {"t": 1.1, "type": "mark", "name": "closed"}], syn, cache)
         assert "teams-inspector-toggle" in keys_of(closed) and "side-resize" not in keys_of(closed)
         assert "teams-search-input" not in keys_of(closed)
+        cells = {e.get("text"): e["rect"] for e in closed["elements"]}
+        assert cells["Topic"][0] == cells["Schedule"][0] < cells["Owner"][0] == cells["Casey"][0]
+        assert cells["Topic"][1] == cells["Owner"][1] < cells["Schedule"][1] == cells["Casey"][1]
         photos = [e for e in closed["elements"] if e.get("label") == "Profile photo"]
         assert any(e["rect"][2] == 16 for e in photos), "Missing cached chat photo"
         assert any(e.get("key") == "teams-avatar" for e in photos), "Missing sender photo"
         reopened = run_case("inspector-reopened", [
             close,
             dict(close, t=1.0),
-            {"t": 1.5, "type": "move", "key": f"teams-copy-{mid2}"},
+            {"t": 1.5, "type": "move", "key": f"teams-menu-{mid2}"},
             {"t": 2.0, "type": "mark", "name": "open"},
         ], syn, cache)
         elements = {e.get("key"): e for e in reopened["elements"]}
@@ -206,7 +210,9 @@ def main():
         assert right["rect"][0] > x + width and right["radius"] > 0, "Inspector must be a separate card"
         assert "side-resize" in elements and right["rect"][2] > 0 and right["rect"][0] + right["rect"][2] <= reopened["viewport"][0]
         assert elements[f"teams-actions-{mid2}"]["opacity"] == 1
+        assert elements[f"teams-quick-{mid2}"]["opacity"] == 1
         assert elements[f"teams-actions-{mid1}"]["opacity"] == 0
+        assert elements[f"teams-quick-{mid1}"]["opacity"] == 0
         print("PASS cached chat and sender photos, inspector closes and reopens on Search as a separate card")
 
         t_msg = run_case(

@@ -619,6 +619,7 @@ impl session_view::TimelineHost for App {
         self.kernel.slots.get_mut(&crate::quote::QUOTE).more.insert(id);
     }
     fn user_menu(&self, p: &palette::Pal, session: &str, id: &str, _body: &str, pending: bool) -> Option<rune::El> {
+        if crate::teams::enabled() { return None; }
         rewind::user_menu(self, p, session, id, pending)
     }
     fn user_status(&self, p: &palette::Pal, id: &str) -> Option<rune::El> {

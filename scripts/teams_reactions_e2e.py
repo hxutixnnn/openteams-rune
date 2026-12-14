@@ -50,7 +50,7 @@ def seed(dir_path, cache_path):
         "attachments": [],
         "pinned": False,
         "compose_time": "",
-        "properties": None,
+        "properties": json.dumps({"emotions": [{"key": "like", "users": [{"mri": "sam-1"}]}]}),
     }]
     (dir_path / "chats.json").write_text(json.dumps(chats))
     (dir_path / "folders.json").write_text(json.dumps([]))
@@ -117,9 +117,31 @@ def main():
         mid_digest = hashlib.sha256(b"chat-react-1\nm1").hexdigest()[:24]
         mid = f"msg_teams{mid_digest}"
 
+        source = syn / "messages" / "chat-react-1.json"
+        original = source.read_text()
+        messages = json.loads(original)
+        messages[0]["properties"] = json.dumps({"emotions": [{"key": "like", "users": [{"mri": "sam-1"}, {"mri": "synthetic-account"}]}]})
+        source.write_text(json.dumps(messages))
+        pill = f"teams-pill-{mid}-like"
+        hover = run_case("react-hover", [
+            {"t": 0.3, "type": "move", "key": pill},
+            {"t": 1.8, "type": "mark", "name": "hover"},
+        ], syn, cache, outbound)
+        help_text = next(e.get("help") for e in hover["elements"] if e.get("key") == pill)
+        assert help_text == "like: You, Sam Sample", help_text
+        removed = run_case("remove-own", [
+            {"t": 0.4, "type": "tap", "key": pill},
+            {"t": 1.0, "type": "mark", "name": "removed"},
+        ], syn, cache, outbound)
+        assert label_of(removed, pill) == "Toggle like reaction (1)"
+        assert json.loads(outbound.read_text())["action"] == "remove"
+        source.write_text(original)
+        print("PASS reactor names and removing a pre-existing own reaction")
         added_tree = run_case(
             "react-add",
             [
+                {"t": 0.1, "type": "move", "key": "teams-incoming"},
+                {"t": 0.3, "type": "move", "key": f"teams-react-{mid}-heart"},
                 {"t": 0.5, "type": "tap", "key": f"teams-react-{mid}-heart", "wait_s": 15},
                 {"t": 1.1, "type": "tap", "key": f"teams-pill-{mid}-like", "wait_s": 10},
                 {"t": 1.7, "type": "mark", "name": "added"},
@@ -136,6 +158,8 @@ def main():
         toggled_tree = run_case(
             "react-toggle-off",
             [
+                {"t": 0.1, "type": "move", "key": "teams-incoming"},
+                {"t": 0.3, "type": "move", "key": f"teams-react-{mid}-heart"},
                 {"t": 0.5, "type": "tap", "key": f"teams-react-{mid}-heart", "wait_s": 15},
                 {"t": 1.0, "type": "tap", "key": f"teams-pill-{mid}-heart", "wait_s": 10},
                 {"t": 1.6, "type": "mark", "name": "toggled-off"},

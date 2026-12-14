@@ -109,12 +109,13 @@ def main():
         seed(syn, cache)
 
         mid_digest = hashlib.sha256(b"chat-reply-1\nm1").hexdigest()[:24]
-        reply_key = f"teams-reply-msg_teams{mid_digest}"
+        reply_key = f"teams-menu-msg_teams{mid_digest}"
 
         banner_tree = run_case(
             "reply-banner",
             [
-                {"t": 0.5, "type": "tap", "key": reply_key, "wait_s": 15},
+                {"t": 0.30, "type": "tap", "key": reply_key, "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-reply", "wait_s": 15},
                 {"t": 1.2, "type": "mark", "name": "banner-open"},
             ],
             syn,
@@ -130,7 +131,8 @@ def main():
         cancelled_tree = run_case(
             "reply-cancel",
             [
-                {"t": 0.5, "type": "tap", "key": reply_key, "wait_s": 15},
+                {"t": 0.30, "type": "tap", "key": reply_key, "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-reply", "wait_s": 15},
                 {"t": 1.1, "type": "tap", "key": "teams-reply-cancel", "wait_s": 10},
                 {"t": 1.6, "type": "mark", "name": "banner-cancelled"},
             ],
@@ -144,7 +146,8 @@ def main():
         sent_tree = run_case(
             "reply-sent",
             [
-                {"t": 0.5, "type": "tap", "key": reply_key, "wait_s": 15},
+                {"t": 0.30, "type": "tap", "key": reply_key, "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-reply", "wait_s": 15},
                 {"t": 1.0, "type": "click", "key": "composer", "wait_s": 10},
                 {"t": 1.4, "type": "type", "text": "Looks good to ship"},
                 {"t": 2.0, "type": "tap", "key": "submit", "wait_s": 10},

@@ -120,15 +120,16 @@ def main():
         seed(syn, cache)
 
         t_init = run_case("00-init", [{"t": 0.6, "type": "mark", "name": "init"}], syn, cache, outbound)
-        pin_keys = sorted(k for k in keys_of(t_init) if k.startswith("teams-pin-"))
-        assert pin_keys, f"Expected a teams-pin-* button: {sorted(k for k in keys_of(t_init) if 'teams' in k)}"
+        pin_keys = sorted(k for k in keys_of(t_init) if k.startswith("teams-menu-"))
+        assert pin_keys, f"Expected a teams-menu-* button: {sorted(k for k in keys_of(t_init) if 'teams' in k)}"
         pin_key = pin_keys[0]
-        row_id = pin_key.removeprefix("teams-pin-")
+        row_id = pin_key.removeprefix("teams-menu-")
 
         t_pin = run_case(
             "01-pin-and-banner-highlight",
             [
-                {"t": 0.5, "type": "tap", "key": pin_key, "wait_s": 10},
+                {"t": 0.30, "type": "tap", "key": pin_key, "wait_s": 10},
+                {"t": 0.5, "type": "tap", "key": "popup-item-pin", "wait_s": 10},
                 {"t": 1.0, "type": "tap", "key": "teams-pinned-banner", "wait_s": 10},
                 {"t": 1.5, "type": "mark", "name": "pinned"},
             ],
@@ -147,8 +148,10 @@ def main():
         t_unpin = run_case(
             "02-unpin-removes-banner",
             [
-                {"t": 0.5, "type": "tap", "key": f"teams-pin-{row_id}", "wait_s": 10},
-                {"t": 1.0, "type": "tap", "key": f"teams-pin-{row_id}", "wait_s": 10},
+                {"t": 0.30, "type": "tap", "key": f"teams-menu-{row_id}", "wait_s": 10},
+                {"t": 0.5, "type": "tap", "key": "popup-item-pin", "wait_s": 10},
+                {"t": 0.80, "type": "tap", "key": f"teams-menu-{row_id}", "wait_s": 10},
+                {"t": 1.0, "type": "tap", "key": "popup-item-pin", "wait_s": 10},
                 {"t": 1.5, "type": "mark", "name": "unpinned"},
             ],
             syn,

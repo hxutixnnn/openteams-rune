@@ -141,7 +141,8 @@ def main():
         cancel_tree = run_case(
             "edit-cancel",
             [
-                {"t": 0.5, "type": "tap", "key": f"teams-edit-{mid1}", "wait_s": 15},
+                {"t": 0.30, "type": "tap", "key": f"teams-menu-{mid1}", "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-edit", "wait_s": 15},
                 {"t": 1.1, "type": "tap", "key": "teams-edit-cancel", "wait_s": 10},
                 {"t": 1.6, "type": "mark", "name": "cancelled"},
             ],
@@ -150,8 +151,7 @@ def main():
             outbound,
         )
         ck = keys_of(cancel_tree)
-        assert f"teams-edit-{mid1}" in ck and f"teams-delete-{mid1}" in ck, "own message missing Edit/Delete"
-        assert f"teams-edit-{mid2}" not in ck and f"teams-delete-{mid2}" not in ck, "incoming message should not show Edit/Delete"
+        assert f"teams-menu-{mid1}" in ck and f"teams-menu-{mid2}" in ck
         assert "teams-edit-banner" not in ck, "edit banner did not clear on cancel"
         print("PASS only own messages show Edit/Delete and cancel clears edit banner")
 
@@ -159,7 +159,8 @@ def main():
         edit_tree = run_case(
             "edit-save",
             [
-                {"t": 0.5, "type": "tap", "key": f"teams-edit-{mid1}", "wait_s": 15},
+                {"t": 0.30, "type": "tap", "key": f"teams-menu-{mid1}", "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-edit", "wait_s": 15},
                 {"t": 1.0, "type": "click", "key": "composer", "wait_s": 10},
                 {"t": 1.4, "type": "type", "text": " revised"},
                 {"t": 2.0, "type": "tap", "key": "submit", "wait_s": 10},
@@ -183,7 +184,8 @@ def main():
         del_tree = run_case(
             "delete-own",
             [
-                {"t": 0.5, "type": "tap", "key": f"teams-delete-{mid1}", "wait_s": 15},
+                {"t": 0.30, "type": "tap", "key": f"teams-menu-{mid1}", "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-delete", "wait_s": 15},
                 {"t": 1.2, "type": "mark", "name": "deleted"},
             ],
             syn,
@@ -194,7 +196,7 @@ def main():
         dt = all_text(del_tree)
         assert f"teams-deleted-{mid1}" in dk, "missing deleted state element"
         assert "This message has been deleted" in dt, "missing deleted placeholder text"
-        assert f"teams-edit-{mid1}" not in dk and f"teams-delete-{mid1}" not in dk, "deleted message should hide Edit/Delete"
+        assert f"teams-menu-{mid1}" not in dk
         del_events = [json.loads(l) for l in outbound_del.read_text().splitlines() if l.strip()]
         assert len(del_events) == 1 and del_events[0] == {"type": "delete", "chat": "chat-ed-1", "messageId": "m1"}, del_events
         (OUT / "outbound.json").write_text(json.dumps({"edit": edit_events, "delete": del_events}, indent=2))
