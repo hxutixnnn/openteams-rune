@@ -1196,10 +1196,14 @@ pub fn escape_html(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+static CLIENT_ID_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn new_client_message_id() -> String {
+    let sequence = CLIENT_ID_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut state = (now_ms() as u64)
         .wrapping_mul(0x9e3779b97f4a7c15)
-        .wrapping_add((std::process::id() as u64).wrapping_mul(0x2545f4914f6cdd1d));
+        .wrapping_add((std::process::id() as u64).wrapping_mul(0x2545f4914f6cdd1d))
+        .wrapping_add(sequence.wrapping_mul(0xd6e8feb86659fd93));
     let mut out = String::with_capacity(19);
     for i in 0..19 {
         state ^= state << 13;
@@ -1308,6 +1312,17 @@ pub fn send_message(
     reply: Option<&ReplyQuote>,
     mentions: &[Mention],
 ) -> Result<String, String> {
+    send_message_with_client_id(session, chat_id, text, reply, mentions, &new_client_message_id())
+}
+
+pub fn send_message_with_client_id(
+    session: &Session,
+    chat_id: &str,
+    text: &str,
+    reply: Option<&ReplyQuote>,
+    mentions: &[Mention],
+    client_id: &str,
+) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err("empty message".to_string());
     }
@@ -1380,7 +1395,7 @@ pub fn send_message(
         "conversationLink": format!("blah/{chat_id}"), "from": sender, "fromUserId": sender,
         "composetime": timestamp, "originalarrivaltime": timestamp,
         "content": content, "messagetype": messagetype, "contenttype": "Text",
-        "imdisplayname": session.display_name, "clientmessageid": new_client_message_id(),
+        "imdisplayname": session.display_name, "clientmessageid": if client_id.is_empty() { new_client_message_id() } else { client_id.to_string() },
         "callId": "", "state": 0, "version": "0", "amsreferences": [], "properties": properties
     });
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
@@ -1393,7 +1408,7 @@ pub fn send_message(
                 "preview": r.preview
             })
         });
-        let line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json});
+        let line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json, "clientmessageid": body["clientmessageid"]});
         use std::io::Write as _;
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(file, "{line}");

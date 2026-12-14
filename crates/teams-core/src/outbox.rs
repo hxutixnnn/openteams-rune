@@ -1,19 +1,17 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 use crate::cache::Cache;
 use crate::client::{
-    ReplyQuote, arrival_ms, delete_message, edit_message, escape_html, iso_now, send_message,
+    ReplyQuote, delete_message, edit_message, escape_html, iso_now, send_message_with_client_id,
 };
 use crate::domain::{Mention, Message, Session};
-use crate::html::plain_text;
 
 pub const OUTBOX_FILE: &str = "outbox.json";
 pub const MAX_ATTEMPTS: u32 = 4;
 pub const RETRY_BACKOFF_MS: [i64; 3] = [2_000, 8_000, 30_000];
-pub const DUPLICATE_WINDOW_MS: i64 = 5_000;
-pub const RECENT_MESSAGES: usize = 30;
 
 const PERMANENT_ERRORS: [&str; 4] = [
     "empty message",
@@ -23,6 +21,7 @@ const PERMANENT_ERRORS: [&str; 4] = [
 ];
 
 static ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+static FILE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -53,6 +52,8 @@ pub struct OutboxRecord {
     pub attempts: u32,
     pub last_error: Option<String>,
     pub created_at: i64,
+    #[serde(default)]
+    pub client_id: String,
 }
 
 pub fn new_id(now_ms: i64) -> String {
@@ -88,7 +89,16 @@ pub fn save(cache: &Cache, records: &[OutboxRecord]) -> Result<(), String> {
     cache.save_json(OUTBOX_FILE, &records)
 }
 
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    FILE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn contains(cache: &Cache, id: &str) -> bool {
+    load(cache).iter().any(|record| record.id == id)
+}
+
 pub fn upsert(cache: &Cache, record: OutboxRecord) -> Result<(), OutboxRecord> {
+    let _guard = lock();
     let mut records = load(cache);
     let stored_at = records.iter().position(|stored| stored.id == record.id);
     match stored_at {
@@ -102,12 +112,14 @@ pub fn upsert(cache: &Cache, record: OutboxRecord) -> Result<(), OutboxRecord> {
 }
 
 pub fn remove(cache: &Cache, id: &str) -> Result<(), String> {
+    let _guard = lock();
     let mut records = load(cache);
     records.retain(|record| record.id != id);
     save(cache, &records)
 }
 
 pub fn mark_failed(cache: &Cache, id: &str, error: &str) -> Result<(), String> {
+    let _guard = lock();
     let mut records = load(cache);
     for record in records.iter_mut().filter(|record| record.id == id) {
         record.state = OutboxState::Failed;
@@ -117,6 +129,7 @@ pub fn mark_failed(cache: &Cache, id: &str, error: &str) -> Result<(), String> {
 }
 
 pub fn mark_attempt(cache: &Cache, id: &str) -> Result<(), String> {
+    let _guard = lock();
     let mut records = load(cache);
     for record in records.iter_mut().filter(|record| record.id == id) {
         record.attempts = record.attempts.saturating_add(1);
@@ -147,40 +160,29 @@ pub fn duplicate_message_id(
     messages: &[Message],
     own_sender_id: &str,
 ) -> Option<String> {
-    if record.kind != OutboxKind::Send {
+    if record.kind != OutboxKind::Send || record.client_id.is_empty() {
         return None;
     }
-    let wanted = comparable(&record.text);
-    if wanted.is_empty() {
-        return None;
-    }
-    let since = record.created_at - DUPLICATE_WINDOW_MS;
-    let mut recent: Vec<(i64, &Message)> = messages
+    messages
         .iter()
-        .map(|message| (arrival_of(message), message))
-        .collect();
-    recent.sort_by(|left, right| right.0.cmp(&left.0));
-    recent
-        .into_iter()
-        .take(RECENT_MESSAGES)
-        .find(|(arrival, message)| {
+        .find(|message| {
             !message.sender_id.is_empty()
                 && message.sender_id == own_sender_id
                 && !is_deleted(message)
-                && *arrival >= since
-                && comparable(&plain_text(&message.html)) == wanted
+                && message.client_message_id.as_deref() == Some(record.client_id.as_str())
         })
-        .map(|(_, message)| message.id.clone())
+        .map(|message| message.id.clone())
 }
 
 pub fn deliver(session: &Session, record: &OutboxRecord) -> Result<(), String> {
     match record.kind {
-        OutboxKind::Send => send_message(
+        OutboxKind::Send => send_message_with_client_id(
             session,
             &record.chat_id,
             &record.text,
             record.reply.as_ref(),
             &record.mentions,
+            &record.client_id,
         )
         .map(|_| ()),
         OutboxKind::Edit => {
@@ -230,7 +232,7 @@ pub fn pending_messages(
             sender_id: sender_id.clone(),
             html: paragraphs(&record.text),
             arrival: arrival.clone(),
-            client_message_id: None,
+            client_message_id: (!record.client_id.is_empty()).then(|| record.client_id.clone()),
             reactions: Vec::new(),
             links: Vec::new(),
             mentions_me: false,
@@ -260,22 +262,11 @@ fn paragraphs(text: &str) -> String {
         .collect()
 }
 
-fn arrival_of(message: &Message) -> i64 {
-    arrival_ms(&message.arrival).map_or(0, |ms| ms as i64)
-}
-
 fn is_deleted(message: &Message) -> bool {
     message
         .properties
         .as_deref()
         .is_some_and(|properties| properties.contains("deletetime"))
-}
-
-fn comparable(text: &str) -> String {
-    text.chars()
-        .filter(|character| character.is_alphanumeric())
-        .flat_map(|character| character.to_lowercase())
-        .collect()
 }
 
 fn http_status(lowered: &str) -> Option<u16> {

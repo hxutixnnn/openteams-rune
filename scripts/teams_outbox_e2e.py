@@ -246,7 +246,138 @@ def main():
         assert len(resumed_sends) == 1 and resumed_sends[0]["text"] == "Resumed after restart", resumed_sends
         print("PASS a queued send delivers on the next launch")
 
-    print("ALL OUTBOX E2E CHECKS PASSED (5/5)")
+        outbound.unlink(missing_ok=True)
+        seed(syn, cache)
+        cancel_id = "5555555555555555555"
+        (cache / "outbox.json").write_text(json.dumps(envelope([{
+            "id": cancel_id,
+            "chat_id": CHAT,
+            "kind": "send",
+            "message_id": "",
+            "text": "Cancelled while backing off",
+            "arrival": "2026-12-13T09:30:00Z",
+            "reply": None,
+            "mentions": [],
+            "state": "sending",
+            "attempts": 0,
+            "last_error": None,
+            "created_at": 0,
+            "client_id": "4444444444444444444",
+        }])))
+        cancel_mid = f"msg_teams{hashlib.sha256(f'{CHAT}\noutbox{cancel_id}'.encode()).hexdigest()[:24]}"
+        cancelled = run_case(
+            "06-cancel-during-backoff",
+            [
+                {"t": 1.5, "type": "mark", "name": "boot"},
+                {"t": 2.0, "type": "tap", "key": f"teams-menu-{cancel_mid}", "wait_s": 10},
+                {"t": 2.8, "type": "tap", "key": "popup-item-delete", "wait_s": 10},
+                {"t": 7.0, "type": "mark", "name": "cancelled"},
+            ],
+            syn,
+            cache,
+            outbound,
+            {"OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND_FAIL": "Teams HTTP 500|1",
+             "OPENTEAMS_RUNE_SYNTHETIC_OUTBOX_BACKOFF_MS": "6000"},
+        )
+        assert sends(outbound) == [], f"Cancelled send must never deliver: {sends(outbound)}"
+        assert outbox_records(cache) == [], f"Cancelled record must leave the outbox: {outbox_records(cache)}"
+        assert "Cancelled while backing off" not in all_text(cancelled)
+        print("PASS deleting a pending send during backoff stops the worker from sending it")
+
+        outbound.unlink(missing_ok=True)
+        first = run_case(
+            "07-repeat-first",
+            send_actions("Same words twice") + [{"t": 4.0, "type": "mark", "name": "first"}],
+            syn,
+            cache,
+            outbound,
+            {"OPENTEAMS_RUNE_SYNTHETIC_OUTBOX_BACKOFF_MS": "100"},
+        )
+        first_sends = sends(outbound)
+        assert len(first_sends) == 1 and first_sends[0]["text"] == "Same words twice", first_sends
+        outbound_two = tmp / "outbound-two.jsonl"
+        second = run_case(
+            "07-repeat-second",
+            send_actions("Same words twice") + [{"t": 4.0, "type": "mark", "name": "second"}],
+            syn,
+            cache,
+            outbound_two,
+            {"OPENTEAMS_RUNE_SYNTHETIC_OUTBOX_BACKOFF_MS": "100"},
+        )
+        second_sends = sends(outbound_two)
+        assert len(second_sends) == 1 and second_sends[0]["text"] == "Same words twice", second_sends
+        assert second_sends[0]["clientmessageid"] != first_sends[0]["clientmessageid"], (first_sends, second_sends)
+        print("PASS intentional repeated text sends again under a distinct client ID")
+
+        outbound.unlink(missing_ok=True)
+        stable = run_case(
+            "08-stable-client-id",
+            send_actions("Stable identity") + [{"t": 4.0, "type": "mark", "name": "stable"}],
+            syn,
+            cache,
+            outbound,
+            {"OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND_FAIL": "Teams HTTP 500|2",
+             "OPENTEAMS_RUNE_SYNTHETIC_OUTBOX_BACKOFF_MS": "100"},
+        )
+        stable_sends = sends(outbound)
+        assert len(stable_sends) == 1, stable_sends
+        assert stable_sends[0]["clientmessageid"].isdigit() and len(stable_sends[0]["clientmessageid"]) == 19, stable_sends
+        print("PASS retries deliver once under one stable client ID")
+
+        outbound.unlink(missing_ok=True)
+        lost_id = "8888888888888888888"
+        acked = {
+            "id": "m-acked",
+            "chat_id": CHAT,
+            "sender_name": "Synthetic User",
+            "sender_id": "8:orgid:synthetic-account",
+            "html": "<p>Already delivered once</p>",
+            "arrival": "2026-12-13T09:30:00Z",
+            "client_message_id": lost_id,
+            "reactions": [],
+            "links": [],
+            "mentions_me": False,
+            "mentions": [],
+            "reply_to": None,
+            "attachments": [],
+            "pinned": False,
+            "compose_time": "2026-12-13T09:30:00Z",
+            "properties": None,
+        }
+        syn_messages = json.loads((syn / "messages" / f"{CHAT}.json").read_text())
+        syn_messages.append(acked)
+        (syn / "messages" / f"{CHAT}.json").write_text(json.dumps(syn_messages))
+        cache_name = f"chat-{hashlib.sha256(CHAT.encode()).hexdigest()}.json"
+        cache_messages = json.loads((cache / cache_name).read_text())["payload"]
+        cache_messages.append(acked)
+        (cache / cache_name).write_text(json.dumps(envelope(cache_messages)))
+        (cache / "outbox.json").write_text(json.dumps(envelope([{
+            "id": "7777777777777777777",
+            "chat_id": CHAT,
+            "kind": "send",
+            "message_id": "",
+            "text": "Already delivered once",
+            "arrival": "2026-12-13T09:30:00Z",
+            "reply": None,
+            "mentions": [],
+            "state": "sending",
+            "attempts": 1,
+            "last_error": "recv failure",
+            "created_at": 0,
+            "client_id": lost_id,
+        }])))
+        reconciled = run_case(
+            "09-lost-ack-reconciles",
+            [{"t": 2.5, "type": "mark", "name": "reconciled"}],
+            syn,
+            cache,
+            outbound,
+        )
+        assert sends(outbound) == [], f"Lost-ACK retry must not send a duplicate: {sends(outbound)}"
+        assert outbox_records(cache) == [], f"Reconciled record must leave the outbox: {outbox_records(cache)}"
+        print("PASS a lost ACK reconciles by client ID without a duplicate send")
+
+    print("ALL OUTBOX E2E CHECKS PASSED (9/9)")
 
 
 if __name__ == "__main__":

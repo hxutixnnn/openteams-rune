@@ -551,11 +551,13 @@ fn pump_avatars(state: &Arc<Mutex<ImageFetchState>>, keys: &[String]) -> Vec<Str
             });
             for (key, result) in results {
                 match result {
-                    Ok(bytes) => {
-                        let _ = cache.save_image(&key, &bytes);
-                        teams_core::avatars::record_success(&mut index, &key, now);
-                        landed.push(key);
-                    }
+                    Ok(bytes) => match cache.save_image(&key, &bytes) {
+                        Ok(()) => {
+                            teams_core::avatars::record_success(&mut index, &key, now);
+                            landed.push(key);
+                        }
+                        Err(_) => teams_core::avatars::record_failure(&mut index, &key, now),
+                    },
                     Err(_) => teams_core::avatars::record_failure(&mut index, &key, now),
                 }
             }
@@ -1108,11 +1110,9 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
         "delete" => {
             let (session, cache, tx, chat_id) = {
                 let slot = s.kernel.slots.get_mut(&TEAMS);
-                slot.deleted_ids.insert(mid_owned.clone());
                 if slot.editing.as_ref().is_some_and(|(_, m, _, _)| m == &mid_owned) {
                     slot.editing = None;
                 }
-                slot.reaction_version = slot.reaction_version.wrapping_add(1);
                 (
                     slot.session.clone(),
                     slot.cache.clone(),
@@ -1144,8 +1144,12 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
                     attempts: 0,
                     last_error: None,
                     created_at: now,
+                    client_id: String::new(),
                 };
                 if teams_core::outbox::upsert(&cache, record.clone()).is_ok() {
+                    let slot = s.kernel.slots.get_mut(&TEAMS);
+                    slot.deleted_ids.insert(mid_owned.clone());
+                    slot.reaction_version = slot.reaction_version.wrapping_add(1);
                     std::thread::spawn(move || deliver_outbox(session, cache, tx, record));
                 }
             }
@@ -1812,6 +1816,9 @@ fn deliver_outbox(
     let own = format!("8:orgid:{}", session.account_id);
     let mut attempts = record.attempts;
     loop {
+        if !teams_core::outbox::contains(&cache, &record.id) {
+            return;
+        }
         if record.kind == teams_core::outbox::OutboxKind::Send
             && teams_core::outbox::duplicate_message_id(&record, &cache.load_messages(&record.chat_id), &own).is_some()
         {
@@ -3519,8 +3526,6 @@ pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
         let Some((_, msg_id, _, arrival)) = edit else {
             return false;
         };
-        slot.edited_text.insert(msg_id.clone(), text.to_string());
-        slot.reaction_version = slot.reaction_version.wrapping_add(1);
         (
             slot.session.clone(),
             slot.cache.clone(),
@@ -3547,8 +3552,12 @@ pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
         attempts: 0,
         last_error: None,
         created_at: now,
+        client_id: String::new(),
     };
     if teams_core::outbox::upsert(&cache, record.clone()).is_ok() {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.edited_text.insert(record.message_id.clone(), text.to_string());
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
         std::thread::spawn(move || deliver_outbox(session, cache, tx, record));
     }
     true
@@ -3595,6 +3604,7 @@ pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
         attempts: 0,
         last_error: None,
         created_at: now,
+        client_id: teams_core::client::new_client_message_id(),
     };
     if teams_core::outbox::upsert(&cache, record.clone()).is_err() {
         return false;
