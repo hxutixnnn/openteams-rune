@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/icon-1024.png" width="128" height="128" alt="OpenTeams Rune app icon">
+
 # OpenTeams Rune
 
 **A fast, native macOS Microsoft Teams chat client, built on the opencode-rune shell.**
