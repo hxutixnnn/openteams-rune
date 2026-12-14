@@ -24,7 +24,7 @@ fn emoji_query(s: &App) -> Option<&str> {
 fn emoji_items(s: &App, p: &Pal) -> Vec<El> {
     let Some(query) = emoji_query(s) else {
         return vec![row().key("teams-emoji").role("button").label("Search emoji").help("Type : to search emoji")
-            .size(28.0, 28.0).radius(6.0).hover(p.hover).center().child(text("☺").color(p.muted))
+            .size(28.0, 28.0).radius(6.0).hover(p.hover).center().child(crate::teams::pack_face(s, "smile", 21.0, p))
             .on_press(|s: &mut App, tx: &mut rune::Tx| {
                 let start = s.composer.range().0;
                 let space = s.composer.text[..start].chars().next_back().is_some_and(|c| !c.is_whitespace());
@@ -40,10 +40,7 @@ fn emoji_items(s: &App, p: &Pal) -> Vec<El> {
     let page = crate::teams::emoji_page(s, &filter).min(pages - 1);
     let start = page * limit;
     let mut items: Vec<El> = hits[start..hits.len().min(start + limit)].iter().map(|&(key, glyph)| {
-        let face = match s.media_store().markdown.read_image(None, &teams_core::emoji::artwork(key).unwrap()) {
-            Ok(Some(img)) => el().size(21.0, 21.0).pixels_fit(img.pixels(), rune::SurfaceFit::Fit),
-            _ => text(glyph),
-        };
+        let face = crate::teams::pack_face(s, key, 21.0, p);
         row().key(format!("emoji-{key}")).role("button").label(key).help(key).center().size(28.0, 28.0)
             .radius(6.0).hover(p.hover).child(face).on_press(move |s: &mut App, tx: &mut rune::Tx| {
                 let Some(len) = emoji_query(s).map(str::len) else { return };

@@ -444,7 +444,7 @@ fn avatar(s: &App, p: &Pal, key: Option<&str>, name: &str, size: f32) -> El {
             && image.error().is_none()
             && image.size().is_some_and(|[w, h]| w > 0 && h > 0)
         {
-            return el().size(size, size).radius(size / 2.0).label("Profile photo").pixels_fit(image.pixels(), rune::SurfaceFit::Fill);
+            return el().size(size, size).min_w(size).min_h(size).radius(size / 2.0).label("Profile photo").pixels_fit(image.pixels(), rune::SurfaceFit::Fit);
         }
     }
     let font = if size <= 16.0 { AVATAR } else { TextStyle::new(size * 0.45, 530.0).lh(size) };
@@ -594,14 +594,13 @@ fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>) -> String
     md.trim().to_string()
 }
 
-const QUICK_REACTIONS: &[(&str, &str)] = &[
-    ("like", "👍"),
-    ("heart", "❤️"),
-    ("laugh", "😂"),
-    ("surprised", "😮"),
-    ("sad", "😢"),
-    ("angry", "😡"),
-];
+pub fn pack_face(s: &App, key: &str, size: f32, p: &Pal) -> El {
+    let url = teams_core::emoji::artwork(key).unwrap_or_else(|| teams_core::emoji::cdn_url(key));
+    match s.composer_ext.attach.store.markdown.read_image(None, &url) {
+        Ok(Some(img)) if img.is_ready() && img.error().is_none() => el().size(size, size).pixels_fit(img.pixels(), rune::SurfaceFit::Fit),
+        _ => text(key.to_owned()).font(CAPTION).color(p.muted).w(size).truncate(),
+    }
+}
 
 fn reaction_metadata(message: &Message, chat: &Chat, own_id: &str) -> Vec<serde_json::Value> {
     let props = message.properties.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok()).unwrap_or_default();
@@ -738,7 +737,7 @@ fn quick_reactions(s: &App, p: &Pal, id: &str, msg_id: &str) -> El {
     let local = &s.kernel.slots.get(&TEAMS).local_reactions;
     let mut strip = row().key(format!("teams-quick-{id}")).center_y().gap(1.0)
         .px(4.0).py(3.0).radius(15.0).fill(p.bg_base).elevate(p.raised);
-    for &(rkey, glyph) in QUICK_REACTIONS {
+    for rkey in ["like", "heart", "laugh", "surprised", "sad", "angry"] {
         let mid_owned = msg_id.to_string();
         let rk_owned = rkey.to_string();
         let mine = own_reaction(&s.fixture_run.fixture["teams"]["messages"][id], rkey);
@@ -756,7 +755,7 @@ fn quick_reactions(s: &App, p: &Pal, id: &str, msg_id: &str) -> El {
                 .on_press(move |s: &mut App, _tx: &mut Tx| {
                     toggle_reaction(s, &mid_owned, &rk_owned, mine);
                 })
-                .child(text(glyph).font(CAPTION).color(p.muted)),
+                .child(pack_face(s, rkey, 28.0, p)),
         );
     }
     strip
@@ -847,7 +846,7 @@ fn unread_divider(s: &App, p: &Pal, id: &str) -> Option<El> {
     )
 }
 
-fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Option<&str>) -> El {
+fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Option<&str>) -> (El, impl Fn(&mut App, rune::PointerPress, &mut Tx) + use<>) {
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
     let mut menu = Menu::new("Message actions").above().align(Align::End).min_width(160.0);
     menu = menu.item(Item::new("copy", "Copy message").icon(&ic::OUTLINE_COPY));
@@ -864,16 +863,21 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
     let open = s.popup.open_at(&key);
     let id = id.to_owned();
     let session = active_session_id(s).map(str::to_owned);
-    session_view::timeline::user_menu_button(p, key.clone(), "Message actions", open)
+    let pick = move |s: &mut App, picked: Option<&str>, tx: &mut Tx| {
+        if active_session_id(s) == session.as_deref() && let Some(action) = picked {
+            run_message_action(s, &id, action, copy_text.clone(), tx);
+        }
+    };
+    let context_menu = menu.clone();
+    let context_pick = pick.clone();
+    let button = session_view::timeline::user_menu_button(p, key.clone(), "Message actions", open)
         .child(rune::icon(&ic::CHEVRON_DOWN, 16.0).color(p.icon_muted))
         .menu_button(key.clone(), move |s: &mut App, tx: &mut Tx| {
-            let (id, session, copy_text) = (id.clone(), session.clone(), copy_text.clone());
-            crate::popup::open_drawn(s, menu.clone(), key.clone(), tx, move |s, picked, tx| {
-                if active_session_id(s) == session.as_deref() {
-                    if let Some(action) = picked { run_message_action(s, &id, action, copy_text, tx); }
-                }
-            });
-        })
+            crate::popup::open_drawn(s, menu.clone(), key.clone(), tx, pick.clone());
+        });
+    (button, move |s, press, tx| {
+        crate::popup::open(s, context_menu.clone(), press, tx, context_pick.clone());
+    })
 }
 
 fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx: &mut Tx) {
@@ -989,14 +993,16 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     });
     let compact = is_compact_density(s);
     let divider = date_divider(p, id, meta);
+    let (button, context) = message_menu(s, p, id, incoming, edited_body.as_deref());
     let actions = row()
         .key(format!("teams-actions-{id}"))
         .center_y()
         .gap(2.0)
-        .child(message_menu(s, p, id, incoming, edited_body.as_deref()));
+        .child(button);
     let mine = incoming.is_none();
     let floating = msg_id_str.filter(|_| !is_deleted).map(|mid| {
-        opencode_ui::style::hover_reveal(quick_reactions(s, p, id, mid).absolute(0.0, -24.0))
+        opencode_ui::style::hover_reveal(quick_reactions(s, p, id, mid).pin(None, Some(-30.0), Some(0.0), None))
+            .group_motion(rune::Curve::linear(0.15), rune::Curve::linear(0.08))
     });
     let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
     let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
@@ -1019,18 +1025,23 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     };
     let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
     let key = meta["senderId"].as_str().and_then(person_photo_key);
-    let avatar = avatar(s, p, key.as_deref(), sender, if compact { 22.0 } else { 30.0 }).key("teams-avatar");
+    let u_divider = if mine { None } else { unread_divider(s, p, id) };
+    let stacked = meta["stacked"] == true && u_divider.is_none() && divider.is_none();
+    let size = if compact { 22.0 } else { 30.0 };
+    let avatar = if stacked { el().w(size) } else { avatar(s, p, key.as_deref(), sender, size).key("teams-avatar") };
     let header = row().key("teams-sender").center_y().gap(if compact { 5.0 } else { 8.0 }).wrap()
-        .child(text(sender.to_owned()).font(BODY_MED).color(p.text).shrink().truncate()).children(stamp)
+        .children((!stacked).then(|| text(sender.to_owned()).font(BODY_MED).color(p.text).shrink().truncate())).children(stamp)
         .children(copied_tag)
         .children(pinned_tag)
         .children(highlight_tag)
         .children(edited_tag).children(receipt)
         .children((!is_deleted).then(|| opencode_ui::style::hover_reveal(actions)));
-    let bubble = col().key(if mine { "teams-outgoing" } else { "teams-incoming" }).min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if compact { 4.0 } else { 9.0 })
-        .corners(if compact { [3.0, 8.0, 8.0, 8.0] } else { [3.0, 12.0, 12.0, 12.0] }).fill(if highlighted { p.info.alpha(0.14) } else { p.bg_base.alpha(0.0) }).hover_group_focus().child(header).child(body).children(cards_row).children(reactions_row).children(floating);
+    let bubble = col().grow(1.0).key(if mine { "teams-outgoing" } else { "teams-incoming" }).min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if stacked { 1.0 } else if compact { 4.0 } else { 9.0 })
+        .corners(if compact { [3.0, 8.0, 8.0, 8.0] } else { [3.0, 12.0, 12.0, 12.0] }).fill(if highlighted { p.info.alpha(0.14) } else { p.bg_base.alpha(0.0) }).hover(p.hover).hover_group_focus()
+        .child(if stacked { opencode_ui::style::hover_reveal(header.pin(None, Some(0.0), Some(0.0), None)) } else { header }).child(body).children(cards_row).children(reactions_row).children(floating);
+    let bubble = if is_deleted { bubble } else { bubble.on_secondary_press(context) };
     let inc_row = row().w_full().child(row().w_frac(0.86).gap(if compact { 6.0 } else { 9.0 }).child(avatar).child(bubble));
-    let u_divider = if mine { None } else { unread_divider(s, p, id) };
+
     if divider.is_some() || u_divider.is_some() {
         return col()
             .w_full()
@@ -1237,7 +1248,7 @@ fn fixture_json(
             let mut sorted: Vec<&Message> = list.iter().collect();
             sorted.sort_by_key(|m| teams_core::client::arrival_ms(&m.arrival).unwrap_or(0));
             let by_id: HashMap<String, &Message> = sorted.iter().map(|m| (m.id.clone(), *m)).collect();
-            let mut last_day = None;
+            let mut previous = None;
             for first in sorted {
                 let first_mine = is_mine(first, self_id, self_name);
                 let first_ms = teams_core::client::arrival_ms(&first.arrival).unwrap_or(0);
@@ -1248,8 +1259,11 @@ fn fixture_json(
                 }
                 let at = teams_core::client::arrival_ms(&first.arrival).map(|v| v as i64).unwrap_or(updated);
                 let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, &first.id])[..24]);
-                let new_day = last_day != Some(first_day);
-                last_day = Some(first_day);
+                let new_day = previous.map(|(_, _, day)| day) != Some(first_day);
+                let stacked = !new_day && !first.sender_id.is_empty() && previous.is_some_and(|(sender, ms, _)| {
+                    sender == first.sender_id.as_str() && ms > 0 && first_ms - ms <= 300_000
+                });
+                previous = Some((first.sender_id.as_str(), first_ms, first_day));
                 let mut emoji: HashMap<String, String> = teams_core::html::inline_emojis(&first.html).into_iter()
                     .filter(|(_, url)| teams_core::client::media_access(url).is_ok()).collect();
                 for key in shortcode_keys(&text) {
@@ -1329,6 +1343,7 @@ fn fixture_json(
                     "preview": preview,
                     "at": first_ms,
                     "newDay": new_day,
+                    "stacked": stacked,
                     "emoji": emoji,
                     "reactions": reactions_meta,
                     "attachments": attachments_meta,
@@ -3018,8 +3033,8 @@ pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
     true
 }
 
-fn person_row(p: &Pal, name: &str) -> El {
-    let initial: String = name.chars().next().unwrap_or('?').to_uppercase().collect();
+fn person_row(s: &App, p: &Pal, name: &str, person: Option<&str>) -> El {
+    let key = person.and_then(person_photo_key);
     row()
         .key(format!("teams-person-{name}"))
         .w_full()
@@ -3027,14 +3042,7 @@ fn person_row(p: &Pal, name: &str) -> El {
         .px(10.0)
         .gap(10.0)
         .center_y()
-        .child(
-            el()
-                .size(28.0, 28.0)
-                .radius(6.0)
-                .fill(p.layer2)
-                .center()
-                .child(text(initial).font(BODY_MED).color(p.text)),
-        )
+        .child(avatar(s, p, key.as_deref(), name, 28.0))
         .child(text(name.to_string()).font(BODY).color(p.text).grow(1.0).shrink().truncate())
 }
 
@@ -3063,7 +3071,8 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
         let active = tab == value;
         row()
             .key(format!("teams-inspector-tab-{key}"))
-            .role("button")
+            .role("tab").label(label).w(0.0).radius(6.0)
+            .fill(if active { p.bg_base } else { p.layer1 }).hover(if active { p.bg_base } else { p.hover })
             .grow(1.0)
             .h(34.0)
             .center()
@@ -3356,17 +3365,17 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
             .filter_map(|v| v.as_str().map(str::to_string))
             .collect();
         if people.is_empty() {
-            content.push(person_row(p, "No members listed"));
+            content.push(line_row(p, "teams-no-members", "No members listed"));
         }
         for name in &people {
-            content.push(person_row(p, name));
+            content.push(person_row(s, p, name, ext["peopleIds"][name.as_str()].as_str()));
         }
     }
     col()
         .key("teams-inspector")
         .w_full()
         .h_full()
-        .fill(p.bg_base)
+        .radius(10.0).clip_soft(0.0)
         .child(
             row()
                 .key("teams-inspector-tabs")
@@ -3374,11 +3383,11 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                 .h(48.0)
                 .pl(6.0)
                 .pr(48.0)
-                .gap(2.0)
                 .center_y()
+                .child(row().role("tablist").w_full().gap(2.0).px(3.0).py(3.0).radius(9.0).fill(p.layer1)
                 .child(tab_button("people", "People", "people"))
                 .child(tab_button("search", "Search", "search"))
-                .child(tab_button("shared", "Shared", "shared")),
+                .child(tab_button("shared", "Shared", "shared"))),
         )
         .child(el().key("teams-inspector-rule").w_full().h(1.0).fill(p.border))
         .child(col().key("teams-inspector-body").w_full().grow(1.0).shrink().min_h(0.0).children(content))
