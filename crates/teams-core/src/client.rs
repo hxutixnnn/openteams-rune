@@ -1198,6 +1198,18 @@ pub fn escape_html(text: &str) -> String {
 
 static CLIENT_ID_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+static SYNTHETIC_OUTBOUND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn write_synthetic_outbound(path: &std::ffi::OsStr, line: &Value) {
+    use std::io::Write as _;
+    let _guard = SYNTHETIC_OUTBOUND_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 pub fn new_client_message_id() -> String {
     let sequence = CLIENT_ID_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut state = (now_ms() as u64)
@@ -1409,10 +1421,7 @@ pub fn send_message_with_client_id(
             })
         });
         let line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json, "clientmessageid": body["clientmessageid"]});
-        use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
-        }
+        write_synthetic_outbound(&path, &line);
         return Ok("1".to_string());
     }
     let (_text, location) = messaging_perform(session, chat_id, "/messages", "POST", None, Some(body))?;
@@ -1432,10 +1441,7 @@ pub fn set_reaction(session: &Session, chat_id: &str, message_id: &str, key: &st
     }
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let line = serde_json::json!({"type": "reaction", "action": "add", "chat": chat_id, "messageId": message_id, "key": key});
-        use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
-        }
+        write_synthetic_outbound(&path, &line);
         return Ok(());
     }
     let body = serde_json::json!({"emotions": {"key": key, "value": now_ms()}});
@@ -1456,10 +1462,7 @@ pub fn remove_reaction(session: &Session, chat_id: &str, message_id: &str, key: 
     }
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let line = serde_json::json!({"type": "reaction", "action": "remove", "chat": chat_id, "messageId": message_id, "key": key});
-        use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
-        }
+        write_synthetic_outbound(&path, &line);
         return Ok(());
     }
     messaging_perform(
@@ -1501,10 +1504,7 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
     });
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let line = serde_json::json!({"type": "edit", "chat": chat_id, "messageId": message.id, "text": text});
-        use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
-        }
+        write_synthetic_outbound(&path, &line);
         return Ok(());
     }
     messaging_perform(
@@ -1521,10 +1521,7 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
 pub fn delete_message(session: &Session, chat_id: &str, message_id: &str) -> Result<(), String> {
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let line = serde_json::json!({"type": "delete", "chat": chat_id, "messageId": message_id});
-        use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
-        }
+        write_synthetic_outbound(&path, &line);
         return Ok(());
     }
     messaging_perform(
@@ -1542,10 +1539,7 @@ pub fn set_pinned(_session: &Session, chat_id: &str, message_id: &str, pinned: b
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let kind = if pinned { "pin" } else { "unpin" };
         let line = serde_json::json!({"type": kind, "chat": chat_id, "messageId": message_id});
-        use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
-        }
+        write_synthetic_outbound(&path, &line);
     }
     Ok(())
 }
@@ -1554,10 +1548,7 @@ pub fn set_chat_pinned(chat_id: &str, pinned: bool) -> Result<(), String> {
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let kind = if pinned { "pin_chat" } else { "unpin_chat" };
         let line = serde_json::json!({"type": kind, "chat": chat_id});
-        use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
-        }
+        write_synthetic_outbound(&path, &line);
     }
     Ok(())
 }
@@ -1566,10 +1557,7 @@ pub fn set_chat_muted(chat_id: &str, muted: bool) -> Result<(), String> {
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let kind = if muted { "mute_chat" } else { "unmute_chat" };
         let line = serde_json::json!({"type": kind, "chat": chat_id});
-        use std::io::Write as _;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
-        }
+        write_synthetic_outbound(&path, &line);
     }
     Ok(())
 }

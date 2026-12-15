@@ -83,7 +83,7 @@ def seed(dir_path, cache_path):
     (cache_path / "folders.json").write_text(json.dumps(envelope([])))
 
 
-def run_case(name, actions, syn, cache, outbound):
+def run_case(name, actions, syn, cache, outbound, extra_env=None):
     keyed = [action["t"] for action in actions if action.get("key")]
     lead = max(0.0, 0.9 - min(keyed)) if keyed else 0.0
     actions = [{**action, "t": action["t"] + lead} for action in actions]
@@ -102,6 +102,7 @@ def run_case(name, actions, syn, cache, outbound):
         env["OPENTEAMS_RUNE_SYNTHETIC_TEAMS"] = str(syn)
         env["OPENTEAMS_RUNE_SYNTHETIC_LATENCY_MS"] = "50"
         env["OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND"] = str(outbound)
+        env.update(extra_env or {})
         snap = OUT / f"{name}.png"
         tree = OUT / f"{name}.tree.json"
         res = subprocess.run(
@@ -206,6 +207,46 @@ def main():
         assert len(del_events) == 1 and del_events[0] == {"type": "delete", "chat": "chat-ed-1", "messageId": "m1"}, del_events
         (OUT / "outbound.json").write_text(json.dumps({"edit": edit_events, "delete": del_events}, indent=2))
         print("PASS deleting own message shows soft-deleted state and records outbound delete JSONL")
+
+        rejected = run_case(
+            "edit-rejected",
+            [
+                {"t": 0.30, "type": "tap", "key": f"teams-menu-{mid1}", "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-edit", "wait_s": 15},
+                {"t": 1.0, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 1.4, "type": "type", "text": " not allowed"},
+                {"t": 2.0, "type": "tap", "key": "submit", "wait_s": 10},
+                {"t": 3.4, "type": "mark", "name": "rejected"},
+            ],
+            syn,
+            cache,
+            tmp / "outbound-rejected.jsonl",
+            {"OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND_FAIL": "Teams HTTP 400"},
+        )
+        rk = keys_of(rejected)
+        rt = all_text(rejected)
+        assert f"teams-edited-{mid1}" not in rk, "A rejected edit must not keep its (edited) marker"
+        assert "Original draft" in rt and "not allowed" not in rt, "A rejected edit must show the original text"
+        print("PASS a rejected edit reverts to the original message")
+
+        rejected_del = run_case(
+            "delete-rejected",
+            [
+                {"t": 0.30, "type": "tap", "key": f"teams-menu-{mid1}", "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-delete", "wait_s": 15},
+                {"t": 2.2, "type": "mark", "name": "rejected-delete"},
+            ],
+            syn,
+            cache,
+            tmp / "outbound-rejected-delete.jsonl",
+            {"OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND_FAIL": "Teams HTTP 400"},
+        )
+        dk2 = keys_of(rejected_del)
+        dt2 = all_text(rejected_del)
+        assert f"teams-deleted-{mid1}" not in dk2, "A rejected delete must not stay soft-deleted"
+        assert "This message has been deleted" not in dt2, "A rejected delete must restore the message body"
+        assert f"teams-menu-{mid1}" in dk2, "A rejected delete must keep the message menu"
+        print("PASS a rejected delete restores the message")
 
 
 if __name__ == "__main__":

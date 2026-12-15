@@ -313,6 +313,7 @@ pub struct TeamsUpdate {
     pub avatars: Option<Vec<String>>,
     pub lane: Option<LaneKind>,
     pub catalog: bool,
+    pub revert: Option<(String, teams_core::outbox::OutboxKind)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1794,6 +1795,7 @@ fn finish_outbox(
     cache: &Cache,
     tx: &Sender<TeamsUpdate>,
     record: &teams_core::outbox::OutboxRecord,
+    failed: bool,
 ) {
     if record.kind == teams_core::outbox::OutboxKind::Send {
         if synthetic_teams_dir().is_some() {
@@ -1802,8 +1804,11 @@ fn finish_outbox(
             reload_messages(session, cache, &record.chat_id);
         }
     }
+    let revert = failed.then(|| (record.message_id.clone(), record.kind));
     if let Some((json, _)) = fixture_from_cache(cache, Some(session), Some(&record.chat_id)) {
-        let _ = tx.send(TeamsUpdate { target: Some(record.chat_id.clone()), json, ..Default::default() });
+        let _ = tx.send(TeamsUpdate { target: Some(record.chat_id.clone()), json, revert, ..Default::default() });
+    } else if revert.is_some() {
+        let _ = tx.send(TeamsUpdate { revert, ..Default::default() });
     }
 }
 
@@ -1823,7 +1828,7 @@ fn deliver_outbox(
             && teams_core::outbox::duplicate_message_id(&record, &cache.load_messages(&record.chat_id), &own).is_some()
         {
             let _ = teams_core::outbox::remove(&cache, &record.id);
-            finish_outbox(&session, &cache, &tx, &record);
+            finish_outbox(&session, &cache, &tx, &record, false);
             return;
         }
         let outcome = match synthetic_outbound_failure(attempts) {
@@ -1833,13 +1838,13 @@ fn deliver_outbox(
         match outcome {
             Ok(()) => {
                 let _ = teams_core::outbox::remove(&cache, &record.id);
-                finish_outbox(&session, &cache, &tx, &record);
+                finish_outbox(&session, &cache, &tx, &record, false);
                 return;
             }
             Err(error) => {
                 if teams_core::outbox::is_permanent(&error) {
                     let _ = teams_core::outbox::mark_failed(&cache, &record.id, &error);
-                    finish_outbox(&session, &cache, &tx, &record);
+                    finish_outbox(&session, &cache, &tx, &record, true);
                     return;
                 }
                 attempts = attempts.saturating_add(1);
@@ -1849,7 +1854,7 @@ fn deliver_outbox(
                     Some(_) => {}
                     None => {
                         let _ = teams_core::outbox::mark_failed(&cache, &record.id, &error);
-                        finish_outbox(&session, &cache, &tx, &record);
+                        finish_outbox(&session, &cache, &tx, &record, true);
                         return;
                     }
                 }
@@ -2297,6 +2302,18 @@ fn poll_chat(s: &mut App) -> bool {
             }
             if update.generation.is_none_or(|g| g == generation) && let Some((sid, lines)) = &update.shared {
                 slot.shared_lines.insert(sid.clone(), lines.clone());
+            }
+            if let Some((message_id, kind)) = &update.revert {
+                match kind {
+                    teams_core::outbox::OutboxKind::Edit => {
+                        slot.edited_text.remove(message_id);
+                    }
+                    teams_core::outbox::OutboxKind::Delete => {
+                        slot.deleted_ids.remove(message_id);
+                    }
+                    teams_core::outbox::OutboxKind::Send => {}
+                }
+                slot.reaction_version = slot.reaction_version.wrapping_add(1);
             }
         }
         if update.session.is_some() { sync_image_state(s); }
