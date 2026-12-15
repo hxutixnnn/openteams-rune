@@ -373,7 +373,7 @@ static CLIENT_ID_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 
 static SYNTHETIC_OUTBOUND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn write_synthetic_outbound(path: &std::ffi::OsStr, line: &Value) {
+pub(crate) fn write_synthetic_outbound(path: &std::ffi::OsStr, line: &Value) {
     use std::io::Write as _;
     let _guard = SYNTHETIC_OUTBOUND_LOCK
         .lock()

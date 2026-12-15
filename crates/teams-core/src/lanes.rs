@@ -459,14 +459,7 @@ fn synthetic_path() -> Option<std::ffi::OsString> {
 }
 
 fn record(path: &std::ffi::OsString, line: &Value) {
-    use std::io::Write as _;
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(file, "{line}");
-    }
+    crate::client::write_synthetic_outbound(path, line);
 }
 
 fn authorized<T>(request: ureq::RequestBuilder<T>, token: &str) -> ureq::RequestBuilder<T> {
