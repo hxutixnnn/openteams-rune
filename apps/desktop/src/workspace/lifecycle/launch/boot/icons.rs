@@ -54,4 +54,3 @@ pub fn dock_icon_probe_if_asked() {
     println!("{{\"source\":\"{source}\",\"path\":\"{}\"}}", path.replace('\\', "\\\\").replace('"', "\\\""));
     std::process::exit(0);
 }
-

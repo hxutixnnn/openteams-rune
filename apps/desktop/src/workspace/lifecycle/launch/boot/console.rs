@@ -29,4 +29,3 @@ pub fn write_profile() {
         unsafe { __llvm_profile_write_file() };
     }
 }
-

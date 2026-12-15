@@ -103,4 +103,3 @@ pub(crate) fn compact_windows_heap_bg(run: impl FnOnce(fn()) + Send + 'static) -
     })
     .is_ok()
 }
-

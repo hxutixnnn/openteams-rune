@@ -159,7 +159,7 @@ pub(crate) fn sync_image_state(s: &mut App) {
     }
 }
 
-const PHOTO_DIR: &str = "\0teams-photo:";
+pub(super) const PHOTO_DIR: &str = "\0teams-photo:";
 
 const AVATAR: TextStyle = TextStyle::new(9.0, 530.0).lh(16.0);
 

@@ -50,4 +50,3 @@ pub(super) fn parse_reactions(props: &Value) -> Vec<Reaction> {
     }
     out
 }
-
