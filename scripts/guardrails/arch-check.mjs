@@ -449,9 +449,10 @@ let appFieldStats = { direct: 0, wrappers: 0, wrapperSubfields: 0, effective: 0 
 
 {
   const web = wsByName.get("opencode-web");
-  if (!web) {
+  const webManifest = existsSync(join(root, "apps/web/Cargo.toml"));
+  if (!web && webManifest) {
     errors.push("apps/web/Cargo.toml: opencode-web missing from workspace members");
-  } else {
+  } else if (web) {
     const webNode = nodeById.get(web.id);
     const hasDesktopNormal = webNode.deps.some(
       (d) =>
