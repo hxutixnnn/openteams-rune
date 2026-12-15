@@ -185,8 +185,8 @@ def main():
         cache.mkdir(parents=True, exist_ok=True)
         seed(syn, cache)
 
-        mid1 = f"msg_teams{hashlib.sha256(b'chat-search-1\nm1').hexdigest()[:24]}"
-        mid2 = f"msg_teams{hashlib.sha256(b'chat-search-1\nm2').hexdigest()[:24]}"
+        mid1 = "msg_teams" + hashlib.sha256(b"chat-search-1\nm1").hexdigest()[:24]
+        mid2 = "msg_teams" + hashlib.sha256(b"chat-search-1\nm2").hexdigest()[:24]
         sid1 = f"ses_teams{hashlib.sha256(b'chat-search-1').hexdigest()[:24]}"
         sid2 = f"ses_teams{hashlib.sha256(b'chat-search-2').hexdigest()[:24]}"
 

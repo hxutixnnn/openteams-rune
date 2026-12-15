@@ -264,7 +264,8 @@ def main():
             "created_at": 0,
             "client_id": "4444444444444444444",
         }])))
-        cancel_mid = f"msg_teams{hashlib.sha256(f'{CHAT}\noutbox{cancel_id}'.encode()).hexdigest()[:24]}"
+        cancel_key = f"{CHAT}\noutbox{cancel_id}".encode()
+        cancel_mid = "msg_teams" + hashlib.sha256(cancel_key).hexdigest()[:24]
         cancelled = run_case(
             "06-cancel-during-backoff",
             [

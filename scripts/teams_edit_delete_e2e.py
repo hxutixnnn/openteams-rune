@@ -139,8 +139,8 @@ def main():
         outbound = tmp / "outbound.jsonl"
         seed(syn, cache)
 
-        mid1 = f"msg_teams{hashlib.sha256(b'chat-ed-1\nm1').hexdigest()[:24]}"
-        mid2 = f"msg_teams{hashlib.sha256(b'chat-ed-1\nm2').hexdigest()[:24]}"
+        mid1 = "msg_teams" + hashlib.sha256(b"chat-ed-1\nm1").hexdigest()[:24]
+        mid2 = "msg_teams" + hashlib.sha256(b"chat-ed-1\nm2").hexdigest()[:24]
 
         cancel_tree = run_case(
             "edit-cancel",
