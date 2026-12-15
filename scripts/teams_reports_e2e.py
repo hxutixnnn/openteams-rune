@@ -225,7 +225,7 @@ def scratch(base, name):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--bin", default="target/debug/opencode-desktop")
+    parser.add_argument("--bin", default=os.environ.get("OPENTEAMS_RUNE_BIN", "target/debug/opencode-desktop"))
     parser.add_argument("--out", default="target/teams-reports-evidence")
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
