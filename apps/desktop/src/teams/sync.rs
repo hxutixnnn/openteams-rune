@@ -11,7 +11,7 @@ use crate::App;
 
 use super::{LaneKind, TEAMS, TeamsUpdate, enabled};
 use super::util::session_id_for;
-use super::images::{install_image_fetch, photo_scope, start_avatar_pump, sync_image_state};
+use super::images::{PHOTO_DIR, install_image_fetch, photo_scope, start_avatar_pump, sync_image_state};
 use super::fixture::{append_pending, fixture_from_cache, fixture_json, fixture_with_pending};
 use super::lanes::{auth_live_context, fetch_messages, fetch_sidebar, mark_read_after, pump_outbox, run_lane, shared_for_chat, spawn_renew, synthetic_session, synthetic_teams_dir};
 use super::sidebar::sync_draft;
