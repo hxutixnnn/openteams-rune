@@ -1,5 +1,13 @@
 //! Process boot helpers, first server reads (`First::fetch`), probing, and post-connect hydration.
 
+mod console;
+mod icons;
+
+pub use console::{attach_console, write_profile};
+pub use icons::dock_icon_probe_if_asked;
+pub(crate) use icons::{DockIcon, dock_icon};
+
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -13,38 +21,6 @@ use serde_json::Value;
 use crate::{App, Route, Source, arg, headless, session_pages};
 
 static DEFERRED: AtomicBool = AtomicBool::new(false);
-
-/// Windows: a release build is a windowed program (see `build.rs`), which Windows starts without
-/// a console. Started from a terminal, it writes to that terminal's console (`--version`, logs);
-/// output redirected to a file or a pipe already has somewhere to go.
-#[cfg(target_os = "windows")]
-#[allow(unsafe_code)]
-pub fn attach_console() {
-    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_ERROR_HANDLE};
-    // SAFETY: reads this process's standard error handle, and attaches to its parent's console
-    // when it has none; both fail harmlessly.
-    unsafe {
-        if GetStdHandle(STD_ERROR_HANDLE).is_null() { AttachConsole(ATTACH_PARENT_PROCESS); }
-    }
-}
-
-#[cfg(all(not(target_os = "windows"), not(target_arch = "wasm32")))]
-pub fn attach_console() {}
-
-/// In a build that records the profile-guided optimisation profile (`apps/desktop/scripts/pgo.ps1`), the counts:
-/// LLVM's runtime writes them when the process ends normally, and the fast exit ends it with
-/// `TerminateProcess`, which runs no exit handler.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn write_profile() {
-    #[cfg(pgo_generate)]
-    #[allow(unsafe_code)]
-    {
-        unsafe extern "C" { fn __llvm_profile_write_file() -> i32; }
-        // SAFETY: LLVM's profiler runtime, linked into every `-Cprofile-generate` build; it only
-        // writes the counters out.
-        unsafe { __llvm_profile_write_file() };
-    }
-}
 
 /// `opencode-desktop --warm-gpu`: what the setup runs once after an install, in a process nobody
 /// waits for (`apps/installer` `first_start`). It makes the GPU device and Rune's pipelines
@@ -242,63 +218,6 @@ pub fn apply_app_icon() {
             rune::set_app_icon(icon).ok();
         }
     };
-}
-
-/// Where the Dock icon comes from: the bundle's own `.icns`, or the one compiled into the exe.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum DockIcon {
-    Bundle(std::path::PathBuf),
-    EmbeddedTeams,
-    EmbeddedOpencode,
-}
-
-/// The Dock icon this exe asks for. A macOS bundle keeps its own icon (whatever `CFBundleIconFile`
-/// names), so a hand-made bundle with `AppIcon.icns` is never overridden by the OpenCode icon
-/// compiled into the exe; only an unbundled run sets an embedded one, and a Teams run sets the
-/// OpenTeams mark.
-pub(crate) fn dock_icon(exe: Option<&std::path::Path>, teams: bool) -> DockIcon {
-    if let Some(icon) = exe.and_then(bundle_icon) {
-        return DockIcon::Bundle(icon);
-    }
-    if teams { DockIcon::EmbeddedTeams } else { DockIcon::EmbeddedOpencode }
-}
-
-/// `exe`'s bundle `Contents/Resources` icon, when the exe sits in `…/<name>.app/Contents/MacOS`.
-fn bundle_icon(exe: &std::path::Path) -> Option<std::path::PathBuf> {
-    let macos = exe.parent()?;
-    if macos.file_name()? != "MacOS" {
-        return None;
-    }
-    let contents = macos.parent()?;
-    if contents.file_name()? != "Contents" || contents.parent()?.extension()? != "app" {
-        return None;
-    }
-    let resources = contents.join("Resources");
-    for name in ["AppIcon.icns", "icon.icns"] {
-        let icon = resources.join(name);
-        if icon.is_file() {
-            return Some(icon);
-        }
-    }
-    std::fs::read_dir(&resources).ok()?.flatten().map(|entry| entry.path()).find(|path| path.extension().is_some_and(|ext| ext == "icns"))
-}
-
-/// `--dock-icon-probe[=<exe>]`: what the Dock icon would be for `exe` (this exe by default), as
-/// one JSON line, then exit. Proof runs point it at a bundle they built.
-pub fn dock_icon_probe_if_asked() {
-    let Some(probe) = rune::extra_args().iter().find_map(|a| a.strip_prefix("--dock-icon-probe").map(str::to_owned)) else { return };
-    let exe = probe
-        .strip_prefix('=')
-        .filter(|path| !path.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::current_exe().ok());
-    let (source, path) = match dock_icon(exe.as_deref(), crate::teams::enabled()) {
-        DockIcon::Bundle(path) => ("bundle", path.display().to_string()),
-        DockIcon::EmbeddedTeams => ("embedded-teams", String::new()),
-        DockIcon::EmbeddedOpencode => ("embedded-opencode", String::new()),
-    };
-    println!("{{\"source\":\"{source}\",\"path\":\"{}\"}}", path.replace('\\', "\\\\").replace('"', "\\\""));
-    std::process::exit(0);
 }
 
 /// `--prefs-probe=<key=value,...>`: a proof run writes preferences through the same
