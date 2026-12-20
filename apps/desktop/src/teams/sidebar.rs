@@ -213,6 +213,24 @@ pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
                 })
                 .child(text(filter_label).font(CAPTION).color(if active { p.info } else { p.text })),
         );
+    if total_unread > 0 {
+        bar = bar.child(
+            row()
+                .key("teams-mark-all-read")
+                .role("button")
+                .label("Mark all as read")
+                .px(8.0)
+                .py(3.0)
+                .radius(6.0)
+                .fill(p.layer1)
+                .hover(p.hover)
+                .on_press(|s: &mut App, tx: &mut Tx| {
+                    super::controls::mark_all_read(s);
+                    tx.instant();
+                })
+                .child(text("Mark all as read").font(CAPTION).color(p.muted)),
+        );
+    }
     if let Some(target) = first_unread {
         bar = bar.child(
             row()

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use rune::Tx;
 use serde_json::Value;
 use teams_core::client::{pins::{self, Pins}, search::Hit};
-use teams_core::lanes::{ChatSetting, ChatSettings, chat_settings, set_chat_setting};
+use teams_core::lanes::{ChatSetting, ChatSettings, ReadOutcome, chat_settings, set_chat_setting};
 
 use super::{TEAMS, lanes::synthetic_teams_dir, util::{message_id_for, session_id_for}};
 use crate::App;
@@ -29,6 +29,7 @@ pub(super) struct State {
     pins: Option<Pins>,
     thread: Option<PinTask>,
     refresh: Option<Instant>,
+    mark_all: Option<Receiver<Vec<ReadOutcome>>>,
     pub incoming: Vec<(String, String)>,
     notified: HashMap<String, String>,
 }
@@ -88,6 +89,28 @@ pub fn toggle_chat_pin(s: &mut App, sid: &str) {
 
 pub fn toggle_chat_mute(s: &mut App, sid: &str) {
     change(s, sid, ChatSetting::Mute(!is_chat_muted(s, sid)));
+}
+
+const MARK_ALL_FAILED: &str = "We couldn't mark all as read.";
+
+pub fn mark_all_read(s: &mut App) {
+    if s.kernel.slots.get(&TEAMS).controls.mark_all.is_some() {
+        crate::status_toast::fail(s, "Wait for the previous mark all as read to finish.", "");
+        return;
+    }
+    let Some(session) = s.kernel.slots.get(&TEAMS).session.clone() else { return };
+    let Some(cache) = s.kernel.slots.get(&TEAMS).cache.clone() else { return };
+    let chats: Vec<String> = s.sessions.iter()
+        .filter(|info| super::sidebar::unread_count(s, &info.id.to_string()) > 0)
+        .filter_map(|info| s.kernel.slots.get(&TEAMS).chat_by_session.get(&info.id.to_string()).cloned())
+        .collect();
+    if chats.is_empty() { return; }
+    let dir = synthetic_teams_dir();
+    let (send, rx) = channel();
+    s.kernel.slots.get_mut(&TEAMS).controls.mark_all = Some(rx);
+    std::thread::spawn(move || {
+        let _ = send.send(teams_core::lanes::mark_all_read(&session, &cache, &chats, dir.as_deref()));
+    });
 }
 
 fn change(s: &mut App, sid: &str, setting: ChatSetting) {
@@ -256,6 +279,28 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         }
         changed = true;
     }
+    if let Some(result) = state.mark_all.as_ref().and_then(completed) {
+        state.mark_all = None;
+        match result {
+            Ok(outcomes) => {
+                let mut cleared = false;
+                let mut failed = false;
+                for outcome in outcomes {
+                    match outcome {
+                        ReadOutcome::Read(chat) => {
+                            slot.unread_overrides.insert(session_id_for(&chat), 0);
+                            slot.importance.read(&chat, super::importance::now());
+                            cleared = true;
+                        }
+                        ReadOutcome::Skipped(_) | ReadOutcome::Failed(_) => failed = true,
+                    }
+                }
+                if failed { error = Some(MARK_ALL_FAILED.to_string()); }
+                if cleared { changed = true; }
+            }
+            Err(_) => error = Some(MARK_ALL_FAILED.to_string()),
+        }
+    }
     if let Some(task) = &state.thread && let Some(result) = completed(&task.rx) {
         let writing = task.writing;
         state.thread = None;
@@ -279,7 +324,8 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         && let Some(chat) = slot.selected_chat.clone() {
         start_pins(slot, chat, None);
     }
-    if slot.controls.write.is_some() || slot.controls.read.is_some() || slot.controls.thread.is_some() {
+    if slot.controls.write.is_some() || slot.controls.read.is_some() || slot.controls.thread.is_some()
+        || slot.controls.mark_all.is_some() {
         tx.wake_after(Duration::from_millis(40));
     }
     if changed {

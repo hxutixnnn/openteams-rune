@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::cache::Cache;
 use crate::client::HttpTeamsRead;
 use crate::domain::{Reaction, Session};
 
@@ -150,6 +151,56 @@ pub fn set_chat_setting(
         ChatSetting::Mute(muted) => set_muted(session, chat_id, *muted, dir).map(|()| None),
         _ => update_favorites(session, chat_id, setting, dir).map(Some),
     }
+}
+
+pub enum ReadOutcome {
+    Read(String),
+    Skipped(String),
+    Failed(String),
+}
+
+fn read_target(cache: &Cache, chat: &str) -> Option<(i64, String)> {
+    let messages = cache.load_messages(chat);
+    let latest = messages.iter().max_by_key(|m| crate::client::arrival_ms(&m.arrival).unwrap_or(0))?;
+    let arrival_ms = crate::client::arrival_ms(&latest.arrival)? as i64;
+    if arrival_ms <= 0 {
+        return None;
+    }
+    let client = latest.client_message_id.as_deref().and_then(|c| c.split('_').next_back()).unwrap_or("0");
+    if client.is_empty() || client.len() > 30 || !client.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((arrival_ms, client.to_string()))
+}
+
+pub fn mark_all_read(session: &Session, cache: &Cache, chats: &[String], dir: Option<&Path>) -> Vec<ReadOutcome> {
+    let mut out = Vec::new();
+    let Ok(base) = messaging_base(session) else {
+        return chats.iter().map(|chat| ReadOutcome::Failed(chat.clone())).collect();
+    };
+    let token = messaging_token(session).unwrap_or_default();
+    let now = crate::client::now_ms();
+    for chat in chats {
+        let Some((arrival_ms, client)) = read_target(cache, chat) else {
+            out.push(ReadOutcome::Skipped(chat.clone()));
+            continue;
+        };
+        if token.is_empty() {
+            out.push(ReadOutcome::Failed(chat.clone()));
+            continue;
+        }
+        let url = format!(
+            "{base}/v1/users/ME/conversations/{}/properties?name=consumptionhorizon",
+            esc(chat)
+        );
+        let body = json!({ "consumptionhorizon": format!("{arrival_ms};{now};{client}") });
+        let op = format!("mark-all-read-{}", &crate::cache::digest_of(&[chat.as_str()])[..12]);
+        match control_request(&url, token, "PUT", Some(&body), dir, &op, chat).and_then(|(status, _)| ok(status)) {
+            Ok(()) => out.push(ReadOutcome::Read(chat.clone())),
+            Err(_) => out.push(ReadOutcome::Failed(chat.clone())),
+        }
+    }
+    out
 }
 
 fn reaction_updates(body: &Value) -> Vec<ReactionUpdate> {
