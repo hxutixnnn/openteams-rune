@@ -305,12 +305,13 @@ pub fn pinned_banner(s: &App, p: &Pal, session_id: &str) -> Option<El> {
     )
 }
 
-fn presence_info(p: &Pal, status: &str) -> Option<(&'static str, rune::Color)> {
+pub(super) fn presence_info(p: &Pal, status: &str) -> Option<(&'static str, rune::Color)> {
     match status.trim().to_ascii_lowercase().as_str() {
         "available" | "online" => Some(("Available", p.success)),
         "busy" => Some(("Busy", p.danger)),
         "dnd" | "donotdisturb" | "do not disturb" => Some(("Do not disturb", p.danger)),
-        "away" | "berightback" => Some(("Away", p.warning)),
+        "berightback" => Some(("Be right back", p.warning)),
+        "away" => Some(("Away", p.warning)),
         "offline" => Some(("Offline", p.muted)),
         _ => None,
     }
@@ -320,7 +321,8 @@ pub fn sidebar_presence_dot(s: &App, p: &Pal, session_id: &str) -> Option<El> {
     if !enabled() {
         return None;
     }
-    let status = s.fixture_run.fixture["teams"]["chats"][session_id]["presence"].as_str()?;
+    let status = super::own_status::peer(s, session_id).map(|p| p.availability.as_str())
+        .or_else(|| s.fixture_run.fixture["teams"]["chats"][session_id]["presence"].as_str())?;
     let (label, color) = presence_info(p, status)?;
     Some(
         el()
@@ -336,7 +338,8 @@ pub fn header_presence_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
     if !enabled() {
         return None;
     }
-    let status = s.fixture_run.fixture["teams"]["chats"][session_id]["presence"].as_str()?;
+    let status = super::own_status::peer(s, session_id).map(|p| p.availability.as_str())
+        .or_else(|| s.fixture_run.fixture["teams"]["chats"][session_id]["presence"].as_str())?;
     let (label, color) = presence_info(p, status)?;
     Some(
         row()

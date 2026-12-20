@@ -14,7 +14,7 @@ use crate::domain::Session;
 
 const HOST: &str = "go.trouter.teams.microsoft.com";
 const REGISTRAR: &str = "https://teams.microsoft.com/registrar/prod/v3/registrations";
-const VERSION: &str = "1415/26113008715";
+pub(super) const VERSION: &str = "1415/26113008715";
 const PING: Duration = Duration::from_secs(40);
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -28,6 +28,7 @@ pub enum Event {
 
 pub struct Listener {
     pub events: Receiver<Event>,
+    pub endpoint: String,
     _stop: Sender<()>,
 }
 
@@ -264,6 +265,7 @@ pub fn start(session: Session, synthetic: Option<&Path>) -> Option<Listener> {
     let (send, events) = channel();
     let (stop, cancel) = channel();
     let endpoint = uuid()?;
+    let listener = Listener { events, endpoint: endpoint.clone(), _stop: stop };
     let correlation = uuid()?;
     std::thread::spawn(move || {
         let (default, registrar) = if script.is_some() { (HOST.to_string(), REGISTRAR.to_string()) } else { endpoints(&session) };
@@ -287,7 +289,7 @@ pub fn start(session: Session, synthetic: Option<&Path>) -> Option<Listener> {
             delay = (delay * 2).min(300);
         }
     });
-    Some(Listener { events, _stop: stop })
+    Some(listener)
 }
 
 fn notification(event: &Value, account: &str) -> Option<Event> {

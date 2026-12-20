@@ -140,6 +140,7 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         })
         // The list's own menu, opened anywhere outside a card (`InboxSessionList`'s `menu`).
         .on_secondary_press(|s: &mut App, press: rune::PointerPress, tx: &mut Tx| open_list_menu(s, press, tx))
+        .children(crate::teams::enabled().then(|| crate::teams::profile_button(s, p)).flatten())
         .children(crate::teams::enabled().then(|| crate::teams::sidebar_filter_bar(s, p)))
         .children(crate::teams::enabled().then(|| crate::teams::sidebar_unread_bar(s, p)))
         .children(filter_empty.then(|| crate::teams::sidebar_filter_empty(p)))

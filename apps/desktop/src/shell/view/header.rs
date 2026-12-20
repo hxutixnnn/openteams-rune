@@ -100,6 +100,7 @@ fn header_info_hash(s: &App, i: &SessionInfo) -> u64 {
     )
         .hash(&mut h);
     hash_ancestors(s, i, &mut h);
+    if crate::teams::enabled() { crate::teams::unread_version(s).hash(&mut h); }
     h.finish()
 }
 
@@ -281,8 +282,9 @@ fn header_in_with_toggle(
     let pinned = crate::teams::enabled()
         .then(|| info.and_then(|i| crate::teams::pinned_banner(s, p, &i.id)))
         .flatten();
-    if let Some(banner) = pinned {
-        return col().w_full().child(bar).child(banner);
+    let status = crate::teams::enabled().then(|| info.and_then(|i| crate::teams::status_banner(s, p, &i.id))).flatten();
+    if pinned.is_some() || status.is_some() {
+        return col().w_full().child(bar).children(pinned).children(status);
     }
     bar
 }

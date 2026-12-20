@@ -18,6 +18,10 @@ pub(super) struct Realtime {
 }
 
 impl Realtime {
+    pub fn endpoint(&self) -> Option<String> {
+        self.listener.as_ref().map(|listener| listener.endpoint.clone())
+    }
+
     pub fn connect(&mut self, session: &Session) {
         self.listener = start(session.clone(), synthetic_teams_dir().as_deref());
         self.connected = false;

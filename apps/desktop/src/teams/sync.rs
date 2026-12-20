@@ -103,6 +103,7 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
 
 fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     super::saved::reset(s);
+    super::own_status::reset(s);
     let slot = s.kernel.slots.get_mut(&TEAMS);
     if slot.session.as_ref().is_some_and(|old| old.account_id != sess.account_id || old.tenant_id != sess.tenant_id) {
         slot.left_chats.clear();
@@ -318,10 +319,12 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let new_chat_changed = super::new_chat::poll_new_chat(s, _tx);
     let search_changed = super::search::poll(s, _tx);
     let saved_changed = super::saved::poll(s, _tx);
+    let status_changed = super::own_status::poll(s, _tx);
     let draft_changed = sync_draft(s);
     let preview_changed = super::previews::poll(s, _tx);
     let live_changed = super::realtime::poll(s.kernel.slots.get_mut(&TEAMS), _tx);
-    let changed = poll_chat(s) || live_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed || search_changed || saved_changed;
+    let changed = poll_chat(s) || live_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
+        || search_changed || saved_changed || status_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }

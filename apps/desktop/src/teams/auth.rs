@@ -38,6 +38,7 @@ pub fn close_signin(s: &mut App) {
 
 pub fn sign_out(s: &mut App) {
     super::saved::reset(s);
+    super::own_status::reset(s);
     super::formatting::reset(s);
     teams_core::signin::silent_stop();
     let _ = teams_core::keychain::delete_session();

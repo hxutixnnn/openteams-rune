@@ -364,6 +364,14 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
         if people.is_empty() {
             content.push(line_row(p, "teams-no-members", "No members listed"));
         }
+        if let Some(peer) = super::own_status::peer(s, session_id) {
+            if !peer.note().is_empty() {
+                content.push(line_row(p, "teams-peer-note", peer.note()));
+            }
+            if !peer.out_of_office.is_empty() {
+                content.push(line_row(p, "teams-peer-office", &format!("Out of office · {}", peer.out_of_office)));
+            }
+        }
         if group && let Some(session) = &slot.session {
             let members: Vec<teams_core::domain::Person> = serde_json::from_value(ext["roster"].clone()).unwrap_or_default();
             for person in members {

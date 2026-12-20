@@ -773,6 +773,7 @@ pub fn set_chat_muted(chat_id: &str, muted: bool) -> Result<(), String> {
 
 mod parse;
 pub use parse::*;
+pub mod status;
 pub mod realtime;
 pub mod search;
 pub mod saved;
@@ -795,6 +796,5 @@ mod new_chat;
 pub use new_chat::*;
 mod channels;
 pub use channels::*;
-
 mod time;
 pub use time::*;

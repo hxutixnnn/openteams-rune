@@ -477,6 +477,13 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
             .with_dismiss(crate::teams::close_new_chat),
     );
     b.register_overlay(
+        OverlayRegistration::<App>::new(crate::teams::STATUS_OVERLAY_ID)
+            .with_render(crate::overlays::layer::DIALOG, |s, cx| {
+                crate::teams::status_dialog(s, &crate::palette::pal(s.dark(cx)), cx)
+            })
+            .with_dismiss(crate::teams::close_status),
+    );
+    b.register_overlay(
         OverlayRegistration::<App>::new(crate::teams::SAVED_OVERLAY_ID)
             .with_render(crate::overlays::layer::DIALOG, |s, cx| {
                 crate::teams::saved_dialog(s, &crate::palette::pal(s.dark(cx)), cx)
