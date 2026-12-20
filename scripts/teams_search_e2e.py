@@ -194,7 +194,9 @@ def main():
         closed = run_case("inspector-closed", [close, {"t": 1.1, "type": "mark", "name": "closed"}], syn, cache)
         assert "teams-inspector-toggle" in keys_of(closed) and "side-resize" not in keys_of(closed)
         assert "teams-search-input" not in keys_of(closed)
-        cells = {e.get("text"): e["rect"] for e in closed["elements"]}
+        table, = [e["path"] for e in closed["elements"] if e.get("role") == "table" and mid1 in e["path"]]
+        cells = {e["text"]: e["rect"] for e in closed["elements"]
+                 if e.get("role") == "text" and e["path"].startswith(table + "/")}
         assert cells["Topic"][0] == cells["Schedule"][0] < cells["Owner"][0] == cells["Casey"][0]
         assert cells["Topic"][1] == cells["Owner"][1] < cells["Schedule"][1] == cells["Casey"][1]
         photos = [e for e in closed["elements"] if e.get("label") == "Profile photo"]
