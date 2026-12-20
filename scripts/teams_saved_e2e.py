@@ -84,6 +84,7 @@ def actions(case):
         "unsave-error": ["teams-saved", "teams-saved-remove-" + key(CHAT)],
         "save-error": [menu, "popup-item-save", menu],
         "jump": ["teams-saved", "teams-saved-open-" + key(ARCHIVE)],
+        "refresh": ["teams-saved", "teams-saved-refresh"],
         "remote-unsave": ["teams-saved", "teams-saved-remove-" + key(ARCHIVE)],
     }.get(case, ["teams-saved"])
     events = [{"t": 1.0 + i * 0.65, "type": "tap", "key": k, "wait_s": 10} for i, k in enumerate(steps)]
@@ -94,6 +95,8 @@ def check_requests(case, records):
     calls = [e for e in records if e.get("type") not in ("chat_settings", "reaction_window")]
     headers = {**AUTH, "x-ms-request-priority": "10"}
     pages = [""] if case not in ("jump", "list", "remote-unsave") else ["", "&syncState=token%2B%2F%3D"]
+    if case == "refresh":
+        pages.append("")
     for token in pages:
         assert calls.pop(0) == {"type": "saved_list", "method": "GET", "url": LIST + token + "&startTime=1",
                                 "headers": headers}, records
@@ -134,7 +137,7 @@ def run(case):
         elif case == "save":
             assert local in keys and "Sam Sample · Old group" in text and text.count(TEXT) >= 2, text
             assert "Message saved" in text
-        elif case == "unsave":
+        elif case in ("unsave", "refresh"):
             assert "No saved messages yet" in text and local not in keys, text
         elif case == "unsave-error":
             assert "Could not unsave this message." in text and local in keys, text
@@ -148,6 +151,7 @@ def run(case):
         elif case == "jump":
             assert "teams-saved-dialog" not in keys and "Archive" in text and "Historical schedule loaded by ID" in text, text
             marker, = [e for e in tree["elements"] if e.get("key") == "teams-search-highlight-" + key(ARCHIVE)]
+            assert marker["text"] == "Saved", marker
             assert 0 < marker["rect"][1] < 880 and marker["rect"][0] < 1100, marker
             rows = json.loads((cache / f"chat-{digest(ARCHIVE)}.json").read_text())["payload"]
             assert sum(row["id"] == ID for row in rows) == 1
@@ -159,5 +163,5 @@ def run(case):
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     harness.OUT = OUT
-    for case in ("menu", "save", "reply", "unsave", "list", "remote-unsave", "jump", "list-error", "save-error", "unsave-error"):
+    for case in ("menu", "save", "reply", "unsave", "list", "remote-unsave", "jump", "list-error", "save-error", "unsave-error", "refresh"):
         run(case)

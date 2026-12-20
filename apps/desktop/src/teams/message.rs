@@ -108,8 +108,12 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
             .item(Item::new("pin", if is_message_pinned(s, meta) { "Unpin" } else { "Pin" }));
         if super::new_chat::can_forward(s, meta) {
             menu = menu.item(Item::new("forward", "Forward"));
-            if let Some((action, label)) = super::saved::menu(s, meta) {
-                menu = menu.item(Item::new(action, label));
+            if meta["messageId"].as_str().is_some_and(|id| id.parse::<u64>().is_ok()) {
+                menu = menu.item(if super::saved::contains(s, meta) {
+                    Item::new("unsave", "Unsave this message")
+                } else {
+                    Item::new("save", "Save this message")
+                });
             }
         }
         if incoming.is_none() {
@@ -293,7 +297,10 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
             .group_motion(rune::Curve::linear(0.15), rune::Curve::linear(0.08))
     });
     let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
-    let highlight_tag = highlighted.then(|| text("Match").key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info));
+    let highlight_tag = highlighted.then(|| {
+        let label = if super::saved::contains(s, meta) { "Saved" } else { "Match" };
+        text(label).key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info)
+    });
     let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
     let receipt = (mine && !is_deleted).then(|| {
         let (label, color, reveal) = match meta["receipt"].as_str() {

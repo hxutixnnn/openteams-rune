@@ -43,16 +43,10 @@ pub(super) fn reset(s: &mut App) {
     if std::mem::take(saved).open { s.on_overlay_closed(SAVED_OVERLAY_ID); }
 }
 
-pub(super) fn menu(s: &App, meta: &serde_json::Value) -> Option<(&'static str, &'static str)> {
+pub(super) fn contains(s: &App, meta: &serde_json::Value) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
-    let chat = slot.chat_by_session.get(active_session_id(s)?)?;
-    let id = meta["messageId"].as_str()?;
-    id.parse::<u64>().ok()?;
-    if slot.saved.find(chat, id).is_some() {
-        Some(("unsave", "Unsave this message"))
-    } else {
-        Some(("save", "Save this message"))
-    }
+    let chat = active_session_id(s).and_then(|sid| slot.chat_by_session.get(sid));
+    chat.zip(meta["messageId"].as_str()).is_some_and(|(chat, id)| slot.saved.find(chat, id).is_some())
 }
 
 pub(super) fn change(s: &mut App, tx: &mut Tx, sid: &str, mid: &str, save: bool) {
@@ -189,9 +183,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
 pub(super) fn button(s: &App, p: &Pal) -> Option<El> {
     s.kernel.slots.get(&TEAMS).session.as_ref()?;
     Some(control(p, "teams-saved", "Saved").on_press(|s: &mut App, tx: &mut Tx| {
-        let state = &mut s.kernel.slots.get_mut(&TEAMS).saved;
-        state.open = true;
-        if state.error.is_some() { state.refresh_due = None; }
+        s.kernel.slots.get_mut(&TEAMS).saved.open = true;
         s.on_overlay_opened(SAVED_OVERLAY_ID, tx.focused().map(str::to_owned));
         tx.instant();
     }))
