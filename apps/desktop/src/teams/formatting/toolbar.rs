@@ -101,7 +101,7 @@ fn expand(s: &mut App, tx: &mut Tx) {
 }
 
 fn code_index(edit: &TextEdit) -> usize {
-    let line = edit.text[..edit.range().0].matches('\n').count();
+    let line = edit.line_of_byte(edit.range().0);
     let blocks = edit.blocks();
     (0..line.min(blocks.len())).filter(|&i| blocks[i] == Block::Code && blocks.get(i+1) != Some(&Block::Code)).count()
 }
@@ -128,6 +128,7 @@ fn apply(s: &mut App, tx: &mut Tx, action: Action) {
     if let Some(mark) = action.mark() {
         s.composer.toggle_mark(mark);
     } else if let Some(block) = action.block() {
+        state.paragraph = block == Block::Paragraph;
         if s.composer.active_block() == Block::Code {
             let index = code_index(&s.composer);
             if index < state.languages.len() { state.languages.remove(index); }

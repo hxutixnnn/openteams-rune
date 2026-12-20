@@ -506,12 +506,12 @@ fn edit_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
         slot.editing = None;
         slot.formatting.inflight = Some(record.id.clone());
         let id = super::util::message_id_for(&record.chat_id, &record.message_id);
+        slot.edited_text.insert(id.clone(), text.to_string());
         if let Some(html) = &record.formatted {
             slot.formatting.edited.insert(id, html.clone());
         } else {
             slot.formatting.edited.remove(&id);
         }
-        slot.edited_text.insert(record.message_id.clone(), text.to_string());
         slot.reaction_version = slot.reaction_version.wrapping_add(1);
         std::thread::spawn(move || deliver_outbox(session, cache, tx, record));
         return true;
@@ -536,7 +536,7 @@ pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
     if (text.trim().is_empty() && (editing || !super::uploads::has_uploads(s))) || super::uploads::blocked(s) {
         return true;
     }
-    let formatted = super::formatting::html(&s.composer, &slot.formatting.languages);
+    let formatted = super::formatting::html(&s.composer, &slot.formatting);
     if formatted.as_deref().unwrap_or(&text).len() > 28_000 {
         crate::status_toast::fail(s, "Message too long", "Shorten the message or remove formatting.");
         return true;

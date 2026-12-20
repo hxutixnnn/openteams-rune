@@ -457,7 +457,13 @@ pub fn sync_draft(s: &mut App) -> bool {
             }
             return false;
         }
-        let draft = super::formatting::Draft { edit: (*s.composer).clone(), languages: slot.formatting.languages.clone() };
+        if slot.drafts.get(&sid).is_some_and(|d| d.edit == *s.composer && d.languages == slot.formatting.languages
+            && d.paragraph == slot.formatting.paragraph) {
+            return false;
+        }
+        let draft = super::formatting::Draft {
+            edit: (*s.composer).clone(), languages: slot.formatting.languages.clone(), paragraph: slot.formatting.paragraph,
+        };
         if slot.drafts.insert(sid, draft).is_none() {
             slot.unread_version = slot.unread_version.wrapping_add(1);
             return true;

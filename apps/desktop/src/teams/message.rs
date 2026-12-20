@@ -257,7 +257,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         let slot = s.kernel.slots.get(&TEAMS);
         (
             meta["deleted"] == true || msg_id_str.is_some_and(|m| slot.deleted_ids.contains(m)),
-            msg_id_str.and_then(|m| slot.edited_text.get(m).cloned()),
+            slot.edited_text.get(id).cloned(),
         )
     };
     let reactions_row = if is_deleted { None } else { reaction_strip(s, p, id, meta) };

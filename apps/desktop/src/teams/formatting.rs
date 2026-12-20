@@ -14,11 +14,13 @@ pub(crate) use toolbar::{button, panel, shortcut};
 pub(super) struct Draft {
     pub edit: TextEdit,
     pub languages: Vec<String>,
+    pub paragraph: bool,
 }
 
 #[derive(Default)]
 pub(super) struct State {
     pub languages: Vec<String>,
+    pub paragraph: bool,
     pub edited: HashMap<String, String>,
     pub inflight: Option<String>,
     pub form: Option<toolbar::Form>,
@@ -40,6 +42,7 @@ pub(super) fn restore(s: &mut App) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let draft = slot.active_draft_session.as_ref().and_then(|id| slot.drafts.get(id)).cloned().unwrap_or_default();
     slot.formatting.languages = draft.languages;
+    slot.formatting.paragraph = draft.paragraph;
     slot.formatting.form = None;
     let focused = s.composer.focused;
     *s.composer = draft.edit.rich().with_return_inserts_newline(slot.formatting.expanded);
@@ -60,14 +63,18 @@ pub(super) fn start_edit(s: &mut App, tx: &mut Tx, sid: &str, id: &str) {
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
     let Some(mid) = meta["messageId"].as_str() else { return };
     let slot = s.kernel.slots.get_mut(&TEAMS);
-    let source = slot.formatting.edited.get(id).map(String::as_str)
-        .or_else(|| (!slot.edited_text.contains_key(mid)).then(|| meta["sourceHtml"].as_str()).flatten());
+    let source = if slot.edited_text.contains_key(id) {
+        slot.formatting.edited.get(id).map(String::as_str)
+    } else {
+        meta["sourceHtml"].as_str()
+    };
     let mut edit = match source {
         Some(value) => TextEdit::from_html(value),
-        None => TextEdit::new(slot.edited_text.get(mid).map(String::as_str)
+        None => TextEdit::new(slot.edited_text.get(id).map(String::as_str)
             .unwrap_or_else(|| meta["preview"].as_str().unwrap_or_default())).rich(),
     };
     slot.formatting.languages = source.map(languages).unwrap_or_default();
+    slot.formatting.paragraph = source.is_some_and(rich_message);
     slot.formatting.form = None;
     slot.formatting.expanded = false;
     slot.reply_to = None;
@@ -78,8 +85,8 @@ pub(super) fn start_edit(s: &mut App, tx: &mut Tx, sid: &str, id: &str) {
     tx.instant();
 }
 
-pub(super) fn html(edit: &TextEdit, languages: &[String]) -> Option<String> {
-    if edit.marks().is_empty() && edit.blocks().iter().all(|b| *b == Block::Paragraph) {
+pub(super) fn html(edit: &TextEdit, state: &State) -> Option<String> {
+    if !state.paragraph && edit.marks().is_empty() && edit.blocks().iter().all(|b| *b == Block::Paragraph) {
         return None;
     }
     let raw = edit.to_html()
@@ -89,7 +96,7 @@ pub(super) fn html(edit: &TextEdit, languages: &[String]) -> Option<String> {
         .replace("<code>", r#"<code class="skipProofing" spellcheck="false">"#);
     let mut result = String::with_capacity(raw.len());
     let mut rest = raw.as_str();
-    let mut tags = languages.iter();
+    let mut tags = state.languages.iter();
     while let Some((before, block)) = rest.split_once("<pre") {
         let (_, body) = block.split_once("<code ")?;
         let (_, code) = body.split_once('>')?;

@@ -385,9 +385,10 @@ fn poll_chat(s: &mut App) -> bool {
             if let Some((message_id, kind)) = &update.revert {
                 match kind {
                     teams_core::outbox::OutboxKind::Edit => {
-                        slot.edited_text.remove(message_id);
                         if let Some(chat) = &update.target {
-                            slot.formatting.edited.remove(&super::util::message_id_for(chat, message_id));
+                            let id = super::util::message_id_for(chat, message_id);
+                            slot.edited_text.remove(&id);
+                            slot.formatting.edited.remove(&id);
                         }
                     }
                     teams_core::outbox::OutboxKind::Delete => {

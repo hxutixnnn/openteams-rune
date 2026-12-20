@@ -499,7 +499,10 @@ fn apply_mentions_html(html: &str, mentions: &[Mention]) -> String {
         }
         let needle = format!("@{}", escape_html(&mention.name));
         let replacement = format!(r#"<at id="{idx}">{}</at>"#, escape_html(&mention.name));
-        out = out.replace(&needle, &replacement);
+        out = out.split_inclusive('>').map(|part| {
+            let (body, tag) = part.split_at(part.find('<').unwrap_or(part.len()));
+            body.replace(&needle, &replacement) + tag
+        }).collect();
     }
     out
 }

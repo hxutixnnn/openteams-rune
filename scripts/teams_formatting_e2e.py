@@ -94,11 +94,12 @@ def formats(mode, cases):
     for control, chord, value, _ in cases:
         if control == "paragraph":
             steps.key("alt+1")
-            steps.key("b")
         if mode == "buttons":
             steps.tap("format-" + control)
         else:
             steps.key(chord)
+        if control == "paragraph":
+            steps.key("b")
         if control == "link":
             steps.click("format-link-label")
             steps.type(value)
@@ -144,6 +145,19 @@ def draft():
     assert "Keep me" in harness.all_text(tree)
     assert not any(k.startswith("teams-draft-badge-") for k in harness.keys_of(tree))
     print("PASS selection, expanded compose shortcut and draft isolation", flush=True)
+
+
+def paragraph():
+    steps = Steps()
+    steps.click()
+    steps.key("alt+2")
+    steps.type("Plain again")
+    steps.key("alt+p")
+    steps.send()
+    writes, tree = run("paragraph", steps)
+    assert [(e["messageType"], e["content"]) for e in writes] == [("RichText/Html", "<p>Plain again</p>")], writes
+    assert "Plain again" in harness.all_text(tree)
+    print("PASS heading restored to plain paragraph", flush=True)
 
 
 def editing():
@@ -199,6 +213,7 @@ if __name__ == "__main__":
         for group in [CASES[:5], CASES[5:8], CASES[8:12], CASES[12:]]:
             formats(mode, group)
     draft()
+    paragraph()
     editing()
     edit_switch()
     invalid_link()

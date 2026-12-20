@@ -44,7 +44,7 @@ pub(in crate::teams) fn open_forward(s: &mut App, tx: &mut Tx, sid: &str, mid: &
     let draft = Draft {
         source: source.clone(), message: message.to_owned(), title: title.to_owned(),
         author: meta["sender"].as_str().filter(|v| !v.is_empty()).unwrap_or("Unknown").to_owned(),
-        snippet: slot.edited_text.get(message).cloned().unwrap_or_else(|| meta["preview"].as_str().unwrap_or("").to_owned()),
+        snippet: slot.edited_text.get(mid).cloned().unwrap_or_else(|| meta["preview"].as_str().unwrap_or("").to_owned()),
         choices: all.into_iter().filter(|c| c.thread_type.eq_ignore_ascii_case("chat") && !c.title.is_empty())
             .map(|c| (c.id, c.title)).collect(),
         chats: Vec::new(), people_id: String::new(),
