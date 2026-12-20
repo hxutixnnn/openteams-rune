@@ -21,6 +21,7 @@ mod fixture;
 mod lanes;
 mod sync;
 mod realtime;
+mod controls;
 mod sidebar;
 mod composer;
 pub(crate) mod formatting;
@@ -41,6 +42,7 @@ pub use fixture::*;
 pub use lanes::*;
 pub use sync::*;
 pub use sidebar::*;
+pub use controls::{is_chat_muted, is_chat_pinned, move_chat, neighbor, pin_rank, toggle_chat_mute, toggle_chat_pin};
 pub use composer::*;
 pub use new_chat::*;
 pub use saved::{SAVED_OVERLAY_ID, close_saved, saved_dialog};
@@ -99,9 +101,7 @@ pub struct TeamsSlot {
     pub unread_only: bool,
     pub unread_version: u64,
     pub inspector_visible: Option<bool>,
-    pub pinned_overrides: HashMap<String, bool>,
-    pub chat_pinned_overrides: HashMap<String, bool>,
-    pub chat_muted_overrides: HashMap<String, bool>,
+    controls: controls::State,
     drafts: HashMap<String, formatting::Draft>,
     formatting: formatting::State,
     previews: previews::State,
@@ -150,7 +150,6 @@ pub enum LaneKind {
     Sidebar,
     Messages,
     Reactions,
-    Settings,
 }
 
 static ENABLED: OnceLock<bool> = OnceLock::new();

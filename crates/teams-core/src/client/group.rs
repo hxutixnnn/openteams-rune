@@ -116,6 +116,11 @@ pub fn update(session: &Session, chat: &Chat, change: Change, dir: Option<&Path>
 
 pub fn activity(kind: &str, content: &str, members: &[Person], account: &str) -> Option<String> {
     let kind = kind.strip_prefix("ThreadActivity/")?;
+    if kind == "PinnedItemsUpdate" {
+        let (actor, pinned, _) = super::pins::activity(content, members, account)?;
+        let action = if pinned { "pinned" } else { "unpinned" };
+        return Some(format!("{actor} {action} a message."));
+    }
     if !matches!(kind, "AddMember" | "DeleteMember" | "TopicUpdate") { return None; }
     let doc = roxmltree::Document::parse(content).ok()?;
     let mut initiator = "";

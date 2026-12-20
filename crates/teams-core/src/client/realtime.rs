@@ -22,6 +22,9 @@ pub enum Event {
     Connected,
     Disconnected,
     Refresh(Option<String>),
+    Settings,
+    Thread(Option<String>),
+    Incoming { chat: String, id: String },
     Typing { chat: String, who: Option<String> },
     Read { chat: String, through: u64 },
 }
@@ -149,7 +152,13 @@ impl Worker {
         let short = request["url"].as_str().and_then(|url| url.strip_prefix(path))
             .or_else(|| request["shortUrl"].as_str()).unwrap_or_default().trim_start_matches('/');
         let mut headers = json!({});
-        let status = if !short.starts_with("messaging") {
+        let status = if short == "tpsUpdate" {
+            let event = request["body"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
+            if event.as_ref().is_some_and(|v| v["eventType"] == "ConversationFolderScenario") {
+                self.events.send(Event::Settings).ok()?;
+                200
+            } else { 404 }
+        } else if !short.starts_with("messaging") {
             headers["Trouter-Responder"] = json!("ClientLib");
             404
         } else if let Some(event) = request["body"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
@@ -295,7 +304,9 @@ pub fn start(session: Session, synthetic: Option<&Path>) -> Option<Listener> {
 fn notification(event: &Value, account: &str) -> Option<Event> {
     let resource = &event["resource"];
     match event["resourceType"].as_str()? {
-        "ConversationUpdate" | "ThreadUpdate" => return Some(Event::Refresh(resource["id"].as_str().map(str::to_owned))),
+        "ConversationUpdate" | "ThreadUpdate" | "ThreadPropertyUpdate" => {
+            return Some(Event::Thread(resource["id"].as_str().map(str::to_owned)));
+        }
         "NewMessage" | "MessageUpdate" | "PartialMessageUpdate" => {}
         _ => return None,
     }
@@ -314,6 +325,10 @@ fn notification(event: &Value, account: &str) -> Option<Event> {
             let horizon = &payload["consumptionhorizon"];
             let through = horizon.as_str().and_then(|value| arrival_ms(value.split(';').next()?)).or_else(|| horizon.as_u64())?;
             Some(Event::Read { chat, through })
+        }
+        "ThreadActivity/PinnedItemsUpdate" => Some(Event::Thread(Some(chat))),
+        "Text" | "RichText/Html" if event["resourceType"] == "NewMessage" && !sender.is_empty() && !mine(sender) => {
+            Some(Event::Incoming { chat, id: resource["id"].as_str().unwrap_or_default().to_owned() })
         }
         _ => Some(Event::Refresh(Some(chat))),
     }

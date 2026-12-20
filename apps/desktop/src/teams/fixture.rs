@@ -79,6 +79,10 @@ pub(crate) fn fixture_json(
         let raw = messages.get(&chat.id);
         let mut items: Vec<serde_json::Value> = Vec::new();
         if let Some(list) = raw {
+            let pin_actors: HashMap<_, _> = list.iter()
+                .filter(|m| m.message_type.as_deref() == Some("ThreadActivity/PinnedItemsUpdate"))
+                .filter_map(|m| teams_core::client::pins::activity(&m.html, &chat.members, self_id))
+                .filter_map(|(actor, added, time)| added.then_some((time?, actor))).collect();
             let mut sorted: Vec<&Message> = list.iter().collect();
             sorted.sort_by_key(|m| teams_core::client::arrival_ms(&m.arrival).unwrap_or(0));
             let by_id: HashMap<String, &Message> = sorted.iter().map(|m| (m.id.clone(), *m)).collect();
@@ -209,6 +213,7 @@ pub(crate) fn fixture_json(
                     "sender": first.sender_name,
                     "senderId": first.sender_id,
                     "messageId": first.id,
+                    "chatId": chat.id,
                     "parentMessageId": first.parent_message_id,
                     "sourceHtml": (!deleted && (first_mine || super::formatting::rich_message(&first.html))).then_some(&first.html),
                     "forwarded": teams_core::client::forward::attribution(first, chats, self_id, self_name),
@@ -226,6 +231,8 @@ pub(crate) fn fixture_json(
                     "previewCard": preview_card,
                     "hasPreviewProperty": has_preview_property,
                     "pinned": first.pinned,
+                    "pinActor": first.pinned.then(|| teams_core::client::pins::pinned_time(first)
+                        .and_then(|time| pin_actors.get(&time))).flatten(),
                     "receipt": receipt
                 }));
                 if first_mine {

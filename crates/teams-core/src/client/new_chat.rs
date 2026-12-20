@@ -32,7 +32,7 @@ fn post(url: &str, token: &str, content_type: &str, body: &str) -> Result<ureq::
         })
 }
 
-pub(super) fn synthetic_response(dir: &Path, file: &str, request: Value) -> Result<Value, String> {
+pub(crate) fn synthetic_response(dir: &Path, file: &str, request: Value) -> Result<Value, String> {
     let path = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND").ok_or("Missing synthetic outbound path")?;
     write_synthetic_outbound(&path, &request);
     let data = std::fs::read(dir.join(file)).map_err(|e| e.to_string())?;

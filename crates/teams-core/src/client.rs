@@ -389,6 +389,10 @@ static CLIENT_ID_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 
 static SYNTHETIC_OUTBOUND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+pub fn record_notification(path: &std::ffi::OsStr, chat: &str, id: &str) {
+    write_synthetic_outbound(path, &serde_json::json!({"type":"notification","chat":chat,"messageId":id}));
+}
+
 pub(crate) fn write_synthetic_outbound(path: &std::ffi::OsStr, line: &Value) {
     use std::io::Write as _;
     let _guard = SYNTHETIC_OUTBOUND_LOCK
@@ -744,35 +748,9 @@ pub fn delete_message(session: &Session, chat_id: &str, message_id: &str) -> Res
     Ok(())
 }
 
-pub fn set_pinned(_session: &Session, chat_id: &str, message_id: &str, pinned: bool) -> Result<(), String> {
-    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-        let kind = if pinned { "pin" } else { "unpin" };
-        let line = serde_json::json!({"type": kind, "chat": chat_id, "messageId": message_id});
-        write_synthetic_outbound(&path, &line);
-    }
-    Ok(())
-}
-
-pub fn set_chat_pinned(chat_id: &str, pinned: bool) -> Result<(), String> {
-    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-        let kind = if pinned { "pin_chat" } else { "unpin_chat" };
-        let line = serde_json::json!({"type": kind, "chat": chat_id});
-        write_synthetic_outbound(&path, &line);
-    }
-    Ok(())
-}
-
-pub fn set_chat_muted(chat_id: &str, muted: bool) -> Result<(), String> {
-    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-        let kind = if muted { "mute_chat" } else { "unmute_chat" };
-        let line = serde_json::json!({"type": kind, "chat": chat_id});
-        write_synthetic_outbound(&path, &line);
-    }
-    Ok(())
-}
-
 mod parse;
 pub use parse::*;
+pub mod pins;
 pub mod status;
 pub mod realtime;
 pub mod search;

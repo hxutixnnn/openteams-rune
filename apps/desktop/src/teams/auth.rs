@@ -47,6 +47,9 @@ pub fn sign_out(s: &mut App) {
     slot.left_chats.clear();
     slot.uploads.clear();
     slot.realtime = Default::default();
+    slot.controls = Default::default();
+    slot.lanes.settings.finish();
+    slot.unread_version = slot.unread_version.wrapping_add(1);
     super::search::reset(slot);
     slot.session = None;
     slot.next_renew_at = None;

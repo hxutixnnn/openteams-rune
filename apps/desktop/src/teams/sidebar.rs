@@ -4,6 +4,7 @@ use crate::App;
 use crate::palette::Pal;
 
 use super::{CAPTION, TEAMS, enabled};
+use super::controls::{is_chat_muted, is_chat_pinned, toggle_chat_pin, toggle_chat_mute};
 use super::images::photo_version;
 use super::composer::active_session_id;
 
@@ -135,6 +136,7 @@ pub fn sidebar_filter_empty(p: &Pal) -> El {
 }
 
 pub fn unread_count(s: &App, session_id: &str) -> usize {
+    if is_chat_muted(s, session_id) { return 0; }
     if let Some(&count) = s.kernel.slots.get(&TEAMS).unread_overrides.get(session_id) {
         return count;
     }
@@ -229,52 +231,11 @@ pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
     bar
 }
 
-pub(crate) fn is_message_pinned(s: &App, meta: &serde_json::Value) -> bool {
-    let slot = s.kernel.slots.get(&TEAMS);
-    if let Some(mid) = meta["messageId"].as_str().filter(|m| !m.is_empty()) {
-        if let Some(&override_val) = slot.pinned_overrides.get(mid) {
-            return override_val;
-        }
-    }
-    meta["pinned"].as_bool().unwrap_or(false)
-}
-
 pub fn pinned_banner(s: &App, p: &Pal, session_id: &str) -> Option<El> {
     if !enabled() {
         return None;
     }
-    let slot = s.kernel.slots.get(&TEAMS);
-    let transcript = s.transcripts.get(session_id)?;
-    let mut pinned_list: Vec<(String, String, String)> = Vec::new();
-    for item in &transcript.messages {
-        let row_id = match item {
-            opencode_kit::model::Message::User { id, .. } => id.as_str(),
-            opencode_kit::model::Message::Assistant(a) => a.id.as_str(),
-            _ => continue,
-        };
-        let meta = &s.fixture_run.fixture["teams"]["messages"][row_id];
-        if !meta.is_object() {
-            continue;
-        }
-        if let Some(mid) = meta["messageId"].as_str().filter(|m| !m.is_empty()) {
-            if slot.deleted_ids.contains(mid) {
-                continue;
-            }
-        }
-        if !is_message_pinned(s, meta) {
-            continue;
-        }
-        let sender = meta["sender"].as_str().filter(|v| !v.is_empty()).unwrap_or("Message").to_string();
-        let preview = meta["preview"].as_str().unwrap_or("").to_string();
-        pinned_list.push((row_id.to_string(), sender, preview));
-    }
-    let count = pinned_list.len();
-    let (latest_row_id, sender, preview) = pinned_list.pop()?;
-    let label = if preview.is_empty() {
-        format!("Pinned ({count}) · {sender}")
-    } else {
-        format!("Pinned ({count}) · {sender}: {preview}")
-    };
+    let (hit, label) = super::controls::pinned_message(s, session_id)?;
     Some(
         row()
             .key("teams-pinned-banner")
@@ -288,9 +249,7 @@ pub fn pinned_banner(s: &App, p: &Pal, session_id: &str) -> Option<El> {
             .fill(p.layer1)
             .hover(p.hover)
             .on_press(move |s: &mut App, tx: &mut Tx| {
-                let slot = s.kernel.slots.get_mut(&TEAMS);
-                slot.highlighted_message = Some(latest_row_id.clone());
-                slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                super::controls::jump(s, tx, &hit);
                 tx.instant();
             })
             .child(
@@ -373,56 +332,6 @@ pub fn header_unread_button(s: &App, p: &Pal, session_id: &str) -> El {
             tx.instant();
         })
         .child(text(label).font(CAPTION).color(p.text))
-}
-
-pub fn is_chat_pinned(s: &App, session_id: &str) -> bool {
-    if let Some(&pinned) = s.kernel.slots.get(&TEAMS).chat_pinned_overrides.get(session_id) {
-        return pinned;
-    }
-    s.fixture_run.fixture["teams"]["chats"][session_id]["pinned"].as_bool().unwrap_or(false)
-}
-
-pub fn is_chat_muted(s: &App, session_id: &str) -> bool {
-    if let Some(&muted) = s.kernel.slots.get(&TEAMS).chat_muted_overrides.get(session_id) {
-        return muted;
-    }
-    s.fixture_run.fixture["teams"]["chats"][session_id]["muted"].as_bool().unwrap_or(false)
-}
-
-pub fn toggle_chat_pin(s: &mut App, session_id: &str) {
-    let next = !is_chat_pinned(s, session_id);
-    let slot = s.kernel.slots.get_mut(&TEAMS);
-    let chat_id = slot.chat_by_session.get(session_id).cloned().unwrap_or_else(|| session_id.to_string());
-    slot.chat_pinned_overrides.insert(session_id.to_string(), next);
-    slot.unread_version = slot.unread_version.wrapping_add(1);
-    match slot.session.clone() {
-        Some(session) => {
-            std::thread::spawn(move || {
-                let _ = teams_core::lanes::set_chat_setting(&session, &chat_id, teams_core::lanes::ChatSetting::Pinned, next);
-            });
-        }
-        None => {
-            let _ = teams_core::client::set_chat_pinned(&chat_id, next);
-        }
-    }
-}
-
-pub fn toggle_chat_mute(s: &mut App, session_id: &str) {
-    let next = !is_chat_muted(s, session_id);
-    let slot = s.kernel.slots.get_mut(&TEAMS);
-    let chat_id = slot.chat_by_session.get(session_id).cloned().unwrap_or_else(|| session_id.to_string());
-    slot.chat_muted_overrides.insert(session_id.to_string(), next);
-    slot.unread_version = slot.unread_version.wrapping_add(1);
-    match slot.session.clone() {
-        Some(session) => {
-            std::thread::spawn(move || {
-                let _ = teams_core::lanes::set_chat_setting(&session, &chat_id, teams_core::lanes::ChatSetting::Muted, next);
-            });
-        }
-        None => {
-            let _ = teams_core::client::set_chat_muted(&chat_id, next);
-        }
-    }
 }
 
 pub fn sidebar_muted_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {

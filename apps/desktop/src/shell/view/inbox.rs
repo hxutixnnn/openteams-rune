@@ -75,6 +75,10 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
             rest.push(line);
         }
         if !pinned_cards.is_empty() {
+            pinned_cards.sort_by_key(|line| match line {
+                Line::Card { at, .. } => crate::teams::pin_rank(s, &order.rows[*at].id).unwrap_or(usize::MAX),
+                _ => usize::MAX,
+            });
             let mut reordered = Vec::with_capacity(pinned_cards.len() + rest.len() + 1);
             reordered.push(Line::TeamsPinnedHeader);
             reordered.extend(pinned_cards);
@@ -576,6 +580,7 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
         }
     }
     match e.status {
+        _ if crate::teams::enabled() && crate::teams::is_chat_muted(s, &info.id) => {}
         InboxStatus::Ready => {}
         InboxStatus::Working => end = end.child(activity_ring(p)),
         status => {
@@ -605,8 +610,8 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
     let highlighted = selected || super::sidebar::selection::is_selected(s, &sel_press);
     let archived = info.is_archived();
     // `inbox.tsx` `InboxSessionCard`: a pinned session's pin after its title, muted.
-    let pin = (pins::state(s).doc.is_pinned(&PinRef::new(e.server.clone(), info.id.clone()))
-        || (crate::teams::enabled() && crate::teams::is_chat_pinned(s, &info.id)))
+    let pin = (if crate::teams::enabled() { crate::teams::is_chat_pinned(s, &info.id) }
+        else { pins::state(s).doc.is_pinned(&PinRef::new(e.server.clone(), info.id.clone())) })
         .then(|| icon(&PIN, 16.0).key("pin").color(p.icon_muted).label_static(t!("sidebar.recent.pinned")));
     let card_key = format!("ib-{key}");
     let follow_key = card_key.clone();

@@ -31,7 +31,8 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
     let (server, id) = s.inbox_target(key);
     let group = crate::teams::enabled() && crate::teams::can_manage_group(s, &id);
     let pin = PinRef::new(server.clone(), id.clone());
-    let pinned = pins::state(s).doc.is_pinned(&pin);
+    let teams = crate::teams::enabled();
+    let pinned = if teams { crate::teams::is_chat_pinned(s, &id) } else { pins::state(s).doc.is_pinned(&pin) };
     let target = crate::session_menu::Target::on(&server, &id, crate::session_menu::Spot::Row);
     let read = crate::servers::runtime::with_server(s, &server, |s| crate::session_menu::lines(s, &target).into_iter().find_map(|line| match line {
         crate::session_menu::Line::Item(i) if matches!(i.id, "read" | "unread") => Some(Item::new(i.id, i.title)),
@@ -50,6 +51,13 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
     if let Some(crate::session_menu::Line::Sub { id: sub_id, title, menu: sub }) = copy_sub {
         menu = menu.submenu(sub_id, title, sub);
     }
+    if teams {
+        if pinned {
+            if crate::teams::neighbor(s, &id, true).is_some() { menu = menu.item(Item::new("move-up", "Move up")); }
+            if crate::teams::neighbor(s, &id, false).is_some() { menu = menu.item(Item::new("move-down", "Move down")); }
+        }
+        menu = menu.item(Item::new("mute-chat", if crate::teams::is_chat_muted(s, &id) { "Unmute" } else { "Mute" }));
+    }
     if group { menu = menu.item(Item::new("leave-chat", "Leave chat")); }
     let menu = menu
         .item(Item::new("export", format!("{}\u{2026}", t!("common.export"))).enabled(!s.exporting(&server, &id)))
@@ -61,6 +69,10 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
     popup::open(s, menu, at, tx, move |s: &mut App, picked, tx| {
         tx.instant();
         match picked {
+            Some("pin") if teams => crate::teams::toggle_chat_pin(s, &id),
+            Some("mute-chat") if teams => crate::teams::toggle_chat_mute(s, &id),
+            Some("move-up") if teams => crate::teams::move_chat(s, &id, true),
+            Some("move-down") if teams => crate::teams::move_chat(s, &id, false),
             // Pins are shared with the other sidebar layouts (`usePins`).
             Some("pin") => pins::update(s, |doc| if pinned { doc.unpin(&pin) } else { doc.pin(pin) }),
             Some("rename") if group => crate::teams::rename_group(s, &id, tx),

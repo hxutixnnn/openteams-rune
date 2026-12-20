@@ -47,6 +47,7 @@ pub(super) fn poll(slot: &mut TeamsSlot, tx: &mut Tx) -> bool {
         let chat = match event {
             Event::Connected => {
                 live.connected = true;
+                slot.controls.refresh_pins();
                 None
             }
             Event::Disconnected => {
@@ -79,6 +80,21 @@ pub(super) fn poll(slot: &mut TeamsSlot, tx: &mut Tx) -> bool {
             Event::Refresh(Some(id)) if id == teams_core::client::saved::STREAM => {
                 slot.saved.refresh_due = None;
                 continue;
+            }
+            Event::Settings => {
+                slot.lanes.settings.force();
+                continue;
+            }
+            Event::Thread(chat) => {
+                slot.lanes.settings.force();
+                if chat.is_none() || chat == slot.selected_chat { slot.controls.refresh_pins(); }
+                chat
+            }
+            Event::Incoming { chat, id } => {
+                if !id.is_empty() && slot.selected_chat.as_ref() != Some(&chat) {
+                    slot.controls.incoming.push((chat.clone(), id));
+                }
+                Some(chat)
             }
             Event::Refresh(chat) => chat,
         };

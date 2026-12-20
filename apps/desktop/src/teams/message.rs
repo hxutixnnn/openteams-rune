@@ -11,7 +11,8 @@ use super::{BODY, BODY_MED, CAPTION, TEAMS};
 use super::images::{avatar, person_photo_key};
 use super::content::{jumbo_row, quick_reactions, reaction_strip};
 use super::lanes::{deliver_outbox, push_transcript};
-use super::sidebar::{is_compact_density, is_message_pinned, mark_read, unread_count};
+use super::sidebar::{is_compact_density, mark_read, unread_count};
+use super::controls::is_message_pinned;
 use super::composer::active_session_id;
 
 fn date_divider_label(ms: i64, now_ms: i64) -> String {
@@ -166,18 +167,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
         }
         "pin" => {
             let next_pinned = !is_message_pinned(s, meta);
-            let (session, chat_id) = {
-                let slot = s.kernel.slots.get_mut(&TEAMS);
-                slot.pinned_overrides.insert(mid_owned.clone(), next_pinned);
-                slot.reaction_version = slot.reaction_version.wrapping_add(1);
-                (slot.session.clone(), slot.chat_by_session.get(&sid).cloned())
-            };
-            if let (Some(session), Some(chat_id)) = (session, chat_id) {
-                let m = mid_owned;
-                std::thread::spawn(move || {
-                    let _ = teams_core::client::set_pinned(&session, &chat_id, &m, next_pinned);
-                });
-            }
+            super::controls::set_pin(s, &sid, mid_owned, next_pinned);
             tx.instant();
         }
         "copy" => {

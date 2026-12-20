@@ -120,6 +120,9 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         slot.uploads.clear();
         slot.realtime = Default::default();
+        slot.controls = Default::default();
+        slot.lanes.settings.finish();
+        slot.unread_version = slot.unread_version.wrapping_add(1);
         super::search::reset(slot);
         slot.realtime.connect(&sess);
         slot.session = Some(sess.clone());
@@ -265,6 +268,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
                 if key == "messages" {
                     reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]
                         || prev["activity"] != value["activity"]
+                        || prev["pinned"] != value["pinned"] || prev["pinActor"] != value["pinActor"]
                         || prev["forwarded"] != value["forwarded"]
                         || prev["sourceHtml"] != value["sourceHtml"]
                         || prev["previewCard"] != value["previewCard"]
@@ -323,7 +327,8 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let draft_changed = sync_draft(s);
     let preview_changed = super::previews::poll(s, _tx);
     let live_changed = super::realtime::poll(s.kernel.slots.get_mut(&TEAMS), _tx);
-    let changed = poll_chat(s) || live_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
+    let controls_changed = super::controls::poll(s, _tx);
+    let changed = poll_chat(s) || live_changed || controls_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
         || search_changed || saved_changed || status_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
@@ -342,6 +347,7 @@ fn poll_chat(s: &mut App) -> bool {
         if switched {
             slot.search.leave_chat(active.as_deref());
             slot.selected_chat = active.clone();
+            slot.controls.refresh_pins();
             slot.generation += 1;
             slot.history = None;
             slot.lanes.messages.force();
@@ -372,7 +378,6 @@ fn poll_chat(s: &mut App) -> bool {
                     LaneKind::Sidebar => slot.lanes.sidebar.finish(),
                     LaneKind::Messages => slot.lanes.messages.finish(),
                     LaneKind::Reactions => slot.lanes.reactions.finish(),
-                    LaneKind::Settings => slot.lanes.settings.finish(),
                 }
             }
             if u.session.is_some() || u.renew_failed { slot.renewing = false; }
@@ -454,7 +459,7 @@ fn poll_chat(s: &mut App) -> bool {
         rune::marks::mark("teams.history.cached");
     }
     let changed = cached.is_some_and(|json| merge_chat(s, &json, active.as_deref(), false)) | drive_auth(s);
-    let (session, cache, selected, tx, sidebar_due, messages_due, reactions_due, settings_due) = {
+    let (session, cache, selected, tx, sidebar_due, messages_due, reactions_due) = {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         let route_chat = match &*s.route {
             crate::Route::Session { id, .. } => slot.chat_by_session.get(id.as_str()).cloned(),
@@ -465,7 +470,6 @@ fn poll_chat(s: &mut App) -> bool {
         let sidebar_due = live && slot.lanes.sidebar.due(polling);
         let messages_due = live && route_chat.is_some() && slot.lanes.messages.due(polling) && !slot.lanes.reactions.is_running();
         let reactions_due = live && route_chat.is_some() && slot.lanes.reactions.due(polling) && !slot.lanes.messages.is_running() && !messages_due;
-        let settings_due = live && slot.lanes.settings.due(true);
         if sidebar_due {
             slot.lanes.sidebar.start();
         }
@@ -475,9 +479,6 @@ fn poll_chat(s: &mut App) -> bool {
         if reactions_due {
             slot.lanes.reactions.start();
         }
-        if settings_due {
-            slot.lanes.settings.start();
-        }
         (
             slot.session.clone(),
             slot.cache.clone(),
@@ -486,7 +487,6 @@ fn poll_chat(s: &mut App) -> bool {
             sidebar_due,
             messages_due,
             reactions_due,
-            settings_due,
         )
     };
     if sidebar_due
@@ -577,44 +577,6 @@ fn poll_chat(s: &mut App) -> bool {
                 TeamsUpdate { lane: Some(LaneKind::Reactions), target: Some(chat_id.clone()), json, ..Default::default() }
             } else {
                 TeamsUpdate { lane: Some(LaneKind::Reactions), ..Default::default() }
-            };
-            let _ = tx.send(update);
-        });
-    }
-    if settings_due
-        && let (Some(session), Some(cache), Some(tx)) = (session, cache, tx)
-    {
-        std::thread::spawn(move || {
-            let update = match teams_core::lanes::chat_settings(&session) {
-                Ok(settings) => {
-                    let mut chats = cache.load_chats();
-                    let mut touched = false;
-                    for chat in chats.iter_mut() {
-                        let muted = settings.muted.contains(&chat.id);
-                        let pinned = settings.pinned.contains(&chat.id);
-                        if !settings.muted.is_empty() && chat.muted != muted {
-                            chat.muted = muted;
-                            touched = true;
-                        }
-                        if !settings.pinned.is_empty() && chat.pinned != pinned {
-                            chat.pinned = pinned;
-                            touched = true;
-                        }
-                    }
-                    if touched {
-                        let _ = cache.save_chats(&chats);
-                        let folders = cache.load_folders();
-                        let (json, _) = fixture_json(&chats, &folders, &HashMap::new(), &session.display_name, &session.account_id);
-                        TeamsUpdate { lane: Some(LaneKind::Settings), catalog: true, json, ..Default::default() }
-                    } else {
-                        TeamsUpdate { lane: Some(LaneKind::Settings), ..Default::default() }
-                    }
-                }
-                Err(e) => TeamsUpdate {
-                    lane: Some(LaneKind::Settings),
-                    renew_failed: e.contains("401") || e.contains("403"),
-                    ..Default::default()
-                },
             };
             let _ = tx.send(update);
         });

@@ -1,6 +1,7 @@
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::client::HttpTeamsRead;
 use crate::domain::{Reaction, Session};
@@ -15,7 +16,6 @@ const CONVERSATION_PAGE_SIZE: usize = 200;
 const CONVERSATION_PAGES_MAX: usize = 100;
 const FOLDER_QUERY: &str = "supportsAdditionalSystemGeneratedFolders=true&supportsSliceItems=true";
 const MESSAGING_BASE_PREFIX: &str = "https://teams.cloud.microsoft/api/chatsvc";
-const PIN_NO_OP_CODES: [&str; 2] = ["ConversationAlreadyLinkedWithFolder", "ItemNotFound"];
 const BODY_LIMIT: u64 = 4_000_000;
 
 #[derive(Clone, Copy, Debug)]
@@ -70,7 +70,7 @@ impl Default for Lanes {
             sidebar: Lane::new(SIDEBAR_INTERVAL_SECS),
             messages: Lane::new(MESSAGES_INTERVAL_SECS),
             reactions: Lane::new(MESSAGES_INTERVAL_SECS),
-            settings: Lane::new(u64::MAX),
+            settings: Lane::new(SIDEBAR_INTERVAL_SECS),
         }
     }
 }
@@ -82,16 +82,17 @@ pub struct ReactionUpdate {
     pub properties: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatSetting {
-    Muted,
-    Pinned,
+    Mute(bool),
+    Pin(bool),
+    Move { neighbor: String, up: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChatSettings {
-    pub muted: Vec<String>,
-    pub pinned: Vec<String>,
+    pub muted: Option<Vec<String>>,
+    pub pinned: Option<Vec<String>>,
 }
 
 pub fn reaction_window(
@@ -124,38 +125,30 @@ pub fn reaction_window(
     Ok(reaction_updates(&body))
 }
 
-pub fn chat_settings(session: &Session) -> Result<ChatSettings, String> {
-    if let Some(path) = synthetic_path() {
+pub fn chat_settings(session: &Session, dir: Option<&Path>) -> ChatSettings {
+    if let Some(dir) = dir {
+        let Some(path) = synthetic_path() else { return ChatSettings::default() };
         let line = serde_json::json!({"type": "chat_settings"});
         record(&path, &line);
-        return Ok(ChatSettings::default());
+        if !dir.join("favorites.json").exists() && !dir.join("alerts-0.json").exists() {
+            return ChatSettings::default();
+        }
     }
-    Ok(ChatSettings {
-        muted: muted_chats(session)?,
-        pinned: pinned_chats(session)?,
-    })
+    ChatSettings {
+        pinned: read_favorites(session, dir, "favorites").ok().map(|(_, ids)| ids),
+        muted: muted_chats(session, dir).ok(),
+    }
 }
 
 pub fn set_chat_setting(
     session: &Session,
     chat_id: &str,
-    setting: ChatSetting,
-    value: bool,
-) -> Result<(), String> {
-    if let Some(path) = synthetic_path() {
-        let kind = match (setting, value) {
-            (ChatSetting::Muted, true) => "mute_chat",
-            (ChatSetting::Muted, false) => "unmute_chat",
-            (ChatSetting::Pinned, true) => "pin_chat",
-            (ChatSetting::Pinned, false) => "unpin_chat",
-        };
-        let line = serde_json::json!({"type": kind, "chat": chat_id});
-        record(&path, &line);
-        return Ok(());
-    }
+    setting: &ChatSetting,
+    dir: Option<&Path>,
+) -> Result<Option<Vec<String>>, String> {
     match setting {
-        ChatSetting::Muted => set_muted(session, chat_id, value),
-        ChatSetting::Pinned => set_pinned(session, chat_id, value),
+        ChatSetting::Mute(muted) => set_muted(session, chat_id, *muted, dir).map(|()| None),
+        _ => update_favorites(session, chat_id, setting, dir).map(Some),
     }
 }
 
@@ -238,50 +231,55 @@ fn id_text(value: Option<&Value>) -> Option<String> {
     }
 }
 
-fn muted_chats(session: &Session) -> Result<Vec<String>, String> {
+fn muted_chats(session: &Session, dir: Option<&Path>) -> Result<Vec<String>, String> {
     let base = messaging_base(session)?;
     let token = messaging_token(session)?;
     let mut url = format!(
-        "{base}/v1/users/ME/conversations?view=msnp24Equivalent&pageSize={CONVERSATION_PAGE_SIZE}"
+        "{base}/v1/users/ME/conversations?view=msnp24Equivalent&pageSize={CONVERSATION_PAGE_SIZE}&startTime=1&targetType=All"
     );
     let mut muted: Vec<String> = Vec::new();
-    for _ in 0..CONVERSATION_PAGES_MAX {
-        let (status, body) = request(&url, token, "GET", None)?;
+    for page in 0..CONVERSATION_PAGES_MAX {
+        let (status, body) = control_request(&url, token, "GET", None, dir, &format!("alerts-{page}"), "")?;
         ok(status)?;
-        let Some(conversations) = body.get("conversations").and_then(Value::as_array) else {
-            break;
-        };
+        let conversations = body["conversations"].as_array().ok_or("Invalid conversations response")?;
         if conversations.is_empty() {
-            break;
+            return Ok(muted);
         }
         for conversation in conversations {
             if conversation
                 .pointer("/properties/alerts")
                 .and_then(Value::as_str)
-                == Some("false")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("false"))
                 && let Some(id) = id_text(conversation.get("id"))
             {
                 muted.push(id);
             }
         }
-        let Some(next) = next_page(&body, &base) else {
-            break;
-        };
-        if next == url {
-            break;
-        }
+        let Some(link) = body.pointer("/_metadata/backwardLink").and_then(Value::as_str).filter(|s| !s.is_empty())
+            else { return Ok(muted) };
+        let next = next_page(link, &base).ok_or("Invalid conversation page")?;
+        if next == url { return Err("Repeated conversation page".into()); }
         url = next;
     }
-    Ok(muted)
+    Err("Too many conversation pages".into())
 }
 
-fn pinned_chats(session: &Session) -> Result<Vec<String>, String> {
-    let (status, body) = request(&folders_url(session)?, csa_token(session)?, "GET", None)?;
+fn read_favorites(session: &Session, dir: Option<&Path>, file: &str) -> Result<(Value, Vec<String>), String> {
+    let (status, body) = control_request(&folders_url(session)?, csa_token(session)?, "GET", None, dir, file, "")?;
     ok(status)?;
-    Ok(pinned_chat_ids(&body))
+    let folders = body["conversationFolders"].as_array().ok_or("Invalid folder response")?;
+    let mut ids = Vec::new();
+    if let Some(folder) = folders.iter().find(|f| f["folderType"] == "Favorites" && f["isDeleted"] != true) {
+        for item in folder["conversationFolderItems"].as_array().ok_or("Invalid Favorites")? {
+            let id = item["conversationId"].as_str().filter(|s| !s.is_empty()).ok_or("Missing folder item")?;
+            if ids.iter().any(|value| value == id) { return Err("Duplicate folder item".into()); }
+            ids.push(id.to_owned());
+        }
+    }
+    Ok((body, ids))
 }
 
-fn set_muted(session: &Session, chat_id: &str, muted: bool) -> Result<(), String> {
+fn set_muted(session: &Session, chat_id: &str, muted: bool, dir: Option<&Path>) -> Result<(), String> {
     let url = format!(
         "{}/v1/users/ME/conversations/{}/properties?name=alerts",
         messaging_base(session)?,
@@ -289,34 +287,62 @@ fn set_muted(session: &Session, chat_id: &str, muted: bool) -> Result<(), String
     );
     let alerts = if muted { "false" } else { "true" };
     let body = serde_json::json!({"alerts": alerts});
-    let (status, _) = request(&url, messaging_token(session)?, "PUT", Some(&body))?;
+    let op = if muted { "mute_chat" } else { "unmute_chat" };
+    let (status, _) = control_request(&url, messaging_token(session)?, "PUT", Some(&body), dir, op, chat_id)?;
     ok(status)
 }
 
-fn set_pinned(session: &Session, chat_id: &str, pinned: bool) -> Result<(), String> {
+fn update_favorites(session: &Session, chat_id: &str, change: &ChatSetting, dir: Option<&Path>) -> Result<Vec<String>, String> {
     let url = folders_url(session)?;
     let token = csa_token(session)?;
-    for _ in 0..2 {
-        let (status, state) = request(&url, token, "GET", None)?;
-        ok(status)?;
+    let op = match change {
+        ChatSetting::Pin(true) => "pin_chat",
+        ChatSetting::Pin(false) => "unpin_chat",
+        ChatSetting::Move { .. } => "reorder_chat",
+        ChatSetting::Mute(_) => unreachable!(),
+    };
+    for attempt in 0..2 {
+        let file = if attempt == 0 { format!("before-{op}") } else { "favorites-retry".to_string() };
+        let (state, mut ids) = read_favorites(session, dir, &file)?;
         let folder_id = favorites_folder(&state)
             .and_then(|folder| folder.get("id"))
             .and_then(Value::as_str)
             .ok_or_else(|| "no favorites folder".to_string())?;
         let version = hierarchy_version(&state)
             .ok_or_else(|| "folder hierarchy version missing".to_string())?;
-        let action = if pinned { "AddItem" } else { "RemoveItem" };
-        let body = serde_json::json!({
+        let position = ids.iter().position(|id| id == chat_id);
+        let action = match change {
+            ChatSetting::Pin(pin) if *pin == position.is_some() => return Ok(ids),
+            ChatSetting::Pin(true) => {
+                ids.insert(0, chat_id.to_string());
+                json!({"action":"AddItem", "folderId":folder_id, "itemId":chat_id, "itemIndex":0})
+            }
+            ChatSetting::Pin(false) => {
+                ids.retain(|id| id != chat_id);
+                json!({"action":"RemoveItem", "folderId":folder_id, "itemId":chat_id})
+            }
+            ChatSetting::Move { neighbor, up } => {
+                let index = position.ok_or("Chat is no longer pinned")?;
+                ids.remove(index);
+                let other = ids.iter().position(|id| id == neighbor).ok_or("Pinned order changed")?;
+                ids.insert(other + usize::from(!*up), chat_id.to_owned());
+                json!({"action":"ReorderItems", "folderId":folder_id, "newItemsOrder":ids})
+            }
+            ChatSetting::Mute(_) => unreachable!(),
+        };
+        let body = json!({
             "folderHierarchyVersion": version,
             "supportsAdditionalSystemGeneratedFolders": true,
             "supportsSliceItems": true,
-            "actions": [{"action": action, "folderId": folder_id, "itemId": chat_id}]
+            "actions": [action]
         });
-        let (status, answer) = request(&url, token, "POST", Some(&body))?;
-        if (200..300).contains(&status) || (status == 400 && no_op(&answer)) {
-            return Ok(());
+        let (status, answer) = control_request(&url, token, "POST", Some(&body), dir, op, chat_id)?;
+        if (200..300).contains(&status) {
+            return Ok(ids);
         }
-        if status != 412 {
+        let code = answer.pointer("/error/errorCode").or_else(|| answer.pointer("/error/code")).and_then(Value::as_str);
+        if status != 412 && !(status == 400 && matches!((change, code),
+            (ChatSetting::Pin(true), Some("ConversationAlreadyLinkedWithFolder")) | (ChatSetting::Pin(false), Some("ItemNotFound")))) {
             return Err(format!("Teams HTTP {status}"));
         }
     }
@@ -333,28 +359,6 @@ fn favorites_folder(body: &Value) -> Option<&Value> {
         })
 }
 
-fn pinned_chat_ids(body: &Value) -> Vec<String> {
-    favorites_folder(body)
-        .and_then(|folder| folder.get("conversationFolderItems"))
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter(|item| {
-                    item.get("itemType")
-                        .and_then(Value::as_str)
-                        .is_none_or(|kind| kind == "Conversation")
-                })
-                .filter_map(|item| {
-                    item.get("conversationId")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 fn hierarchy_version(body: &Value) -> Option<i64> {
     match body.get("folderHierarchyVersion")? {
         Value::Number(number) => number.as_i64().or_else(|| {
@@ -368,30 +372,12 @@ fn hierarchy_version(body: &Value) -> Option<i64> {
     }
 }
 
-fn no_op(body: &Value) -> bool {
-    body.pointer("/error/errorCode")
-        .or_else(|| body.pointer("/error/code"))
-        .and_then(Value::as_str)
-        .is_some_and(|code| PIN_NO_OP_CODES.contains(&code))
-}
-
-fn next_page(body: &Value, base: &str) -> Option<String> {
-    let link = body
-        .pointer("/_metadata/backwardLink")
-        .and_then(Value::as_str)
-        .filter(|link| !link.is_empty())?;
-    if link.starts_with(base) {
-        return Some(link.to_string());
-    }
-    let host = link
-        .strip_prefix("https://")?
-        .split(['/', '?', ':'])
-        .next()?;
-    if host.is_empty() || host.contains('@') {
-        return None;
-    }
-    (host == "teams.cloud.microsoft" || host.ends_with(".teams.microsoft.com"))
-        .then(|| link.to_string())
+fn next_page(link: &str, base: &str) -> Option<String> {
+    let page = url::Url::parse(link).ok()?;
+    let host = page.host_str()?;
+    (page.scheme() == "https" && page.port().is_none() && page.username().is_empty() && page.password().is_none()
+        && (link.starts_with(&format!("{base}/")) || host.ends_with(".teams.microsoft.com"))
+        && page.path().ends_with("/v1/users/ME/conversations")).then(|| link.to_owned())
 }
 
 fn folders_url(session: &Session) -> Result<String, String> {
@@ -462,10 +448,31 @@ fn record(path: &std::ffi::OsString, line: &Value) {
     crate::client::write_synthetic_outbound(path, line);
 }
 
-fn authorized<T>(request: ureq::RequestBuilder<T>, token: &str) -> ureq::RequestBuilder<T> {
-    request
-        .header("Authorization", format!("Bearer {token}"))
-        .header("Accept", "application/json")
+pub(crate) fn control_request(url: &str, token: &str, method: &str, body: Option<&Value>, dir: Option<&Path>,
+    op: &str, chat: &str) -> Result<(u16, Value), String> {
+    if let Some(dir) = dir {
+        let mut line = json!({"type":op,"method":method,"url":url,"chat":chat,
+            "headers":headers(url, body).into_iter().collect::<std::collections::BTreeMap<_, _>>()});
+        if let Some(value) = body { line["body"] = value.clone(); }
+        let response = crate::client::synthetic_response(dir, &format!("{op}.json"), line)?;
+        let status = response["status"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or("Missing status")?;
+        return Ok((status, response["body"].clone()));
+    }
+    request(url, token, method, body)
+}
+
+fn headers(url: &str, body: Option<&Value>) -> Vec<(&'static str, &'static str)> {
+    let mut headers = vec![("Accept", "application/json")];
+    if !url.contains("/api/csa/") {
+        headers.extend([("X-MS-Migration", "True"), ("X-Ms-Test-User", "False")]);
+    }
+    if body.is_some() { headers.push(("content-type", "application/json")); }
+    headers
+}
+
+fn authorized<T>(mut request: ureq::RequestBuilder<T>, token: &str, url: &str, body: Option<&Value>) -> ureq::RequestBuilder<T> {
+    for (name, value) in headers(url, body) { request = request.header(name, value); }
+    request.header("Authorization", format!("Bearer {token}"))
 }
 
 fn request(
@@ -477,12 +484,14 @@ fn request(
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(15)))
             .build(),
     );
     let sent = match (method, body) {
-        ("PUT", Some(body)) => authorized(agent.put(url), token).send_json(body),
-        ("POST", Some(body)) => authorized(agent.post(url), token).send_json(body),
-        _ => authorized(agent.get(url), token).call(),
+        ("PUT", Some(value)) => authorized(agent.put(url), token, url, body).send_json(value),
+        ("POST", Some(value)) => authorized(agent.post(url), token, url, body).send_json(value),
+        _ => authorized(agent.get(url), token, url, body).call(),
     };
     let mut response = sent.map_err(|e| match e {
         ureq::Error::StatusCode(code) => format!("Teams HTTP {code}"),

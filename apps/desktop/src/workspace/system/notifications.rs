@@ -106,6 +106,7 @@ impl NotificationsHost for App {
     }
 
     fn is_session_silenced(&self, session_id: &str) -> bool {
+        if crate::teams::enabled() && crate::teams::is_chat_muted(self, session_id) { return true; }
         let server = crate::servers::runtime::active(self);
         crate::servers::registry::is_hidden(self, server)
             || crate::session_menu::preferences::silenced(self, server, session_id)

@@ -7,6 +7,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
+from teams_pin_fixtures import ALERTS, ALPHA, BASE, BETA, FOLDERS, acknowledged, alerts, calls, favorites, push, result, sid, store
+
 BIN = os.environ.get("OPENTEAMS_RUNE_BIN", "target/debug/opencode-desktop")
 OUT = pathlib.Path(os.environ.get("CHAT_CONTROLS_PROOF_OUT", "target/chat-controls-proof"))
 ACCOUNT = "00000000-0000-0000-0000-0000000000a1"
@@ -16,6 +19,12 @@ TENANT = "00000000-0000-0000-0000-0000000000b1"
 def seed(dir_path, cache_path):
     dir_path.mkdir(parents=True, exist_ok=True)
     (dir_path / "messages").mkdir(exist_ok=True)
+    favorites(dir_path, [])
+    favorites(dir_path, [], "before-pin_chat")
+    favorites(dir_path, [ALPHA], "before-unpin_chat")
+    alerts(dir_path, [])
+    for op in ("pin_chat", "unpin_chat", "mute_chat", "unmute_chat", "reorder_chat"):
+        result(dir_path, op)
     chats = [
         {
             "id": "chat-ctrl-1",
@@ -154,6 +163,92 @@ def all_text(tree):
     return " ".join((e.get("text") or "") for e in tree.get("elements", []))
 
 
+def action(name, cid=None, order=None, version=13):
+    record = {"action": name, "folderId": "fav"}
+    if cid:
+        record["itemId"] = cid
+    if name == "AddItem":
+        record["itemIndex"] = 0
+    if order:
+        record["newItemsOrder"] = order
+    return {"folderHierarchyVersion": version, "supportsAdditionalSystemGeneratedFolders": True,
+            "supportsSliceItems": True, "actions": [record]}
+
+
+def extra(case):
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        syn, cache = root / "syn", root / "cache"
+        cache.mkdir()
+        seed(syn, cache)
+        wire = OUT / (case + ".jsonl")
+        wire.write_text("")
+        order = [BETA, "hidden", ALPHA]
+        muted = case in ("account", "live-clear", "quiet", "move-up", "move-down")
+        pinned = case in ("account", "live-clear", "move-up", "move-down")
+        favorites(syn, order if pinned else [])
+        alerts(syn, [BETA] if muted else [])
+        chats = json.loads((syn / "chats.json").read_text())
+        chats[1].update(unread=True, unread_count=9)
+        store(syn / "chats.json", chats)
+        actions = []
+        if case in ("move-up", "move-down", "list-mute", "list-pin"):
+            favorites(syn, order, "before-reorder_chat")
+            target = ALPHA if case == "move-up" else BETA
+            item = {"list-mute": "mute-chat", "list-pin": "pin"}.get(case, case)
+            actions = [{"t": 1.0, "type": "click", "key": "ib-" + sid(target), "button": "secondary", "wait_s": 10},
+                       {"t": 1.48, "type": "click", "key": "popup-item-" + item, "wait_s": 10}]
+        elif case in ("pin-error", "mute-error"):
+            op = case.split("-")[0]
+            result(syn, op + "_chat", status=403)
+            actions = [{"t": 1.0, "type": "tap", "key": f"teams-toggle-{op}-chat", "wait_s": 9}]
+        elif case in ("quiet", "audible"):
+            event = {"resourceType": "NewMessage", "resource": {"conversationid": BETA, "id": "m3",
+                     "messagetype": "RichText/Html", "from": "8:orgid:alex-2", "content": "New message"}}
+            worker = push(syn, wire, "messaging", event, lambda: None)
+        elif case.startswith("live"):
+            def update():
+                favorites(syn, [] if case == "live-clear" else order)
+                alerts(syn, [BETA] if case == "live-mute" else [])
+
+            if case == "live-mute":
+                worker = push(syn, wire, "messaging", {"resourceType": "ConversationUpdate", "resource": {"id": BETA}}, update)
+            else:
+                worker = push(syn, wire, "tpsUpdate", {"eventType": "ConversationFolderScenario", "version": 45}, update)
+        actions.append({"t": 2.7 if case.startswith("live") or case in ("quiet", "audible") else 2.2,
+                        "type": "mark", "name": case})
+        tree = run_case(case, actions, syn, cache, wire)
+        keys, text = keys_of(tree), all_text(tree)
+        assert calls(wire, "favorites")[0]["url"] == FOLDERS and calls(wire, "alerts-0")[0]["url"] == ALERTS
+        if case.startswith("live") or case in ("quiet", "audible"):
+            worker.join()
+            acknowledged(wire)
+        if case.startswith("live"):
+            assert len(calls(wire, "favorites")) >= 2 and len(calls(wire, "alerts-0")) >= 2
+        if case in ("quiet", "audible"):
+            assert calls(wire, "notification") == ([] if muted else [{"type": "notification", "chat": BETA, "messageId": "m3"}])
+        muted = case in ("account", "move-up", "move-down", "list-mute", "quiet", "live-mute")
+        assert ("teams-muted-badge-" + sid(BETA) in keys) == muted, (case, text)
+        assert ("teams-unread-badge-" + sid(BETA) in keys) != muted, (case, text)
+        pinned = case in ("account", "move-up", "move-down", "list-pin", "live-add", "live-mute")
+        assert ("inbox-teams-pinned-header" in keys) == pinned, keys
+        if pinned:
+            y = {el["key"]: el["rect"][1] for el in tree["elements"] if (el.get("key") or "").startswith("ib-")}
+            assert (y["ib-" + sid(BETA)] < y["ib-" + sid(ALPHA)]) == (not case.startswith("move-")), y
+        if case.startswith("move-"):
+            call, = calls(wire, "reorder_chat")
+            expected = [ALPHA, BETA, "hidden"] if case == "move-up" else ["hidden", ALPHA, BETA]
+            assert call["method"] == "POST" and call["url"] == FOLDERS
+            assert call["body"] == action("ReorderItems", order=expected), call
+        if case == "list-pin":
+            assert calls(wire, "pin_chat")[0]["body"] == action("AddItem", BETA)
+        if case == "list-mute":
+            assert calls(wire, "mute_chat")[0]["url"].endswith("/" + BETA + "/properties?name=alerts")
+        if case.endswith("error"):
+            assert "Teams did not confirm the chat change." in text and "teams-header-muted" not in keys
+        print(f"PASS {case}: chat controls", flush=True)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
@@ -231,10 +326,22 @@ def main():
         types = [r.get("type") for r in lines]
         for expected in ("pin_chat", "unpin_chat", "mute_chat", "unmute_chat"):
             assert expected in types, f"Expected {expected} in outbound JSONL: {lines}"
+        for event in lines:
+            kind = event["type"]
+            if kind in ("pin_chat", "unpin_chat"):
+                assert event["url"] == FOLDERS and event["method"] == "POST"
+                assert event["body"] == action("AddItem" if kind == "pin_chat" else "RemoveItem", ALPHA), event
+            if kind in ("mute_chat", "unmute_chat"):
+                assert event["url"] == BASE + f"users/ME/conversations/{ALPHA}/properties?name=alerts"
+                assert event["method"] == "PUT" and event["headers"]["X-MS-Migration"] == "True"
+                assert event["body"] == {"alerts": "false" if kind == "mute_chat" else "true"}
         (OUT / "outbound.json").write_text(json.dumps(lines, indent=2))
         print("PASS outbound JSONL records pin_chat, unpin_chat, mute_chat, and unmute_chat events")
 
-    print("ALL CHAT CONTROLS E2E CHECKS PASSED (3/3)")
+    for case in ("account", "move-up", "move-down", "list-pin", "list-mute", "live-clear", "live-add",
+                 "live-mute", "quiet", "audible", "pin-error", "mute-error"):
+        extra(case)
+    print("ALL CHAT CONTROLS E2E CHECKS PASSED (15/15)")
 
 
 if __name__ == "__main__":
