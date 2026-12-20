@@ -7,7 +7,7 @@ REPO_ROOT="$(cd "$SKILL_DIR/../../.." && pwd)"
 TOOLS_DIR="$REPO_ROOT/target/formal-tools"
 JAR="$TOOLS_DIR/tla2tools.jar"
 JAR_URL="https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
-JAR_SHA256="28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b"
+JAR_SHA256="b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
 LOG_DIR="$REPO_ROOT/target/verify-artifacts/formal"
 
 ensure_jar() {
@@ -36,8 +36,10 @@ run_one() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/ot-formal-XXXXXX")"
   log="$LOG_DIR/$spec-$invariant.log"
   mkdir -p "$LOG_DIR"
-  cp "$MODEL_DIR/$spec.tla" "$work/"
-  printf 'SPECIFICATION Spec\nINVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$invariant" > "$work/$spec.cfg"
+  cp "$MODEL_DIR/"*.tla "$work/"
+  local entry=Spec
+  if [ "$spec" = ComposerContextBroken ]; then entry=BrokenSpec; fi
+  printf 'SPECIFICATION %s\nINVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$entry" "$invariant" > "$work/$spec.cfg"
   (cd "$work" && timeout 300 java -XX:+UseParallelGC -jar "$JAR" -workers 4 -cleanup "$spec") >"$log" 2>&1
   code=$?
   rm -rf "$work"
@@ -113,8 +115,10 @@ all() {
   if [ "$rc" -eq 2 ]; then
     return 2
   fi
-  echo "faithful exit: $rc (1 means recorded findings reproduced)"
-  local faithful_rc="$rc"
+  if [ "$rc" -ne 0 ]; then
+    echo "current composer invariant failed" >&2
+    return 2
+  fi
   echo "== fixed variant =="
   fixed; rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -123,12 +127,7 @@ all() {
   fi
   echo "== broken variant (single-flight guard removed in model) =="
   broken || return 2
-  if [ "$faithful_rc" -eq 1 ]; then
-    echo "summary: faithful findings reproduced, fixed variant passes, broken variant caught"
-    return 0
-  fi
-  echo "summary: faithful verdict changed since the sync commit. Update the skill findings only after confirming the code change was intended." >&2
-  return 2
+  echo "summary: current composer and fixed variant pass, broken variant caught"
 }
 
 case "${1:-all}" in

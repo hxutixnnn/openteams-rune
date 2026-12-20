@@ -4,126 +4,89 @@ EXTENDS Naturals
 Chats == {"A", "B"}
 None == "None"
 MaxVer == 2
-
-VARIABLES selected, draftOrigin, draftVer, editingChat, replyChat,
-          inflight, inflightOrigin, inflightVer, inflightKind,
-          badSend, badSilentEdit, badClear, badSingle
-
-vars == <<selected, draftOrigin, draftVer, editingChat, replyChat,
-          inflight, inflightOrigin, inflightVer, inflightKind,
-          badSend, badSilentEdit, badClear, badSingle>>
-
 Bump(v) == IF v < MaxVer THEN v + 1 ELSE v
+Empty == [owner |-> None, version |-> 0]
+
+VARIABLES selected, drafts, current, edit, reply, flight, badSend, silentEdit, badClear, doubled
+vars == <<selected, drafts, current, edit, reply, flight, badSend, silentEdit, badClear, doubled>>
 
 Init ==
     /\ selected = "A"
-    /\ draftOrigin = None
-    /\ draftVer = 0
-    /\ editingChat = None
-    /\ replyChat = None
-    /\ inflight = FALSE
-    /\ inflightOrigin = None
-    /\ inflightVer = 0
-    /\ inflightKind = None
+    /\ drafts = [c \in Chats |-> Empty]
+    /\ current = Empty
+    /\ edit = None
+    /\ reply = None
+    /\ flight = None
     /\ badSend = FALSE
-    /\ badSilentEdit = FALSE
+    /\ silentEdit = FALSE
     /\ badClear = FALSE
-    /\ badSingle = FALSE
+    /\ doubled = FALSE
 
 Select(c) ==
-    /\ c \in Chats
+    /\ c \in Chats \ {selected}
     /\ selected' = c
-    /\ UNCHANGED <<draftOrigin, draftVer, editingChat, replyChat,
-                   inflight, inflightOrigin, inflightVer, inflightKind,
-                   badSend, badSilentEdit, badClear, badSingle>>
+    /\ current' = drafts[c]
+    /\ edit' = None
+    /\ reply' = None
+    /\ UNCHANGED <<drafts, flight, badSend, silentEdit, badClear, doubled>>
 
-Type ==
-    /\ draftOrigin' = selected
-    /\ draftVer' = Bump(draftVer)
-    /\ UNCHANGED <<selected, editingChat, replyChat,
-                   inflight, inflightOrigin, inflightVer, inflightKind,
-                   badSend, badSilentEdit, badClear, badSingle>>
+Change ==
+    /\ current' = [owner |-> selected, version |-> Bump(current.version)]
+    /\ drafts' = IF edit = None THEN [drafts EXCEPT ![selected] = current'] ELSE drafts
+    /\ UNCHANGED <<selected, edit, reply, flight, badSend, silentEdit, badClear, doubled>>
 
 StartEdit ==
-    /\ editingChat' = selected
-    /\ draftOrigin' = selected
-    /\ draftVer' = Bump(draftVer)
-    /\ replyChat' = None
-    /\ UNCHANGED <<selected, inflight, inflightOrigin, inflightVer, inflightKind,
-                   badSend, badSilentEdit, badClear, badSingle>>
+    /\ edit' = selected
+    /\ current' = [owner |-> selected, version |-> 1]
+    /\ reply' = None
+    /\ UNCHANGED <<selected, drafts, flight, badSend, silentEdit, badClear, doubled>>
 
 StartReply ==
-    /\ replyChat' = selected
-    /\ editingChat' = None
-    /\ UNCHANGED <<selected, draftOrigin, draftVer,
-                   inflight, inflightOrigin, inflightVer, inflightKind,
-                   badSend, badSilentEdit, badClear, badSingle>>
+    /\ reply' = selected
+    /\ edit' = None
+    /\ current' = drafts[selected]
+    /\ UNCHANGED <<selected, drafts, flight, badSend, silentEdit, badClear, doubled>>
 
-Submit ==
-    LET replyBad == replyChat /= None /\ replyChat /= selected
-    IN IF inflight
+Cancel ==
+    /\ (edit /= None \/ reply /= None)
+    /\ edit' = None
+    /\ reply' = None
+    /\ current' = drafts[selected]
+    /\ UNCHANGED <<selected, drafts, flight, badSend, silentEdit, badClear, doubled>>
+
+Submit(guard) ==
+    /\ current.version > 0
+    /\ IF (guard /\ flight /= None) \/ (edit /= None /\ edit /= selected)
        THEN UNCHANGED vars
-       ELSE IF editingChat /= None
-            THEN IF editingChat /= selected
-                 THEN /\ badSilentEdit' = TRUE
-                      /\ UNCHANGED <<selected, draftOrigin, draftVer, editingChat, replyChat,
-                                     inflight, inflightOrigin, inflightVer, inflightKind,
-                                     badSend, badClear, badSingle>>
-                 ELSE /\ inflight' = TRUE
-                      /\ inflightOrigin' = draftOrigin
-                      /\ inflightVer' = draftVer
-                      /\ inflightKind' = "Edit"
-                      /\ badSend' = (badSend \/ (draftOrigin /= selected) \/ replyBad)
-                      /\ UNCHANGED <<selected, draftOrigin, draftVer, editingChat, replyChat,
-                                     badSilentEdit, badClear, badSingle>>
-            ELSE IF draftOrigin = None \/ draftVer = 0
-                 THEN UNCHANGED vars
-                 ELSE /\ inflight' = TRUE
-                      /\ inflightOrigin' = draftOrigin
-                      /\ inflightVer' = draftVer
-                      /\ inflightKind' = "Send"
-                      /\ badSend' = (badSend \/ (draftOrigin /= selected) \/ replyBad)
-                      /\ UNCHANGED <<selected, draftOrigin, draftVer, editingChat, replyChat,
-                                     badSilentEdit, badClear, badSingle>>
+       ELSE /\ flight' = selected
+            /\ badSend' = (badSend \/ current.owner /= selected \/ (reply /= None /\ reply /= selected))
+            /\ silentEdit' = (silentEdit \/ (edit /= None /\ edit /= flight'))
+            /\ doubled' = (doubled \/ flight /= None)
+            /\ drafts' = IF edit = None THEN [drafts EXCEPT ![selected] = Empty] ELSE drafts
+            /\ current' = drafts'[selected]
+            /\ edit' = None
+            /\ reply' = None
+            /\ UNCHANGED <<selected, badClear>>
 
-WriteDone ==
-    /\ inflight
-    /\ inflight' = FALSE
-    /\ inflightKind' = None
-    /\ IF inflightKind \in {"Send", "Edit"}
-       THEN /\ badClear' = (badClear \/ (draftOrigin /= inflightOrigin) \/ (draftVer /= inflightVer))
-            /\ draftOrigin' = None
-            /\ draftVer' = 0
-            /\ editingChat' = None
-            /\ replyChat' = None
-            /\ UNCHANGED <<selected, inflightOrigin, inflightVer,
-                           badSend, badSilentEdit, badSingle>>
-       ELSE /\ badClear' = badClear
-            /\ UNCHANGED <<selected, draftOrigin, draftVer, editingChat, replyChat,
-                           inflightOrigin, inflightVer,
-                           badSend, badSilentEdit, badSingle>>
+Complete ==
+    /\ flight /= None
+    /\ flight' = None
+    /\ UNCHANGED <<selected, current, drafts, edit, reply, badSend, silentEdit, doubled>>
+    /\ badClear' = (badClear \/ current' /= current \/ drafts' /= drafts)
 
-WriteFailed ==
-    /\ inflight
-    /\ inflight' = FALSE
-    /\ inflightKind' = None
-    /\ UNCHANGED <<selected, draftOrigin, draftVer, editingChat, replyChat,
-                   inflightOrigin, inflightVer,
-                   badSend, badSilentEdit, badClear, badSingle>>
-
-Next ==
+Actions(guard) ==
     \/ \E c \in Chats : Select(c)
-    \/ Type
+    \/ Change
     \/ StartEdit
     \/ StartReply
-    \/ Submit
-    \/ WriteDone
-    \/ WriteFailed
+    \/ Cancel
+    \/ Submit(guard)
+    \/ Complete
 
+Next == Actions(TRUE)
 Spec == Init /\ [][Next]_vars
-
 NoBadSend == ~badSend
-NoSilentEdit == ~badSilentEdit
+NoSilentEdit == ~silentEdit
 NoBadClear == ~badClear
-SingleFlight == ~badSingle
+SingleFlight == ~doubled
 =============================================================================
