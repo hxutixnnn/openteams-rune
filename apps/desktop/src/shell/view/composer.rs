@@ -398,6 +398,11 @@ impl ComposerHost for App {
         self.suggest_edited();
     }
     fn composer_paste_attachment(&mut self, a: Attachment) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::enabled() {
+            crate::teams::uploads::attach(self, a);
+            return true;
+        }
         let is_image = a.mime.starts_with("image/");
         let should_mention = is_image && !self.composer_shell_mode();
         let existing_key = self
@@ -431,6 +436,10 @@ impl ComposerHost for App {
         true
     }
     fn composer_paste_files(&mut self, files: &[std::path::PathBuf]) -> bool {
+        if crate::teams::enabled() {
+            for path in files { self.attach_path(path); }
+            return !files.is_empty();
+        }
         let normal = !self.composer_shell_mode();
         for path in files {
             let before_inline = self.composer_ext.attach.files.len();
@@ -516,6 +525,8 @@ impl ComposerHost for App {
         self.cancel_upload(id);
     }
     fn composer_quote_chips(&self, p: &Pal) -> Vec<El> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::enabled() { return crate::teams::uploads::chips(self, p); }
         crate::quote_cards::chips(self, p).into_iter().chain(crate::add_selection::chips(self, p)).collect()
     }
     fn composer_secret_chips(&self, p: &Pal) -> Vec<El> {
@@ -525,7 +536,14 @@ impl ComposerHost for App {
         crate::session::composer::secrets::bar_view(self, p)
     }
     fn composer_has_extra_payload(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::enabled() { return crate::teams::uploads::has_uploads(self); }
         self.kernel.slots.get(&crate::quote::QUOTE).any()
+    }
+    fn composer_submission_blocked(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::enabled() { return crate::teams::uploads::blocked(self); }
+        false
     }
     /// Desktop's (`composer/model.ts:113-120`): a shell example, a follow-up while the session
     /// works or has prompts queued, else the question.

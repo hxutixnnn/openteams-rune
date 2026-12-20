@@ -508,6 +508,7 @@ pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
         arrival,
         reply: None,
         mentions: Vec::new(),
+        uploads: Vec::new(),
         state: teams_core::outbox::OutboxState::Sending,
         attempts: 0,
         last_error: None,
@@ -524,24 +525,27 @@ pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
 }
 
 pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
-    let reply = {
-        let slot = s.kernel.slots.get_mut(&TEAMS);
-        let reply = match &slot.reply_to {
-            Some((sid, _)) if sid == session_id => slot.reply_to.take().map(|(_, q)| q),
-            _ => None,
-        };
-        slot.typing_cleared.insert(session_id.to_string());
-        if slot.drafts.remove(session_id).is_some() {
-            slot.unread_version = slot.unread_version.wrapping_add(1);
-        }
-        reply
-    };
+    let slot = s.kernel.slots.get(&TEAMS);
+    let reply = slot.reply_to.as_ref().filter(|(sid, _)| sid == session_id).map(|(_, q)| q.clone());
+    let Some(uploads) = super::uploads::ready(s, session_id) else { return false };
     let mentions: Vec<teams_core::domain::Mention> = session_people(s, session_id)
         .into_iter()
         .filter(|(name, _)| text.contains(&format!("@{name}")))
         .map(|(name, mri)| teams_core::domain::Mention { name, mri })
         .collect();
-    queue_send(s, session_id, text, reply, mentions)
+    if !queue_send(s, session_id, text, reply, mentions, uploads) {
+        return false;
+    }
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    if slot.reply_to.as_ref().is_some_and(|(sid, _)| sid == session_id) {
+        slot.reply_to = None;
+    }
+    slot.uploads.remove(session_id);
+    slot.typing_cleared.insert(session_id.to_string());
+    if slot.drafts.remove(session_id).is_some() {
+        slot.unread_version = slot.unread_version.wrapping_add(1);
+    }
+    true
 }
 
 pub(super) fn queue_send(
@@ -550,6 +554,7 @@ pub(super) fn queue_send(
     text: &str,
     reply: Option<teams_core::client::ReplyQuote>,
     mentions: Vec<teams_core::domain::Mention>,
+    uploads: Vec<teams_core::client::Uploaded>,
 ) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
     let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (
@@ -567,6 +572,7 @@ pub(super) fn queue_send(
         arrival: teams_core::client::iso_now(),
         reply,
         mentions,
+        uploads,
         state: teams_core::outbox::OutboxState::Sending,
         attempts: 0,
         last_error: None,

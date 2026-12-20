@@ -218,6 +218,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
                     arrival: teams_core::client::iso_now(),
                     reply: None,
                     mentions: Vec::new(),
+                    uploads: Vec::new(),
                     state: teams_core::outbox::OutboxState::Sending,
                     attempts: 0,
                     last_error: None,

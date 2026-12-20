@@ -1,0 +1,204 @@
+use std::path::Path;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
+
+use opencode_kit::model::Attachment;
+use rune::{El, SurfaceFit, Tx, col, el, row, text};
+use session_view::composer::attachments;
+use teams_core::client::{self, Uploaded};
+
+use super::composer::{active_session_id, send_fixture};
+use super::lanes::synthetic_teams_dir;
+use super::{BODY_MED, CAPTION, TEAMS};
+use crate::App;
+use crate::palette::Pal;
+
+enum Event {
+    Progress(u8),
+    Finished(Result<Uploaded, String>),
+}
+
+enum State {
+    Running(Receiver<Event>, u8),
+    Ready(Uploaded),
+    Failed(String),
+}
+
+pub(super) struct Upload {
+    file: Attachment,
+    state: State,
+    attempt: usize,
+}
+
+fn current(s: &App) -> &[Upload] {
+    active_session_id(s).and_then(|id| s.kernel.slots.get(&TEAMS).uploads.get(id))
+        .map(Vec::as_slice).unwrap_or_default()
+}
+
+pub(crate) fn has_uploads(s: &App) -> bool {
+    !current(s).is_empty()
+}
+
+pub(crate) fn blocked(s: &App) -> bool {
+    current(s).iter().any(|upload| !matches!(upload.state, State::Ready(_)))
+}
+
+pub(super) fn ready(s: &App, sid: &str) -> Option<Vec<Uploaded>> {
+    s.kernel.slots.get(&TEAMS).uploads.get(sid).into_iter().flatten().map(|upload| {
+        match &upload.state {
+            State::Ready(attachment) => Some(attachment.clone()),
+            _ => None,
+        }
+    }).collect()
+}
+
+pub(crate) fn submit(s: &mut App, tx: &mut Tx) -> bool {
+    if !has_uploads(s) { return false; }
+    let Some(sid) = active_session_id(s).map(str::to_owned) else { return false };
+    let slot = s.kernel.slots.get(&TEAMS);
+    if slot.editing.as_ref().is_some_and(|(id, ..)| id == &sid) { return false; }
+    if blocked(s) || slot.active_draft_session.as_ref() != Some(&sid) { return true; }
+    let text = s.composer.text.clone();
+    if send_fixture(s, &sid, &text) {
+        s.composer.clear();
+        tx.follow_edge();
+        tx.focus("prompt", false);
+    } else {
+        crate::status_toast::fail(s, "Could not queue message", "Your attachments are still in the composer.");
+    }
+    true
+}
+
+pub(crate) fn button(p: &Pal) -> El {
+    session_view::composer::attach_button::<App>(p).key("teams-attach")
+        .label("Attach files").help("Browse my computer")
+}
+
+pub(crate) fn pick(s: &mut App, tx: &mut Tx) {
+    let Some(sid) = active_session_id(s).map(str::to_owned) else { return };
+    let options = rune::FileDialogOptions { title: "Browse my computer".into(), ..Default::default() };
+    tx.open_file(options, move |s: &mut App, result, tx| {
+        if active_session_id(s) != Some(&sid) { return; }
+        match result {
+            Ok(Some(path)) => {
+                attach_path(s, &path);
+                tx.focus("prompt", false);
+                tx.follow_edge();
+            }
+            Err(_) => crate::status_toast::fail(s, "Could not open file picker", ""),
+            Ok(None) => {}
+        }
+    });
+}
+
+pub(crate) fn attach_path(s: &mut App, path: &Path) {
+    if !path.metadata().is_ok_and(|m| m.is_file() && m.len() <= attachments::MAX_BYTES as u64) {
+        return crate::status_toast::fail(s, "Cannot attach this file", "Choose a file up to 20 MB.");
+    }
+    match attachments::from_path(path) {
+        Ok(file) => attach(s, file),
+        Err(_) => crate::status_toast::fail(s, "Cannot attach this image", "Choose a PNG, JPEG, GIF or WebP image."),
+    }
+}
+
+pub(crate) fn attach(s: &mut App, file: Attachment) {
+    let Some(sid) = active_session_id(s).map(str::to_owned) else { return };
+    if !attachments::valid_image_bytes(&file.mime, &file.bytes) || file.bytes.len() > attachments::MAX_BYTES {
+        return crate::status_toast::fail(s, "Cannot attach this image", "Choose an image up to 20 MB.");
+    }
+    if s.kernel.slots.get(&TEAMS).editing.as_ref().is_some_and(|(id, ..)| id == &sid) {
+        return crate::status_toast::say(s, "Finish editing before attaching a file", "");
+    }
+    if current(s).iter().any(|upload| upload.file.bytes == file.bytes) {
+        return crate::status_toast::say(s, "Already attached", file.name);
+    }
+    start(s, &sid, file, 0);
+}
+
+fn start(s: &mut App, sid: &str, file: Attachment, attempt: usize) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let (Some(session), Some(chat), Some(cache)) = (
+        slot.session.clone(), slot.chat_by_session.get(sid).cloned(), slot.cache.clone(),
+    ) else { return };
+    let synthetic = synthetic_teams_dir();
+    let (sender, receiver) = channel();
+    let bytes = file.bytes.clone();
+    slot.uploads.entry(sid.to_owned()).or_default().push(Upload { file, state: State::Running(receiver, 0), attempt });
+    std::thread::spawn(move || {
+        let result = client::upload_image(&session, &chat, &bytes, synthetic.as_deref(), attempt, |percent| {
+            sender.send(Event::Progress(percent)).is_ok()
+        });
+        if let Ok(Uploaded::Image { url, .. }) = &result {
+            let _ = cache.save_image(url, &bytes);
+        }
+        let _ = sender.send(Event::Finished(result));
+    });
+}
+
+pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
+    if !s.kernel.slots.get(&TEAMS).uploads.values().flatten().any(|u| matches!(u.state, State::Running(..))) {
+        return false;
+    }
+    let mut changed = false;
+    for upload in s.kernel.slots.get_mut(&TEAMS).uploads.values_mut().flatten() {
+        while let State::Running(receiver, percent) = &mut upload.state {
+            match receiver.try_recv() {
+                Ok(Event::Progress(value)) => {
+                    changed |= *percent != value;
+                    *percent = value;
+                    continue;
+                }
+                Ok(Event::Finished(Ok(result))) => upload.state = State::Ready(result),
+                Ok(Event::Finished(Err(error))) => upload.state = State::Failed(error),
+                Err(TryRecvError::Disconnected) => upload.state = State::Failed("Upload interrupted".into()),
+                Err(TryRecvError::Empty) => {
+                    tx.wake_after(Duration::from_millis(50));
+                    break;
+                }
+            }
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn remove(s: &mut App, id: &str, retry: bool) {
+    let Some(sid) = active_session_id(s).map(str::to_owned) else { return };
+    let Some(entries) = s.kernel.slots.get_mut(&TEAMS).uploads.get_mut(&sid) else { return };
+    let Some(index) = entries.iter().position(|u| session_view::images::identity(&u.file) == id) else { return };
+    let upload = entries.remove(index);
+    if retry {
+        start(s, &sid, upload.file, upload.attempt + 1);
+    }
+}
+
+pub(crate) fn chips(s: &App, p: &Pal) -> Vec<El> {
+    current(s).iter().enumerate().map(|(index, upload)| {
+        let file = &upload.file;
+        let id = session_view::images::identity(file);
+        let mut chip = row().key(format!("teams-attachment-{index}")).h(58.0).px(8.0)
+            .radius(6.0).center_y().gap(8.0).fill(p.layer2);
+        if let Some(image) = s.composer_ext.attach.store.image_sized(file, 128.0).filter(|img| img.error().is_none()) {
+            chip = chip.child(el().key("teams-upload-thumb").size(58.0, 42.0).radius(4.0).pixels_fit(image.pixels(), SurfaceFit::Fill));
+        }
+        let (status, action) = match &upload.state {
+            State::Running(_, percent) => (format!("Uploading… {percent}%"), "Cancel Upload"),
+            State::Ready(_) => ("Ready to send".into(), "Remove"),
+            State::Failed(error) => (error.clone(), "Remove"),
+        };
+        chip = chip.child(col().w(146.0).gap(4.0)
+            .child(text(file.name.clone()).font(BODY_MED).color(p.text).truncate())
+            .child(text(status).font(CAPTION).color(p.muted).truncate()));
+        if matches!(upload.state, State::Failed(_)) {
+            let retry_id = id.clone();
+            chip = chip.child(row().key(format!("teams-upload-retry-{index}")).role("button").label("Retry upload")
+                .h(28.0).px(6.0).center().radius(5.0).hover(p.hover)
+                .on_press(move |s: &mut App, _: &mut Tx| remove(s, &retry_id, true))
+                .child(text("Retry upload").font(CAPTION).color(p.info)));
+        }
+        chip.child(row().key(format!("teams-upload-remove-{index}")).role("button").label(action)
+            .h(28.0).px(6.0).center().radius(5.0).hover(p.hover)
+            .on_press(move |s: &mut App, _: &mut Tx| remove(s, &id, false))
+            .child(text(action).font(CAPTION).color(p.text)))
+    }).collect()
+}

@@ -282,6 +282,7 @@ pub trait ComposerHost: TimelineHost {
     fn composer_secret_chips(&self, _p: &Pal) -> Vec<El> { Vec::new() }
     fn composer_secret_editor(&self, _p: &Pal) -> Option<El> { None }
     fn composer_has_extra_payload(&self) -> bool { false }
+    fn composer_submission_blocked(&self) -> bool { false }
 
     /// The key of the suggestion row the composer's popover highlights (`@`, `/`), which the
     /// prompt names as its active descendant while focus stays in it.
@@ -339,6 +340,7 @@ pub trait ComposerHost: TimelineHost {
 /// Whether the composer holds something to send: words (whitespace doesn't count), or files,
 /// paths and quotes outside shell mode.
 pub fn ready<S: ComposerHost>(s: &S) -> bool {
+    if s.composer_submission_blocked() { return false; }
     let has_extra = !s.composer_attachments().is_empty()
         || !s.composer_path_attachments().is_empty()
         || s.composer_has_extra_payload();

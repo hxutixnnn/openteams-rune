@@ -105,6 +105,7 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     let cached = fixture_from_cache(&cache, Some(&sess), None);
     let pump_tx = {
         let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.uploads.clear();
         slot.session = Some(sess.clone());
         slot.cache = Some(cache.clone());
         slot.selected_chat = None;
@@ -274,9 +275,10 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
         return false;
     }
     start_avatar_pump(s);
+    let uploads_changed = super::uploads::poll(s, _tx);
     let new_chat_changed = super::new_chat::poll_new_chat(s, _tx);
     let draft_changed = sync_draft(s);
-    let changed = poll_chat(s) || draft_changed || new_chat_changed;
+    let changed = poll_chat(s) || draft_changed || new_chat_changed || uploads_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }

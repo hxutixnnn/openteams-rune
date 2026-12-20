@@ -497,7 +497,7 @@ pub fn send_message(
     reply: Option<&ReplyQuote>,
     mentions: &[Mention],
 ) -> Result<String, String> {
-    send_message_with_client_id(session, chat_id, text, reply, mentions, &new_client_message_id())
+    send_message_with_client_id(session, chat_id, text, reply, mentions, &new_client_message_id(), &[])
 }
 
 pub fn send_message_with_client_id(
@@ -507,8 +507,9 @@ pub fn send_message_with_client_id(
     reply: Option<&ReplyQuote>,
     mentions: &[Mention],
     client_id: &str,
+    uploads: &[Uploaded],
 ) -> Result<String, String> {
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && uploads.is_empty() {
         return Err("empty message".to_string());
     }
     let timestamp = iso_now();
@@ -539,6 +540,9 @@ pub fn send_message_with_client_id(
     });
     let has_mentions = !mentions_json.is_empty();
     let html_paragraphs = || -> String {
+        if text.is_empty() {
+            return String::new();
+        }
         let base = emoji_paragraphs(text).unwrap_or_else(|| {
             text.split('\n')
                 .map(|line| format!("<p>{}</p>", escape_html(line)))
@@ -546,7 +550,7 @@ pub fn send_message_with_client_id(
         });
         if has_mentions { apply_mentions_html(&base, mentions) } else { base }
     };
-    let (content, messagetype) = match reply {
+    let (mut content, messagetype) = match reply {
         Some(r) => {
             let quote = serde_json::json!([{"messageId": r.message_id, "sender": r.sender_id, "time": r.arrival_ms}]);
             if let Some(obj) = properties.as_object_mut() {
@@ -563,6 +567,7 @@ pub fn send_message_with_client_id(
             );
             (format!("{block}{paragraphs}"), "RichText/Html")
         }
+        None if !uploads.is_empty() => (html_paragraphs(), "RichText/Html"),
         None if has_mentions => {
             let html = html_paragraphs();
             if html.len() <= 28_000 { (html, "RichText/Html") } else { (text.to_string(), "Text") }
@@ -572,6 +577,8 @@ pub fn send_message_with_client_id(
             _ => (text.to_string(), "Text"),
         },
     };
+    append_uploads(&mut content, uploads);
+    let ams: Vec<_> = uploads.iter().map(|upload| match upload { Uploaded::Image { id, .. } => id }).collect();
     if content.len() > 28_000 {
         return Err("message too large".to_string());
     }
@@ -581,7 +588,7 @@ pub fn send_message_with_client_id(
         "composetime": timestamp, "originalarrivaltime": timestamp,
         "content": content, "messagetype": messagetype, "contenttype": "Text",
         "imdisplayname": session.display_name, "clientmessageid": if client_id.is_empty() { new_client_message_id() } else { client_id.to_string() },
-        "callId": "", "state": 0, "version": "0", "amsreferences": [], "properties": properties
+        "callId": "", "state": 0, "version": "0", "amsreferences": ams, "properties": properties
     });
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let reply_json = reply.map(|r| {
@@ -593,7 +600,11 @@ pub fn send_message_with_client_id(
                 "preview": r.preview
             })
         });
-        let line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json, "clientmessageid": body["clientmessageid"]});
+        let mut line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json, "clientmessageid": body["clientmessageid"]});
+        if !uploads.is_empty() {
+            line["amsreferences"] = body["amsreferences"].clone();
+            line["files"] = body["properties"]["files"].clone();
+        }
         write_synthetic_outbound(&path, &line);
         return Ok("1".to_string());
     }
@@ -743,6 +754,8 @@ mod auth;
 pub use auth::*;
 mod media;
 pub use media::*;
+mod upload;
+pub use upload::*;
 mod shared;
 pub use shared::*;
 mod directory;

@@ -18,7 +18,7 @@ pub(super) fn host_of(url: &str) -> Option<String> {
     }
 }
 
-pub fn skype_credential(directory_token: &str) -> Result<SkypeCred, String> {
+pub(super) fn media_discovery(directory_token: &str) -> Result<Value, String> {
     if directory_token.is_empty() {
         return Err("no directory token".to_string());
     }
@@ -31,7 +31,11 @@ pub fn skype_credential(directory_token: &str) -> Result<SkypeCred, String> {
             ureq::Error::StatusCode(code) => format!("authsvc HTTP {code}"),
             other => other.to_string(),
         })?;
-    let v: Value = resp.body_mut().read_json().map_err(|e| e.to_string())?;
+    resp.body_mut().read_json().map_err(|e| e.to_string())
+}
+
+pub fn skype_credential(directory_token: &str) -> Result<SkypeCred, String> {
+    let v = media_discovery(directory_token)?;
     let token = s(&v, "skypeToken")
         .or_else(|| v.get("tokens").and_then(|t| s(t, "skypeToken")))
         .ok_or("authsvc response missing skype token")?;

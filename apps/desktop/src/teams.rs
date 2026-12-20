@@ -23,6 +23,7 @@ mod sync;
 mod sidebar;
 mod composer;
 mod new_chat;
+pub(crate) mod uploads;
 mod inspector;
 mod auth;
 
@@ -97,6 +98,7 @@ pub struct TeamsSlot {
     pub copied_message: Option<String>,
     pub sidebar_filter: rune::TextEdit,
     new_chat: Option<new_chat::NewChat>,
+    uploads: HashMap<String, Vec<uploads::Upload>>,
 }
 
 pub struct ImageFetchState {

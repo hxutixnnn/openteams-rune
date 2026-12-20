@@ -92,6 +92,9 @@ pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
 }
 
 pub fn overlay(s: &App, p: &Pal, size: (f32, f32)) -> El {
+    if crate::teams::enabled() {
+        return layer(p, size, s.dropzone(), "Drop your files here", session_view::TimelineHost::reduced_motion(s));
+    }
     opencode_feature_composer_input::dropzone::overlay(s, p, size)
 }
 

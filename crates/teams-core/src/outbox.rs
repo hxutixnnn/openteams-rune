@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache::Cache;
 use crate::client::{
-    ReplyQuote, delete_message, edit_message, escape_html, iso_now, send_message_with_client_id,
+    ReplyQuote, Uploaded, append_uploads, delete_message, edit_message, escape_html, iso_now, send_message_with_client_id,
 };
 use crate::domain::{Mention, Message, Session};
 
@@ -48,6 +48,8 @@ pub struct OutboxRecord {
     pub arrival: String,
     pub reply: Option<ReplyQuote>,
     pub mentions: Vec<Mention>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uploads: Vec<Uploaded>,
     pub state: OutboxState,
     pub attempts: u32,
     pub last_error: Option<String>,
@@ -183,6 +185,7 @@ pub fn deliver(session: &Session, record: &OutboxRecord) -> Result<(), String> {
             record.reply.as_ref(),
             &record.mentions,
             &record.client_id,
+            &record.uploads,
         )
         .map(|_| ()),
         OutboxKind::Edit => {
@@ -230,7 +233,11 @@ pub fn pending_messages(
             chat_id: record.chat_id.clone(),
             sender_name: session.display_name.clone(),
             sender_id: sender_id.clone(),
-            html: paragraphs(&record.text),
+            html: {
+                let mut html = paragraphs(&record.text);
+                append_uploads(&mut html, &record.uploads);
+                html
+            },
             arrival: arrival.clone(),
             client_message_id: (!record.client_id.is_empty()).then(|| record.client_id.clone()),
             reactions: Vec::new(),

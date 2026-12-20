@@ -77,6 +77,10 @@ impl AttachmentsHost for App {
 
 impl App {
     pub fn attach_path(&mut self, path: &Path) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::enabled() {
+            return crate::teams::uploads::attach_path(self, path);
+        }
         opencode_feature_composer_input::attachments::attach_path(self, path);
     }
 
@@ -89,6 +93,10 @@ impl App {
     }
 
     pub fn pick_attachment(&mut self, tx: &mut Tx) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::enabled() {
+            return crate::teams::uploads::pick(self, tx);
+        }
         opencode_feature_composer_input::attachments::pick_attachment(self, tx);
     }
 }
