@@ -234,13 +234,17 @@ fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog: bool) -> b
         }
     }
     let mut emoji_urls: Vec<String> = Vec::new();
+    let mut reactions_changed = false;
     for key in ["messages", "chats"] {
         if let Some(values) = data["teams"][key].take().as_object() {
             let dest = &mut s.fixture_run.fixture["teams"][key];
             if !dest.is_object() { *dest = serde_json::json!({}); }
             for (id, value) in values {
-                if key == "messages" && let Some(emoji) = value["emoji"].as_object() {
-                    emoji_urls.extend(emoji.values().filter_map(|url| url.as_str().map(str::to_owned)));
+                if key == "messages" {
+                    reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]);
+                    if let Some(emoji) = value["emoji"].as_object() {
+                        emoji_urls.extend(emoji.values().filter_map(|url| url.as_str().map(str::to_owned)));
+                    }
                 }
                 if key == "messages" || selected.as_ref() == Some(id) || dest.get(id).is_none() {
                     dest[id] = value.clone();
@@ -253,6 +257,10 @@ fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog: bool) -> b
                 }
             }
         }
+    }
+    if reactions_changed {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
     }
     let store = &s.composer_ext.attach.store.markdown;
     for url in emoji_urls {
