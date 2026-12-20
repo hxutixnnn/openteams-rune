@@ -254,12 +254,16 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
                         emoji_urls.extend(emoji.values().filter_map(|url| url.as_str().map(str::to_owned)));
                     }
                 }
-                if key == "chats" {
+                if key == "chats" && selected.is_none() {
                     sidebar_changed |= dest.get(id).is_none_or(|prev| prev["preview"] != value["preview"]
-                        || prev["unreadCount"] != value["unreadCount"]);
+                        || prev["lastId"] != value["lastId"] || prev["unreadCount"] != value["unreadCount"]);
                 }
-                if key == "messages" || selected.as_ref() == Some(id) || dest.get(id).is_none() {
+                if key == "messages" || dest.get(id).is_none() {
                     dest[id] = value.clone();
+                } else if selected.as_ref() == Some(id) {
+                    for field in ["messages", "incomingIds", "shared", "people", "peopleIds"] {
+                        dest[id][field] = value[field].clone();
+                    }
                 } else if selected.is_none() && let Some(fields) = value.as_object() {
                     for (field, value) in fields {
                         if !matches!(field.as_str(), "messages" | "incomingIds" | "shared") {

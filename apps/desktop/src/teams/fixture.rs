@@ -112,7 +112,7 @@ pub(crate) fn fixture_json(
                 let preview: String = teams_core::html::one_line(&text).chars().take(120).collect();
                 let reactions_meta = reaction_metadata(first, chat, self_id);
                 let mut attachments_meta: Vec<serde_json::Value> = Vec::new();
-                for att in &first.attachments {
+                for att in first.attachments.iter().filter(|_| !deleted) {
                     if att.name.is_empty() && att.url.is_empty() {
                         continue;
                     }
@@ -138,7 +138,7 @@ pub(crate) fn fixture_json(
                     }));
                 }
                 let mut links_meta: Vec<serde_json::Value> = Vec::new();
-                for link in &first.links {
+                for link in first.links.iter().filter(|_| !deleted) {
                     if link.url.is_empty() {
                         continue;
                     }
