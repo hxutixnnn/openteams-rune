@@ -244,6 +244,12 @@ fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog: bool) -> b
                 }
                 if key == "messages" || selected.as_ref() == Some(id) || dest.get(id).is_none() {
                     dest[id] = value.clone();
+                } else if selected.is_none() && let Some(fields) = value.as_object() {
+                    for (field, value) in fields {
+                        if !matches!(field.as_str(), "messages" | "incomingIds" | "shared") {
+                            dest[id][field] = value.clone();
+                        }
+                    }
                 }
             }
         }
@@ -273,7 +279,7 @@ fn poll_chat(s: &mut App) -> bool {
         crate::Route::Session { id, .. } => s.kernel.slots.get(&TEAMS).chat_by_session.get(id.as_str()).cloned(),
         _ => None,
     };
-    let (update, switched, generation, cached) = {
+    let (update, switched, generation) = {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         let switched = slot.selected_chat != active;
         if switched {
@@ -301,11 +307,6 @@ fn poll_chat(s: &mut App) -> bool {
                 });
             }
         }
-        let cached = slot.history.take().and_then(|rx| match rx.try_recv() {
-            Ok(json) => Some(json),
-            Err(std::sync::mpsc::TryRecvError::Empty) => { slot.history = Some(rx); None }
-            Err(_) => None,
-        });
         let update = slot.rx.as_ref().and_then(|rx| rx.try_recv().ok());
         if let Some(u) = &update {
             if let Some(lane) = u.lane {
@@ -318,7 +319,7 @@ fn poll_chat(s: &mut App) -> bool {
             }
             if u.session.is_some() || u.renew_failed { slot.renewing = false; }
         }
-        (update, switched, slot.generation, cached)
+        (update, switched, slot.generation)
     };
     if let Some(update) = update {
         {
@@ -359,8 +360,10 @@ fn poll_chat(s: &mut App) -> bool {
         }
         if !update.json.is_empty() && (update.catalog || update.target == active) && update.generation.is_none_or(|g| g == generation) {
             rune::marks::mark("teams.fetch.merged");
-            s.kernel.slots.get_mut(&TEAMS).history = None;
-            let merged = merge_chat(s, &update.json, active.as_deref(), true);
+            if update.target.is_some() {
+                s.kernel.slots.get_mut(&TEAMS).history = None;
+            }
+            let merged = merge_chat(s, &update.json, update.target.as_deref(), true);
             if merged
                 && synthetic_teams_dir().is_some()
                 && !matches!(&*s.route, crate::Route::Session { .. })
@@ -371,6 +374,12 @@ fn poll_chat(s: &mut App) -> bool {
             return merged;
         }
     }
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let cached = slot.history.take().and_then(|rx| match rx.try_recv() {
+        Ok(json) => Some(json),
+        Err(std::sync::mpsc::TryRecvError::Empty) => { slot.history = Some(rx); None }
+        Err(_) => None,
+    });
     if cached.is_some() {
         rune::marks::mark("teams.history.cached");
     }
