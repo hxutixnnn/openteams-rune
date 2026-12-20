@@ -356,7 +356,10 @@ pub fn now_ms() -> i64 {
 }
 
 pub fn iso_now() -> String {
-    let total = now_ms().div_euclid(1000);
+    iso_time(now_ms().div_euclid(1000))
+}
+
+fn iso_time(total: i64) -> String {
     let days = total.div_euclid(86_400);
     let rem = total.rem_euclid(86_400);
     let z = days + 719_468;
@@ -760,6 +763,7 @@ pub fn set_chat_muted(chat_id: &str, muted: bool) -> Result<(), String> {
 mod parse;
 pub use parse::*;
 pub mod realtime;
+pub mod search;
 mod reactions;
 pub use reactions::*;
 mod auth;

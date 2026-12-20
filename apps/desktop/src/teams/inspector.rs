@@ -1,4 +1,5 @@
 use rune::{El, Tx, col, el, row, text};
+use rune_kit::ScrollBar;
 
 use crate::App;
 use crate::palette::Pal;
@@ -60,13 +61,14 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
     };
     let ext = s.fixture_run.fixture["teams"]["chats"][session_id].clone();
     let mut content: Vec<El> = Vec::new();
+    let slot = s.kernel.slots.get(&TEAMS);
+    let query_state = &slot.search_query;
+    let query_text = query_state.text.trim();
+    let needle = query_text.to_ascii_lowercase();
     if tab == "search" {
-        let query_state = &s.kernel.slots.get(&TEAMS).search_query;
-        let query_text = query_state.text.trim().to_string();
-        let needle = query_text.to_ascii_lowercase();
         let k = &opencode_ui::palette::kit(p);
         let mut search = rune_kit::TextInput::new(query_state)
-            .placeholder("Search chats, people, messages")
+            .placeholder("Search across Teams")
             .label("Search")
             .spellcheck(false)
             .width(None)
@@ -75,15 +77,14 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
         if !query_state.text.is_empty() {
             search = search.clear_button().on_action(|s: &mut App, tx: &mut Tx| {
                 let slot = s.kernel.slots.get_mut(&TEAMS);
-                slot.search_query.replace_text("");
+                super::search::reset(slot);
                 slot.search_query.focused = true;
-                slot.highlighted_message = None;
-                slot.reaction_version = slot.reaction_version.wrapping_add(1);
                 tx.instant();
             });
         }
         let search_el = search
             .on_edit(|s: &mut App| &mut s.kernel.slots.get_mut(&TEAMS).search_query)
+            .on_change(super::search::changed)
             .build(k)
             .key("teams-search-input")
             .radius(6.0)
@@ -107,10 +108,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                         .radius(4.0)
                         .hover(p.hover)
                         .on_press(|s: &mut App, tx: &mut Tx| {
-                            let slot = s.kernel.slots.get_mut(&TEAMS);
-                            slot.search_query.replace_text("");
-                            slot.highlighted_message = None;
-                            slot.reaction_version = slot.reaction_version.wrapping_add(1);
+                            super::search::reset(s.kernel.slots.get_mut(&TEAMS));
                             tx.instant();
                         })
                         .child(text("Clear").font(CAPTION).color(p.muted))
@@ -156,7 +154,13 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                 );
             }
         }
+    }
 
+    if tab == "search" && super::search::active(slot) {
+        let chats = content.split_off(1);
+        content.push(col().w_full().grow(1.0).shrink().min_h(0.0)
+            .child(super::search::view(s, p)).children(chats).scroll_bar_hover("teams-search-results"));
+    } else if tab == "search" {
         let matching_people: Vec<String> = ext["people"]
             .as_array()
             .into_iter()

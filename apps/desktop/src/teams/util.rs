@@ -4,6 +4,10 @@ pub(crate) fn session_id_for(chat_id: &str) -> String {
     format!("ses_teams{}", &teams_core::cache::digest_of(&[chat_id])[..24])
 }
 
+pub(super) fn message_id_for(chat_id: &str, id: &str) -> String {
+    format!("msg_teams{}", &teams_core::cache::digest_of(&[chat_id, id])[..24])
+}
+
 pub(crate) fn slug(name: &str) -> String {
     let out: String = name
         .chars()

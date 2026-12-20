@@ -24,6 +24,7 @@ mod realtime;
 mod sidebar;
 mod composer;
 mod new_chat;
+mod search;
 pub(crate) mod uploads;
 mod inspector;
 mod auth;
@@ -85,6 +86,7 @@ pub struct TeamsSlot {
     pub mention_index: usize,
     pub mention_dismissed: Option<usize>,
     pub search_query: rune::TextEdit,
+    search: search::Search,
     pub highlighted_message: Option<String>,
     pub unread_overrides: HashMap<String, usize>,
     pub unread_only: bool,

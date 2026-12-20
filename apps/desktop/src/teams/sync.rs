@@ -110,6 +110,7 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         slot.uploads.clear();
         slot.realtime = Default::default();
+        super::search::reset(slot);
         slot.realtime.connect(&sess);
         slot.session = Some(sess.clone());
         slot.cache = Some(cache.clone());
@@ -296,9 +297,10 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     start_avatar_pump(s);
     let uploads_changed = super::uploads::poll(s, _tx);
     let new_chat_changed = super::new_chat::poll_new_chat(s, _tx);
+    let search_changed = super::search::poll(s, _tx);
     let draft_changed = sync_draft(s);
     let live_changed = super::realtime::poll(s.kernel.slots.get_mut(&TEAMS), _tx);
-    let changed = poll_chat(s) || live_changed || draft_changed || new_chat_changed || uploads_changed;
+    let changed = poll_chat(s) || live_changed || draft_changed || new_chat_changed || uploads_changed || search_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }
@@ -314,6 +316,7 @@ fn poll_chat(s: &mut App) -> bool {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         let switched = slot.selected_chat != active;
         if switched {
+            slot.search.leave_chat(active.as_deref());
             slot.selected_chat = active.clone();
             slot.generation += 1;
             slot.history = None;
@@ -473,11 +476,19 @@ fn poll_chat(s: &mut App) -> bool {
     if messages_due
         && let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (session.clone(), cache.clone(), tx.clone(), selected.clone())
     {
+        let target = s.kernel.slots.get(&TEAMS).search.target.clone();
         std::thread::spawn(move || {
             let update = match run_lane(&session, &cache, |session, cache| fetch_messages(session, cache, &chat_id)) {
-                Ok((messages, renewed)) => {
+                Ok((mut messages, renewed)) => {
                     let current = renewed.clone().unwrap_or_else(|| session.clone());
                     mark_read_after(&current, &cache, &chat_id, &messages);
+                    if let Some(target) = target.filter(|m| m.chat_id == chat_id)
+                        && !messages.iter().any(|m| m.id == target.id)
+                        && messages.iter().all(|m| teams_core::client::arrival_ms(&m.arrival) > teams_core::client::arrival_ms(&target.arrival))
+                    {
+                        messages.push(target);
+                        let _ = cache.save_messages(&chat_id, &messages);
+                    }
                     let chats = cache.load_chats();
                     let folders = cache.load_folders();
                     let (json, _) = fixture_with_pending(&cache, &current, &chats, &folders, &HashMap::from([(chat_id.clone(), messages)]));

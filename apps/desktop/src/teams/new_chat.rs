@@ -75,7 +75,7 @@ pub fn close_new_chat(s: &mut App, tx: &mut Tx) {
     tx.instant();
 }
 
-fn change_recipient(s: &mut App, tx: &mut Tx, person: &Recipient) {
+pub(super) fn change_recipient(s: &mut App, tx: &mut Tx, person: &Recipient) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let Some(draft) = slot.new_chat.as_mut() else { return };
     if draft.creating() {

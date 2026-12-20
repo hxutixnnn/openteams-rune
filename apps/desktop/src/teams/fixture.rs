@@ -96,7 +96,7 @@ pub(crate) fn fixture_json(
                     continue;
                 }
                 let at = teams_core::client::arrival_ms(&first.arrival).map(|v| v as i64).unwrap_or(updated);
-                let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[&chat.id, &first.id])[..24]);
+                let mid = super::util::message_id_for(&chat.id, &first.id);
                 let new_day = previous.map(|(_, _, day)| day) != Some(first_day);
                 let stacked = !new_day && !first.sender_id.is_empty() && previous.is_some_and(|(sender, ms, _)| {
                     sender == first.sender_id.as_str() && ms > 0 && first_ms - ms <= 300_000

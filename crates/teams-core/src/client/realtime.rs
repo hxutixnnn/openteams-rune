@@ -31,7 +31,7 @@ pub struct Listener {
     _stop: Sender<()>,
 }
 
-fn uuid() -> Option<String> {
+pub(super) fn uuid() -> Option<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).ok()?;
     bytes[6] = bytes[6] & 15 | 64;
