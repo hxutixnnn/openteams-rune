@@ -66,7 +66,7 @@ def actions(name):
         steps.append({"t": t, "type": "click" if value else "tap", "key": key, "wait_s": 10})
         if value:
             steps.append({"t": t + 0.22, "type": "type", "text": value})
-        t += 1.0 if value else 0.45
+        t += 1.0 + 0.035 * len(value) if value else 0.45
 
     if name != "received":
         tap("teams-menu-msg_teams" + digest(f"{SOURCE}\n{MESSAGE}")[:24])
@@ -144,7 +144,8 @@ def run(name):
         if name == "received":
             mid = digest(f"{EXISTING}\n1796893260000")[:24]
             assert f"teams-forwarded-msg_teams{mid}" in keys and "Forwarded · Sam Sample · Planning" in text, text
-            body = [e.get("text") or "" for e in tree["elements"] if 248 < e["rect"][0] < 1050]
+            body = [(e.get("text") or "").replace("\u2066", "").replace("\u2069", "")
+                    for e in tree["elements"] if 248 < e["rect"][0] < 1050]
             assert any(ORIGINAL in line for line in body) and any(NOTE in line for line in body), body
         elif name in ("preview", "partial"):
             assert "Sam Sample · Planning" in text and "teams-forward-original" in keys

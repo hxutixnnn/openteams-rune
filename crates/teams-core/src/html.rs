@@ -32,6 +32,10 @@ fn close_link(cur: &mut String, href: &mut Option<String>, open: &mut bool) {
 }
 
 fn decode_entities(s: &str) -> String {
+    decode_text(s, false)
+}
+
+fn decode_text(s: &str, markdown: bool) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -58,6 +62,8 @@ fn decode_entities(s: &str) -> String {
         }
         match ent.as_str() {
             "amp" => out.push('&'),
+            "lt" if markdown => out.push_str("&lt;"),
+            "gt" if markdown => out.push_str("&gt;"),
             "lt" => out.push('<'),
             "gt" => out.push('>'),
             "quot" => out.push('"'),
@@ -344,7 +350,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
     let mut link_open = false;
     let mut mention_span = false;
     let flush = |mode: Mode, cur: &mut String, out: &mut Vec<Block>| {
-        let text = decode_entities(cur).trim().to_string();
+        let text = decode_text(cur, mode != Mode::Code).trim().to_string();
         cur.clear();
         if text.is_empty() {
             return;
