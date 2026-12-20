@@ -194,7 +194,7 @@ pub(crate) fn shortcut(s: &mut App, ev: &KeyEvent, ch: Option<char>, tx: &mut Tx
     if !cmd && !m.ctrl { return false; }
     let Some(key) = tx.key_base().or(ch) else { return false };
     let action = match (key, m.shift, m.alt) {
-        ('x', false, _) if m.ctrl && (cmd || m.alt) => Strike,
+        ('x', false, _) if m.ctrl && (m.logo || m.alt) => Strike,
         ('x', true, false) => { expand(s, tx); return true; }
         ('b', false, false) => Bold,
         ('i', false, false) => Italic,

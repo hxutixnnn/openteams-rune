@@ -17,7 +17,7 @@ CASES = [
     ("bold", "b", "Heavy", "<p><strong>Heavy</strong></p>"),
     ("italic", "i", "Lean", "<p><i>Lean</i></p>"),
     ("underline", "u", "Line", "<p><u>Line</u></p>"),
-    ("strike", "ctrl+x", "Strike", "<p><s>Strike</s></p>"),
+    ("strike", "logo+ctrl+x", "Strike", "<p><s>Strike</s></p>"),
     ("inline-code", "shift+c", "fn()", '<p><code class="skipProofing" spellcheck="false">fn()</code></p>'),
     ("bullets", "shift+8", "Bullet", "<ul><li>Bullet</li></ul>"),
     ("numbered", "shift+7", "First", "<ol><li>First</li></ol>"),

@@ -581,7 +581,7 @@ fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
 }
 
 pub(super) fn queue_send(
-    s: &App,
+    s: &mut App,
     session_id: &str,
     text: &str,
     reply: Option<teams_core::client::ReplyQuote>,
