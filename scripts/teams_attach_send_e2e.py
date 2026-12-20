@@ -87,8 +87,9 @@ def check_image(name, steps, caption="", retry=False):
     assert events[-1] == {"chat": CHAT, "text": caption, "messageType": "RichText/Html", "content": content,
                           "replyTo": None, "mentions": [], "clientmessageid": client_id, "amsreferences": [oid], "files": "[]"}, events[-1]
     assert "teams-outgoing" in keys and "teams-attachment-0" not in keys, name
+    assert "image" in labels and "Sent" in labels, (name, labels)
     if caption:
-        assert caption in labels, (name, labels)
+        assert caption in [label.replace("\u2066", "").replace("\u2069", "") for label in labels if label], (name, labels)
     print(f"PASS {name}: exact image creation, bytes, references and outgoing message")
 
 
