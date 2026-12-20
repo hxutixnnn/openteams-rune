@@ -260,6 +260,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
                         || prev["forwarded"] != value["forwarded"]
                         || prev["sourceHtml"] != value["sourceHtml"]
                         || prev["previewCard"] != value["previewCard"]
+                        || prev["hasPreviewProperty"] != value["hasPreviewProperty"]
                         || prev["newDay"] != value["newDay"] || prev["stacked"] != value["stacked"]
                         || prev["preview"] != value["preview"] || prev["receipt"] != value["receipt"]);
                     if let Some(emoji) = value["emoji"].as_object() {

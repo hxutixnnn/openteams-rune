@@ -80,9 +80,7 @@ pub(super) fn language(name: &str) -> Option<&'static str> {
 }
 
 pub(super) fn safe_url(url: &str) -> bool {
-    url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))
-        .is_some_and(|rest| !rest.starts_with(['/', '?', '#']) && !rest.is_empty())
-        && !url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '\\' | '"'))
+    teams_core::client::preview::web_url(url).is_some()
 }
 
 fn focus(s: &mut App, tx: &mut Tx) {

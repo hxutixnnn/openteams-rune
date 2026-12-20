@@ -43,11 +43,15 @@ fn links(edit: &TextEdit) -> Vec<(usize, usize, &str)> {
         let url = mark.mark.link_url()?;
         web_url(url).map(|_| (mark.start, mark.end, url))
     }).collect();
-    for word in edit.text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`')) {
-        let mut raw = word.trim_start_matches(['(', '[', '{', '\'']).trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', ']', '}']);
+    let mut offset = 0;
+    let separator = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`');
+    for word in edit.text.split_inclusive(separator) {
+        offset += word.len();
+        let token = word.trim_start_matches(['(', '[', '{', '\'']);
+        let start = offset - token.len();
+        let mut raw = token.trim_end_matches(separator).trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', ']', '}']);
         if raw.ends_with(')') && raw.matches(')').count() > raw.matches('(').count() { raw = &raw[..raw.len()-1]; }
         if !raw.contains("://") || web_url(raw).is_none() { continue; }
-        let start = raw.as_ptr() as usize - edit.text.as_ptr() as usize;
         let end = start + raw.len();
         if edit.blocks().get(edit.line_of_byte(start)) == Some(&Block::Code)
             || edit.marks().iter().any(|m| m.start < end && start < m.end && matches!(m.mark, Mark::Code | Mark::Link(_))) {
@@ -110,6 +114,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             active.due = None;
             let synthetic = synthetic_teams_dir();
             std::thread::spawn(move || pending.resolve(&session, synthetic.as_deref()));
+            tx.instant();
         }
         tx.wake_after(Duration::from_millis(60));
     }
@@ -121,7 +126,10 @@ fn remove(s: &mut App, tx: &mut Tx) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let draft = if slot.editing.is_some() { slot.previews.edit.as_mut() } else { slot.previews.drafts.get_mut(&id) };
     if let Some(draft) = draft {
-        draft.preview.status = Status::Removed;
+        draft.preview.status = Status::Removed(match &draft.preview.status {
+            Status::Ready(card) => Some(card.clone()),
+            _ => None,
+        });
         draft.due = None;
     }
     tx.focus("prompt", false);
@@ -130,10 +138,10 @@ fn remove(s: &mut App, tx: &mut Tx) {
 
 fn card(s: &App, p: &Pal, url: &str, data: &Card, key: String) -> Option<El> {
     let host = web_url(url)?.host_str()?.to_owned();
-    let title = data.title.clone().unwrap_or_else(|| host.clone());
+    let title = data.title.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| host.clone());
     let mut line = row().key(key).w_full().center_y().gap(10.0).padding(9.0)
         .radius(7.0).fill(p.layer2).hover(p.hover).role("button").label(format!("Open {title} on {host}"));
-    if let Some(src) = &data.thumbnail {
+    if let Some(src) = data.thumbnail.as_deref().filter(|s| !s.is_empty()) {
         let scope = photo_scope(s.kernel.slots.get(&TEAMS).session.as_ref());
         let directory = format!("{PREVIEW_DIR}{scope}:{src}");
         if let Some(image) = s.composer_ext.attach.store.markdown.image(Some(&directory), "preview.jpg")
@@ -145,7 +153,7 @@ fn card(s: &App, p: &Pal, url: &str, data: &Card, key: String) -> Option<El> {
     let mut details = col().grow(1.0).shrink().min_w(0.0).gap(4.0)
         .child(text(host).font(CAPTION).color(p.muted).truncate())
         .child(text(title).font(BODY_MED).color(p.text).truncate());
-    if let Some(description) = &data.description {
+    if let Some(description) = data.description.as_ref().filter(|s| !s.is_empty()) {
         details = details.child(text(description.clone()).font(BODY).color(p.muted).truncate());
     }
     let url = url.to_owned();

@@ -19,10 +19,13 @@ pub(super) fn host_of(url: &str) -> Option<String> {
 }
 
 pub(super) fn media_discovery(directory_token: &str) -> Result<Value, String> {
+    media_discovery_with(&ureq::Agent::new_with_defaults(), directory_token)
+}
+
+pub(super) fn media_discovery_with(agent: &ureq::Agent, directory_token: &str) -> Result<Value, String> {
     if directory_token.is_empty() {
         return Err("no directory token".to_string());
     }
-    let agent = ureq::Agent::new_with_defaults();
     let mut resp = agent
         .post("https://teams.microsoft.com/api/authsvc/v1.0/authz")
         .header("Authorization", format!("Bearer {directory_token}"))

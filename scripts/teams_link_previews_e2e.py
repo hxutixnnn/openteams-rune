@@ -20,7 +20,7 @@ TITLE = "Team handbook"
 DESC = "How we work together"
 META = {"width": 640, "height": 320}
 INFO = {"title": TITLE, "description": DESC, "thumbnail": IMG, "thumbnail_meta": META}
-PREVIEW = {"previewurl": IMG, "previewmeta": META, "title": TITLE, "description": DESC}
+PREVIEW = {"previewurl": IMG, "title": TITLE, "description": DESC}
 CHAT = "chat-draft-1"
 LINK = {"@type": "http://schema.skype.com/HyperLink", "itemid": "0", "url": URL,
         "previewenabled": True, "preview": PREVIEW}
@@ -55,7 +55,7 @@ def run(name, actions, received=None, responses=None, opened=None, own=False):
             local = cache / f"chat-{digest(CHAT)}.json"
             local.write_text(json.dumps({**json.loads(local.read_text()), "payload": [message]}))
         data = {"regionGtms": {"urlpV2": BASE, "urlp": "https://unused.invalid"},
-                "responses": responses if responses is not None else {URL: INFO}, "images": {IMG + "&v=1": True}}
+                "responses": responses if responses is not None else {URL: {"urlInfo": INFO}}, "images": {IMG + "&v=1": True}}
         (syn / "previews.json").write_text(json.dumps(data))
         shutil.copyfile("apps/desktop/assets/teams-inline.png", syn / "preview.png")
         external = OUT / f"{name}.open.jsonl"
@@ -83,7 +83,7 @@ def requests(events, urls, image):
             assert e == {"type": "media_discovery", "method": "POST", "url": "https://teams.microsoft.com/api/authsvc/v1.0/authz"}
         elif e["type"] == "url_preview":
             url = urls[reads.count("url_preview") - 1]
-            assert e["method"] == "GET" and e["url"] == BASE + "/v1/url/info?url=" + quote(url, safe="~!*'()"), e
+            assert e["method"] == "GET" and e["url"] == BASE + "/v1/url/richInfo?url=" + quote(url, safe="~!*'()"), e
             h = e["headers"]
             assert h["Content-Type"] == "application/x-www-form-urlencoded" and h["x-ms-client-type"] == "desktop"
             assert h["RequestId"] == h["CorrelationId"] == h["TransactionId"]
@@ -124,13 +124,20 @@ def main():
     assert_send(event, [LINK])
     print("PASS pasted link sends original URL, escaped HTML and exact stringified HyperLink metadata", flush=True)
 
+    tree, events = run("multiple", [*paste(f"Read ({URL}) and {OTHER}."), tap(3.2, "submit")])
+    assert_card(tree, False)
+    event, = requests(events, [URL], True)
+    assert event["content"] == f'<p>Read (<a href="{ESCAPED}">{ESCAPED}</a>) and <a href="{OTHER}">{OTHER}</a>.</p>', event
+    assert json.loads(event["links"]) == [LINK]
+    print("PASS both URLs are clickable but only the first is previewed", flush=True)
+
     tree, events = run("quick-send", [*paste(), tap(1.6, "submit")])
     event, = requests(events, [URL], True)
     assert_send(event, [LINK])
     assert_card(tree, False)
     print("PASS sending before debounce still produces one preview", flush=True)
 
-    removed = {**LINK, "previewenabled": False, "preview": {}}
+    removed = {**LINK, "previewenabled": False}
     tree, events = run("remove", [*paste(), tap(2.8, "teams-remove-preview"),
         tap(3.3, "ib-ses_teams" + digest("chat-draft-2")[:24]), tap(4.1, "ib-ses_teams" + digest(CHAT)[:24]), tap(5, "submit")])
     event, = requests(events, [URL], True)
@@ -147,10 +154,16 @@ def main():
         assert not requests(events, [], True)
         print(f"PASS {name} opens the exact web URL without refetching metadata", flush=True)
 
+    tree, events = run("received-removed", [], {"links": json.dumps([removed])})
+    assert not requests(events, [], False)
+    assert TITLE not in harness.all_text(tree) and not any(k.startswith("teams-link-card-") for k in harness.keys_of(tree))
+    print("PASS a disabled received preview stays hidden without fetching the thumbnail", flush=True)
+
     tree, events = run("replaced", [*paste(), {"t": 2.1, "type": "key", "name": "a", "cmd": True},
-        {"t": 2.3, "paste": OTHER}, tap(4.0, "submit")], responses={URL: {**INFO, "delay": 1800}, OTHER: {"title": "Meeting notes"}})
+        {"t": 2.3, "paste": OTHER}, tap(4.0, "submit")], responses={URL: {"urlInfo": INFO, "delay": 1800},
+        OTHER: {"urlInfo": {"title": "Meeting notes", "description": "Weekly sync"}}})
     event, = requests(events, [URL, OTHER], False)
-    assert json.loads(event["links"]) == [{**LINK, "url": OTHER, "preview": {"title": "Meeting notes"}}]
+    assert json.loads(event["links"]) == [{**LINK, "url": OTHER, "preview": {"title": "Meeting notes", "previewurl": "", "description": "Weekly sync"}}]
     assert "Meeting notes" in harness.all_text(tree) and TITLE not in harness.all_text(tree)
     print("PASS delayed stale response cannot replace the current preview", flush=True)
 

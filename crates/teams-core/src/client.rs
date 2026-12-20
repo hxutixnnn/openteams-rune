@@ -553,10 +553,9 @@ pub fn send_message_with_client_id(
         .collect();
     let mentions_prop = Value::Array(mentions_json.clone()).to_string();
     let mut properties = serde_json::json!({
-        "importance": "", "links": "[]", "mentions": mentions_prop, "onbehalfof": Value::Null, "files": "[]", "formatVariant": "TEAMS"
+        "importance": "", "links": preview::links(preview), "mentions": mentions_prop, "onbehalfof": Value::Null, "files": "[]", "formatVariant": "TEAMS"
     });
     let has_mentions = !mentions_json.is_empty();
-    if let Some(card) = preview { properties["links"] = Value::String(card.links()); }
     let html_paragraphs = || -> String {
         if text.is_empty() {
             return String::new();
@@ -602,15 +601,10 @@ pub fn send_message_with_client_id(
     }
     let body = message_envelope(session, chat_id, client_id, &content, messagetype, &ams, properties);
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-        let reply_json = reply.map(|r| {
-            serde_json::json!({
-                "messageId": r.message_id,
-                "senderId": r.sender_id,
-                "senderName": r.sender_name,
-                "arrivalMs": r.arrival_ms,
-                "preview": r.preview
-            })
-        });
+        let reply_json = reply.map(|r| serde_json::json!({
+            "messageId": r.message_id, "senderId": r.sender_id, "senderName": r.sender_name,
+            "arrivalMs": r.arrival_ms, "preview": r.preview
+        }));
         let mut line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json, "clientmessageid": body["clientmessageid"]});
         if preview.is_some() { line["links"] = body["properties"]["links"].clone(); }
         if !uploads.is_empty() {
@@ -697,10 +691,7 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
         .unwrap_or_default();
     properties.insert("edittime".to_string(), Value::from(now_ms()));
     properties.insert("formatVariant".to_string(), Value::String("TEAMS".to_string()));
-    if preview.is_some() || message.properties.as_deref().and_then(preview::Preview::received).is_some() {
-        properties.remove("urlpreviews");
-        properties.insert("links".into(), Value::String(preview.map_or_else(|| "[]".into(), preview::Preview::links)));
-    }
+    preview::update_links(&mut properties, preview);
     let sender = format!("8:orgid:{}", session.account_id);
     let compose = if message.compose_time.is_empty() {
         message.arrival.clone()

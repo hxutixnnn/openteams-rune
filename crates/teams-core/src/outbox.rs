@@ -184,9 +184,13 @@ pub fn duplicate_message_id(
 }
 
 pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synthetic: Option<&std::path::Path>) -> Result<(), String> {
-    if let Some(preview) = &mut record.preview {
+    if let Some(preview) = &mut record.preview && matches!(preview.status, crate::client::preview::Status::Pending(_)) {
         preview.resolve(session, synthetic);
-        if !contains(cache, &record.id) { return Err("Message cancelled".into()); }
+        let _guard = lock();
+        let mut records = load(cache);
+        let stored = records.iter_mut().find(|r| r.id == record.id).ok_or("Message cancelled")?;
+        stored.preview.clone_from(&record.preview);
+        save(cache, &records)?;
     }
     if record.kind == OutboxKind::Send && record.uploads.iter().any(|upload| matches!(upload, Uploaded::File(_))) {
         share_files(session, &record.chat_id, &mut record.uploads, synthetic)?;
@@ -273,7 +277,7 @@ pub fn pending_messages(
                 OutboxState::Failed => "failed".to_string(),
             },
             compose_time: arrival.clone(),
-            properties: record.preview.as_ref().map(|p| serde_json::json!({"links":p.links()}).to_string()),
+            properties: record.preview.as_ref().map(|p| serde_json::json!({"links":crate::client::preview::links(Some(p))}).to_string()),
         })
         .collect()
 }
