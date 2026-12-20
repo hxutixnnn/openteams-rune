@@ -18,7 +18,10 @@ use crate::App;
 use crate::palette::Pal;
 
 mod forward;
+mod group;
 pub(super) use forward::{can_forward, open_forward};
+pub use group::{can_manage_group, leave_group, rename_group};
+pub(super) use group::{add_people, remove_person};
 
 pub const NEW_CHAT_OVERLAY_ID: &str = "dialog.teams_new_chat";
 
@@ -31,6 +34,7 @@ enum Stage {
     Results(Vec<Recipient>),
     Creating(Receiver<Result<String, String>>),
     Forwarding(Receiver<forward::Outcome>),
+    Updating(Receiver<Result<client::group::Outcome, String>>),
     Error(String),
 }
 
@@ -41,15 +45,19 @@ pub(super) struct NewChat {
     selected: Vec<Recipient>,
     existing: Option<String>,
     forward: Option<forward::Draft>,
+    group: Option<group::Draft>,
     stage: Stage,
 }
 
 impl NewChat {
     fn creating(&self) -> bool {
-        matches!(self.stage, Stage::Creating(_) | Stage::Forwarding(_))
+        matches!(self.stage, Stage::Creating(_) | Stage::Forwarding(_) | Stage::Updating(_))
     }
 
     fn can_submit(&self) -> bool {
+        if let Some(group) = &self.group {
+            return !self.creating() && group.ready(self);
+        }
         !self.creating() && self.query.text.trim().is_empty() && match &self.forward {
             Some(f) => !self.selected.is_empty() || !f.chats.is_empty(),
             None => !self.selected.is_empty() && (self.existing.is_some() || !self.message.text.trim().is_empty()),
@@ -89,7 +97,8 @@ pub fn close_new_chat(s: &mut App, tx: &mut Tx) {
 pub(super) fn change_recipient(s: &mut App, tx: &mut Tx, person: &Recipient) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let Some(draft) = slot.new_chat.as_mut() else { return };
-    if draft.creating() || draft.forward.as_ref().is_some_and(|f| !f.chats.is_empty()) {
+    if draft.creating() || draft.forward.as_ref().is_some_and(|f| !f.chats.is_empty())
+        || draft.group.as_ref().is_some_and(|group| group.has(&person.person.id)) {
         return;
     }
     if let Some(pos) = draft.selected.iter().position(|r| r.person.id == person.person.id) {
@@ -140,6 +149,9 @@ fn submit(s: &mut App, tx: &mut Tx) {
     }
     if draft.forward.is_some() {
         return forward::submit(draft, session, tx);
+    }
+    if draft.group.is_some() {
+        return group::submit(draft, session, tx);
     }
     if let Some(id) = draft.existing.clone() {
         return finish(s, tx, id);
@@ -200,16 +212,18 @@ pub(super) fn poll_new_chat(s: &mut App, tx: &mut Tx) -> bool {
             let query = draft.query.text.trim().to_owned();
             let session = session.clone();
             let synthetic = synthetic_teams_dir();
-            let forwarding = draft.forward.is_some();
+            let picker = if draft.group.is_some() { client::Picker::AddToChat }
+                else if draft.forward.is_some() { client::Picker::Forward } else { client::Picker::NewChat };
             let (sender, receiver) = channel();
             draft.stage = Stage::Searching(receiver);
             std::thread::spawn(move || {
-                let _ = sender.send(client::search_recipients(&session, &query, synthetic.as_deref(), forwarding));
+                let _ = sender.send(client::search_recipients(&session, &query, synthetic.as_deref(), picker));
             });
         }
         Stage::Searching(rx) => match rx.try_recv() {
             Ok(Ok(mut results)) => {
                 results.retain(|r| !draft.selected.iter().any(|other| other.person.id == r.person.id));
+                if let Some(group) = &draft.group { results.retain(|r| !group.has(&r.person.id)); }
                 draft.stage = Stage::Results(results);
                 return true;
             }
@@ -228,6 +242,16 @@ pub(super) fn poll_new_chat(s: &mut App, tx: &mut Tx) -> bool {
             Err(TryRecvError::Disconnected) => { draft.stage = Stage::Error("Forward interrupted.".into()); return true; }
             Err(TryRecvError::Empty) => {}
         },
+        Stage::Updating(rx) => match rx.try_recv() {
+            Ok(Ok(outcome)) => { group::finish(s, tx, outcome); return true; }
+            Ok(Err(error)) => {
+                slot.lanes.sidebar.force();
+                draft.stage = Stage::Error(error);
+                return true;
+            }
+            Err(TryRecvError::Disconnected) => { draft.stage = Stage::Error("Update interrupted.".into()); return true; }
+            Err(TryRecvError::Empty) => {}
+        },
         Stage::Debounce(_) => {}
         _ => return false,
     }
@@ -239,7 +263,8 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let Some(draft) = &s.kernel.slots.get(&TEAMS).new_chat else { return Vec::new() };
     let kit = opencode_ui::palette::kit(p);
     let forwarding = draft.forward.is_some();
-    let title = if forwarding { "Forward this message" } else { "New chat" };
+    let title = if let Some(group) = &draft.group { group.title() }
+        else if forwarding { "Forward this message" } else { "New chat" };
     let mut card = widgets::dialog_card(p, widgets::DialogKind::Form)
         .key("new-chat-card").label(title).modal_tx(true, close_new_chat)
         .padding(18.0).gap(12.0)
@@ -266,11 +291,13 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         Some(_) if draft.selected.is_empty() => "Type a name, email or chat",
         _ => "Type a name or email",
     };
-    card = card.child(TextInput::new(&draft.query).width(None).large()
-        .label("To").placeholder(placeholder).disabled(draft.creating())
-        .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.query))
-        .on_change(query_changed)
-        .build(&kit).key("new-chat-query"));
+    if draft.group.as_ref().is_none_or(group::Draft::adding) {
+        card = card.child(TextInput::new(&draft.query).width(None).large()
+            .label("To").placeholder(placeholder).disabled(draft.creating())
+            .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.query))
+            .on_change(query_changed)
+            .build(&kit).key("new-chat-query"));
+    }
     let chats = draft.forward.as_ref().filter(|_| draft.selected.is_empty() && !draft.creating())
         .and_then(|f| f.options(p, draft));
     let has_chats = chats.is_some();
@@ -299,23 +326,30 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         Stage::Error(error) => card = card.child(text(error.clone()).font(BODY).color(p.danger).wrap()),
         _ => {}
     }
-    let (label, placeholder) = if forwarding { ("Note", "Add a message (optional)") } else { ("First message", "Type a message") };
-    card = card.child(TextInput::new(&draft.message).width(None).large()
-        .label(label).placeholder(placeholder).disabled(draft.creating())
-        .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.message))
-        .on_submit(submit).build(&kit).key(if forwarding { "teams-forward-note" } else { "new-chat-message" }));
+    if let Some(group) = &draft.group {
+        card = card.child(group.fields(p, draft));
+    } else {
+        let (label, placeholder) = if forwarding { ("Note", "Add a message (optional)") } else { ("First message", "Type a message") };
+        card = card.child(TextInput::new(&draft.message).width(None).large()
+            .label(label).placeholder(placeholder).disabled(draft.creating())
+            .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.message))
+            .on_submit(submit).build(&kit).key(if forwarding { "teams-forward-note" } else { "new-chat-message" }));
+    }
     let mut actions = row().w_full().justify_end().gap(8.0);
     if !draft.creating() {
         actions = actions.child(row().key("new-chat-cancel").role("button").label("Cancel")
             .px(14.0).h(32.0).center().radius(6.0).hover(p.hover)
             .on_press(close_new_chat).child(text("Cancel").font(BODY).color(p.text)));
     }
-    let label = if forwarding {
+    let label = if let Some(group) = &draft.group {
+        if draft.creating() { "Updating…" } else { group.confirm() }
+    } else if forwarding {
         if draft.creating() { "Forwarding…" } else { "Forward" }
     } else if draft.creating() { "Starting…" } else if draft.existing.is_some() && draft.message.text.trim().is_empty() {
         "Open chat"
     } else { "Send" };
-    let button = row().key(if forwarding { "teams-forward-submit" } else { "new-chat-submit" }).role("button").label(label)
+    let key = if draft.group.is_some() { "teams-group-submit" } else if forwarding { "teams-forward-submit" } else { "new-chat-submit" };
+    let button = row().key(key).role("button").label(label)
         .px(14.0).h(32.0).center().radius(6.0).fill(p.text)
         .child(text(label).font(BODY_MED).color(p.bg_base));
     actions = actions.child(if draft.can_submit() { button.on_press(submit) } else { button.opacity(0.45) });

@@ -97,6 +97,8 @@ pub struct Message {
     pub chat_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_type: Option<String>,
     pub sender_name: String,
     pub sender_id: String,
     /// Raw Teams HTML. Parsed into blocks at render time by `html.rs`.

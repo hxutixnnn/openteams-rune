@@ -29,6 +29,7 @@ pub(super) fn open_list_menu(s: &mut App, at: rune::PointerPress, tx: &mut Tx) {
 pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::PointerPress, tx: &mut Tx) {
     crate::session_menu::hydrate(s);
     let (server, id) = s.inbox_target(key);
+    let group = crate::teams::enabled() && crate::teams::can_manage_group(s, &id);
     let pin = PinRef::new(server.clone(), id.clone());
     let pinned = pins::state(s).doc.is_pinned(&pin);
     let target = crate::session_menu::Target::on(&server, &id, crate::session_menu::Spot::Row);
@@ -49,6 +50,7 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
     if let Some(crate::session_menu::Line::Sub { id: sub_id, title, menu: sub }) = copy_sub {
         menu = menu.submenu(sub_id, title, sub);
     }
+    if group { menu = menu.item(Item::new("leave-chat", "Leave chat")); }
     let menu = menu
         .item(Item::new("export", format!("{}\u{2026}", t!("common.export"))).enabled(!s.exporting(&server, &id)))
         .separator()
@@ -61,6 +63,8 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
         match picked {
             // Pins are shared with the other sidebar layouts (`usePins`).
             Some("pin") => pins::update(s, |doc| if pinned { doc.unpin(&pin) } else { doc.pin(pin) }),
+            Some("rename") if group => crate::teams::rename_group(s, &id, tx),
+            Some("leave-chat") if group => crate::teams::leave_group(s, &id, tx),
             Some("rename") => s.open_rename_dialog(&target),
             Some(action @ ("regenerate-title" | "export" | "read" | "unread")) => crate::session_menu::run(s, &target, action, tx),
             Some(action) if action.starts_with("copy:") => crate::session_menu::run(s, &target, action, tx),

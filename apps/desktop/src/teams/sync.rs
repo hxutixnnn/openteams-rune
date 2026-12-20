@@ -105,6 +105,7 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     super::saved::reset(s);
     let slot = s.kernel.slots.get_mut(&TEAMS);
     if slot.session.as_ref().is_some_and(|old| old.account_id != sess.account_id || old.tenant_id != sess.tenant_id) {
+        slot.left_chats.clear();
         if slot.new_chat.take().is_some() {
             opencode_kernel::AppOverlays::on_overlay_closed(s, super::NEW_CHAT_OVERLAY_ID);
         }
@@ -232,6 +233,8 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
     let selected = target.map(session_id_for);
     if catalog {
         let mut sessions = model::parse_sessions(&data["sessions"]);
+        let left = &s.kernel.slots.get(&TEAMS).left_chats;
+        sessions.retain(|info| !left.contains(info.id.as_str()));
         let ids: std::collections::HashSet<_> = sessions.iter().map(|v| v.id.clone()).collect();
         sessions.extend(std::mem::take(&mut *s.sessions).into_iter().filter(|v| !ids.contains(&v.id)));
         *s.sessions = sessions;
@@ -240,7 +243,9 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
         projects.extend(std::mem::take(&mut *s.projects).into_iter().filter(|v| !ids.contains(&v.id)));
         *s.projects = projects;
         if let Some(mapping) = data["teams"]["mapping"].as_object() {
-            s.kernel.slots.get_mut(&TEAMS).chat_by_session.extend(mapping.iter().filter_map(|(k,v)| Some((k.clone(), v.as_str()?.to_owned()))));
+            let slot = s.kernel.slots.get_mut(&TEAMS);
+            slot.chat_by_session.extend(mapping.iter().filter(|(k, _)| !slot.left_chats.contains(k.as_str()))
+                .filter_map(|(k,v)| Some((k.clone(), v.as_str()?.to_owned()))));
         }
     }
     for (sid, messages) in transcripts {
@@ -258,6 +263,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
             for (id, value) in values {
                 if key == "messages" {
                     reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]
+                        || prev["activity"] != value["activity"]
                         || prev["forwarded"] != value["forwarded"]
                         || prev["sourceHtml"] != value["sourceHtml"]
                         || prev["previewCard"] != value["previewCard"]
@@ -275,7 +281,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
                 if key == "messages" || dest.get(id).is_none() {
                     dest[id] = value.clone();
                 } else if selected.as_ref() == Some(id) {
-                    for field in ["messages", "incomingIds", "shared", "people", "peopleIds"] {
+                    for field in ["messages", "incomingIds", "shared", "people", "peopleIds", "roster", "chatType"] {
                         dest[id][field] = value[field].clone();
                     }
                 } else if selected.is_none() && let Some(fields) = value.as_object() {

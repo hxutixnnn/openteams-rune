@@ -9,6 +9,7 @@ description = "OpenTeams data layer: Teams client, domain types, cache, sign-in,
 base64.workspace = true
 getrandom = "0.3"
 percent-encoding = "2"
+roxmltree = "0.21"
 rune.workspace = true
 serde.workspace = true
 serde_json.workspace = true

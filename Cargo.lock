@@ -6526,6 +6526,7 @@ dependencies = [
  "objc2-user-notifications 0.3.2",
  "objc2-web-kit",
  "percent-encoding",
+ "roxmltree",
  "rune",
  "serde",
  "serde_json",

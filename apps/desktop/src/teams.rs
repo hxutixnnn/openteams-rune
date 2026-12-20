@@ -109,6 +109,7 @@ pub struct TeamsSlot {
     pub copied_message: Option<String>,
     pub sidebar_filter: rune::TextEdit,
     new_chat: Option<new_chat::NewChat>,
+    left_chats: std::collections::HashSet<String>,
     uploads: HashMap<String, Vec<uploads::Upload>>,
 }
 

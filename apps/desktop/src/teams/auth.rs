@@ -43,6 +43,7 @@ pub fn sign_out(s: &mut App) {
     let _ = teams_core::keychain::delete_session();
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let new_chat_open = slot.new_chat.take().is_some();
+    slot.left_chats.clear();
     slot.uploads.clear();
     slot.realtime = Default::default();
     super::search::reset(slot);

@@ -4,7 +4,7 @@ use rune_kit::ScrollBar;
 use crate::App;
 use crate::palette::Pal;
 
-use super::{BODY, BODY_MED, CAPTION, TEAMS};
+use super::{BODY, BODY_MED, CAPTION, TEAMS, add_people, can_manage_group, leave_group, remove_person, rename_group};
 use super::images::{avatar, person_photo_key};
 
 fn person_row(s: &App, p: &Pal, name: &str, person: Option<&str>) -> El {
@@ -29,6 +29,17 @@ fn line_row(p: &Pal, key: &str, label: &str) -> El {
         .py(6.0)
         .center_y()
         .child(text(label.to_string()).font(BODY).color(p.text).grow(1.0).shrink().truncate())
+}
+
+fn action(p: &Pal, key: &str, label: &str) -> El {
+    row().key(key.to_owned()).role("button").label(label.to_owned()).h(28.0).px(8.0)
+        .center().radius(6.0).fill(p.layer1).hover(p.hover).child(text(label.to_owned()).font(CAPTION).color(p.text))
+}
+
+pub fn header_rename_group(s: &App, p: &Pal, sid: &str) -> Option<El> {
+    if !can_manage_group(s, sid) { return None; }
+    let sid = sid.to_owned();
+    Some(action(p, "teams-group-rename", "Rename").on_press(move |s: &mut App, tx: &mut Tx| rename_group(s, &sid, tx)))
 }
 
 pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
@@ -327,6 +338,15 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
             content.push(line_row(p, "teams-shared-empty", "No shared items yet"));
         }
     } else {
+        let group = can_manage_group(s, session_id);
+        let direct = slot.chat_by_session.get(session_id).is_some_and(|id| id.ends_with("@unq.gbl.spaces"))
+            && ext["chatType"].as_str().is_some_and(|kind| kind.eq_ignore_ascii_case("chat"));
+        if slot.session.is_some() && (group || direct) {
+            let sid = session_id.to_owned();
+            content.push(row().w_full().px(8.0).pt(10.0)
+                .child(action(p, "teams-group-add", "Add people").w_full()
+                    .on_press(move |s: &mut App, tx: &mut Tx| add_people(s, &sid, tx))));
+        }
         content.push(
             text("People in this chat")
                 .font(CAPTION)
@@ -344,8 +364,27 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
         if people.is_empty() {
             content.push(line_row(p, "teams-no-members", "No members listed"));
         }
-        for name in &people {
-            content.push(person_row(s, p, name, ext["peopleIds"][name.as_str()].as_str()));
+        if group && let Some(session) = &slot.session {
+            let members: Vec<teams_core::domain::Person> = serde_json::from_value(ext["roster"].clone()).unwrap_or_default();
+            for person in members {
+                let sid = session_id.to_owned();
+                let name = if person.name.is_empty() { &person.id } else { &person.name };
+                let mut item = person_row(s, p, name, Some(&person.id));
+                if !teams_core::client::group::same_person(&person.id, &session.account_id)
+                    && teams_core::client::oid_of(&person.id).is_some() {
+                    item = item.child(action(p, &format!("teams-group-remove-{}", person.id), "Remove")
+                        .label(format!("Remove {name} from chat"))
+                        .on_press(move |s: &mut App, tx: &mut Tx| remove_person(s, &sid, tx, person.clone())));
+                }
+                content.push(item);
+            }
+            let sid = session_id.to_owned();
+            content.push(row().w_full().padding(8.0).child(action(p, "teams-group-leave", "Leave chat")
+                .on_press(move |s: &mut App, tx: &mut Tx| leave_group(s, &sid, tx))));
+        } else {
+            for name in &people {
+                content.push(person_row(s, p, name, ext["peopleIds"][name.as_str()].as_str()));
+            }
         }
     }
     col()

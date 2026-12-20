@@ -119,9 +119,9 @@ impl HttpTeamsRead {
                     if deleted(&lm["properties"]) {
                         "This message has been deleted".to_string()
                     } else {
-                        lm.get("content").and_then(|c| c.as_str())
-                            .map(|c| crate::html::one_line(&crate::html::plain_text(c)))
-                            .unwrap_or_default()
+                        let content = lm["content"].as_str().unwrap_or_default();
+                        group::activity(lm["messageType"].as_str().unwrap_or_default(), content, &members, &self.session.account_id)
+                            .unwrap_or_else(|| crate::html::one_line(&crate::html::plain_text(content)))
                     },
                     s(lm, "originalArrivalTime").unwrap_or_default(),
                     s(lm, "id").unwrap_or_default(),
@@ -158,7 +158,7 @@ impl HttpTeamsRead {
         })
     }
 
-    fn parse_message(&self, chat_id: &str, v: &Value) -> Option<Message> {
+    pub fn parse_message(&self, chat_id: &str, v: &Value) -> Option<Message> {
         let id = s(v, "id")?;
         let html = s(v, "content").unwrap_or_default();
         let sender_id = match v.get("from") {
@@ -190,6 +190,7 @@ impl HttpTeamsRead {
             id,
             chat_id: chat_id.to_string(),
             parent_message_id: s(v, "parentMessageId"),
+            message_type: s(v, "messageType").or_else(|| s(v, "messagetype")),
             sender_name: s(v, "imDisplayName").unwrap_or_default(),
             sender_id,
             html: html.clone(),
@@ -775,6 +776,7 @@ pub use parse::*;
 pub mod realtime;
 pub mod search;
 pub mod saved;
+pub mod group;
 pub mod forward;
 pub mod preview;
 mod reactions;

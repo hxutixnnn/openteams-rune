@@ -84,14 +84,16 @@ pub(crate) fn fixture_json(
             let by_id: HashMap<String, &Message> = sorted.iter().map(|m| (m.id.clone(), *m)).collect();
             let mut previous = None;
             for first in sorted {
-                let first_mine = is_mine(first, self_id, self_name);
+                let activity = teams_core::client::group::activity(first.message_type.as_deref().unwrap_or_default(), &first.html, &chat.members, self_id);
+                let first_mine = activity.is_none() && is_mine(first, self_id, self_name);
                 let first_ms = teams_core::client::arrival_ms(&first.arrival).unwrap_or(0);
                 let first_day = if first_ms > 0 { teams_core::client::local_day(first_ms) } else { i64::MIN };
                 let deleted = first.properties.as_deref()
                     .filter(|props| props.contains("deletetime") || props.contains("deleteTime"))
                     .and_then(|props| serde_json::from_str(props).ok())
                     .is_some_and(|props| teams_core::client::deleted(&props));
-                let text = if deleted { "This message has been deleted".to_owned() } else { body_markdown(first, &by_id) };
+                let text = if deleted { "This message has been deleted".to_owned() }
+                    else { activity.clone().unwrap_or_else(|| body_markdown(first, &by_id)) };
                 if text.is_empty() {
                     continue;
                 }
@@ -101,7 +103,7 @@ pub(crate) fn fixture_json(
                 let stacked = !new_day && !first.sender_id.is_empty() && previous.is_some_and(|(sender, ms, _)| {
                     sender == first.sender_id.as_str() && ms > 0 && first_ms - ms <= 300_000
                 });
-                previous = Some((first.sender_id.as_str(), first_ms, first_day));
+                previous = Some((if activity.is_some() { "" } else { first.sender_id.as_str() }, first_ms, first_day));
                 let mut emoji: HashMap<String, String> = teams_core::html::inline_emojis(&first.html).into_iter()
                     .filter(|(_, url)| teams_core::client::media_access(url).is_ok()).collect();
                 for key in shortcode_keys(&text) {
@@ -203,6 +205,7 @@ pub(crate) fn fixture_json(
                     })
                     .unwrap_or_default();
                 headers.insert(mid.clone(), serde_json::json!({
+                    "activity": activity,
                     "sender": first.sender_name,
                     "senderId": first.sender_id,
                     "messageId": first.id,
@@ -234,7 +237,7 @@ pub(crate) fn fixture_json(
                     }));
                 } else {
                     let name = if first.sender_name.is_empty() { "Unknown".to_string() } else { first.sender_name.clone() };
-                    if !people.contains(&name) {
+                    if activity.is_none() && !people.contains(&name) {
                         people.push(name.clone());
                     }
                     items.push(serde_json::json!({
@@ -300,6 +303,8 @@ pub(crate) fn fixture_json(
             sid.clone(),
             serde_json::json!({
                 "people": people,
+                "roster": chat.members,
+                "chatType": chat.thread_type,
                 "preview": chat.preview,
                 "lastId": chat.last_id,
                 "peopleIds": people_ids,

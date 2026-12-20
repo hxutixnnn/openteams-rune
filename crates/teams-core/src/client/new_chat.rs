@@ -40,13 +40,19 @@ pub(super) fn synthetic_response(dir: &Path, file: &str, request: Value) -> Resu
 }
 
 pub fn search_people(session: &Session, query: &str, synthetic: Option<&Path>) -> Result<Vec<Recipient>, String> {
-    search_recipients(session, query, synthetic, false)
+    search_recipients(session, query, synthetic, Picker::NewChat)
 }
 
-pub fn search_recipients(session: &Session, query: &str, synthetic: Option<&Path>, forwarding: bool) -> Result<Vec<Recipient>, String> {
+pub enum Picker { NewChat, Forward, AddToChat }
+
+pub fn search_recipients(session: &Session, query: &str, synthetic: Option<&Path>, picker: Picker) -> Result<Vec<Recipient>, String> {
     let base = directory_base(session).ok_or("No Teams directory available.")?;
-    let profile = if forwarding { "includeChats=true&skypeTeamsInfo=true&source=forwardMessage" } else { "skypeTeamsInfo=true&source=newChat" };
-    let url = format!("{base}/beta/users/searchV2?includeDLs=true&enableGuest=true&includeBots=true&includeEDUsers=true&{profile}");
+    let (lists, profile) = match picker {
+        Picker::NewChat => (true, "skypeTeamsInfo=true&source=newChat"),
+        Picker::Forward => (true, "includeChats=true&skypeTeamsInfo=true&source=forwardMessage"),
+        Picker::AddToChat => (false, "includeChats=true&skypeTeamsInfo=true&source=addToChat"),
+    };
+    let url = format!("{base}/beta/users/searchV2?includeDLs={lists}&enableGuest=true&includeBots=true&includeEDUsers=true&{profile}");
     let data = if let Some(dir) = synthetic {
         synthetic_response(dir, "people.json", json!({"type":"people_search","method":"POST","url":url,"body":query}))?
     } else {

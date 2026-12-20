@@ -70,7 +70,14 @@ fn synthetic_sidebar(dir: &std::path::Path, cache: &Cache) -> (Vec<Chat>, Vec<Fo
 fn synthetic_messages(dir: &std::path::Path, cache: &Cache, chat_id: &str) -> Result<Vec<Message>, String> {
     synthetic_delay();
     let bytes = std::fs::read(dir.join(format!("messages/{chat_id}.json"))).map_err(|e| e.to_string())?;
-    let list: Vec<Message> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let list: Vec<Message> = if bytes.first() == Some(&b'{') {
+        let page: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        let client = HttpTeamsRead::new(synthetic_session());
+        page["messages"].as_array().ok_or("Missing synthetic messages")?.iter()
+            .filter_map(|v| client.parse_message(chat_id, v)).collect()
+    } else {
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
+    };
     let _ = cache.save_messages(chat_id, &list);
     rune::marks::mark("teams.fetch.history");
     Ok(list)

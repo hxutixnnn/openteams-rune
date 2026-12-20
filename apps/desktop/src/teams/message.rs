@@ -247,6 +247,11 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
 
 pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>, body: El) -> El {
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
+    if let Some(line) = meta["activity"].as_str() {
+        return col().w_full().children(date_divider(p, id, meta))
+            .child(row().w_full().center().px(12.0).py(6.0)
+                .child(text(line.to_owned()).key(format!("teams-activity-{id}")).font(CAPTION).color(p.muted).wrap()));
+    }
     if !meta.is_object() {
         return match incoming {
             Some(source) => col().child(body).children(session_view::timeline::default_user_menu(s, p, id, source)),
