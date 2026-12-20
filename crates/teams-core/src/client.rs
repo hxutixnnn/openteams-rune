@@ -526,8 +526,6 @@ pub fn send_message_with_client_id(
     if text.trim().is_empty() && uploads.is_empty() {
         return Err("empty message".to_string());
     }
-    let timestamp = iso_now();
-    let sender = format!("8:orgid:{}", session.account_id);
     let mentions_json: Vec<Value> = mentions
         .iter()
         .enumerate()
@@ -596,14 +594,7 @@ pub fn send_message_with_client_id(
     if content.len() > 28_000 {
         return Err("message too large".to_string());
     }
-    let body = serde_json::json!({
-        "id": "-1", "type": "Message", "conversationid": chat_id,
-        "conversationLink": format!("blah/{chat_id}"), "from": sender, "fromUserId": sender,
-        "composetime": timestamp, "originalarrivaltime": timestamp,
-        "content": content, "messagetype": messagetype, "contenttype": "Text",
-        "imdisplayname": session.display_name, "clientmessageid": if client_id.is_empty() { new_client_message_id() } else { client_id.to_string() },
-        "callId": "", "state": 0, "version": "0", "amsreferences": ams, "properties": properties
-    });
+    let body = message_envelope(session, chat_id, client_id, &content, messagetype, &ams, properties);
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let reply_json = reply.map(|r| {
             serde_json::json!({
@@ -631,6 +622,19 @@ pub fn send_message_with_client_id(
         return Err("send outcome unknown".to_string());
     }
     Ok(id.to_string())
+}
+
+fn message_envelope(session: &Session, chat_id: &str, client_id: &str, content: &str, kind: &str, ams: &[&str], properties: Value) -> Value {
+    let timestamp = iso_now();
+    let sender = format!("8:orgid:{}", session.account_id);
+    serde_json::json!({
+        "id": "-1", "type": "Message", "conversationid": chat_id,
+        "conversationLink": format!("blah/{chat_id}"), "from": sender, "fromUserId": sender,
+        "composetime": timestamp, "originalarrivaltime": timestamp,
+        "content": content, "messagetype": kind, "contenttype": "Text",
+        "imdisplayname": session.display_name, "clientmessageid": if client_id.is_empty() { new_client_message_id() } else { client_id.to_string() },
+        "callId": "", "state": 0, "version": "0", "amsreferences": ams, "properties": properties
+    })
 }
 
 pub fn set_reaction(session: &Session, chat_id: &str, message_id: &str, key: &str) -> Result<(), String> {
@@ -764,6 +768,7 @@ mod parse;
 pub use parse::*;
 pub mod realtime;
 pub mod search;
+pub mod forward;
 mod reactions;
 pub use reactions::*;
 mod auth;

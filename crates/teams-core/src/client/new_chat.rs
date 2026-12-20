@@ -32,7 +32,7 @@ fn post(url: &str, token: &str, content_type: &str, body: &str) -> Result<ureq::
         })
 }
 
-fn synthetic_response(dir: &Path, file: &str, request: Value) -> Result<Value, String> {
+pub(super) fn synthetic_response(dir: &Path, file: &str, request: Value) -> Result<Value, String> {
     let path = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND").ok_or("Missing synthetic outbound path")?;
     write_synthetic_outbound(&path, &request);
     let data = std::fs::read(dir.join(file)).map_err(|e| e.to_string())?;
@@ -40,8 +40,13 @@ fn synthetic_response(dir: &Path, file: &str, request: Value) -> Result<Value, S
 }
 
 pub fn search_people(session: &Session, query: &str, synthetic: Option<&Path>) -> Result<Vec<Recipient>, String> {
+    search_recipients(session, query, synthetic, false)
+}
+
+pub fn search_recipients(session: &Session, query: &str, synthetic: Option<&Path>, forwarding: bool) -> Result<Vec<Recipient>, String> {
     let base = directory_base(session).ok_or("No Teams directory available.")?;
-    let url = format!("{base}/beta/users/searchV2?includeDLs=true&enableGuest=true&includeBots=true&includeEDUsers=true&skypeTeamsInfo=true&source=newChat");
+    let profile = if forwarding { "includeChats=true&skypeTeamsInfo=true&source=forwardMessage" } else { "skypeTeamsInfo=true&source=newChat" };
+    let url = format!("{base}/beta/users/searchV2?includeDLs=true&enableGuest=true&includeBots=true&includeEDUsers=true&{profile}");
     let data = if let Some(dir) = synthetic {
         synthetic_response(dir, "people.json", json!({"type":"people_search","method":"POST","url":url,"body":query}))?
     } else {

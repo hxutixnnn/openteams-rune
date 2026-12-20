@@ -102,6 +102,12 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
 }
 
 fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    if slot.session.as_ref().is_some_and(|old| old.account_id != sess.account_id || old.tenant_id != sess.tenant_id)
+        && slot.new_chat.take().is_some()
+    {
+        opencode_kernel::AppOverlays::on_overlay_closed(s, super::NEW_CHAT_OVERLAY_ID);
+    }
     let _ = teams_core::keychain::save_session(&sess);
     teams_core::signin::silent_stop();
     let cache = Cache::for_session(&sess.account_id, &sess.tenant_id);
@@ -250,6 +256,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
             for (id, value) in values {
                 if key == "messages" {
                     reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]
+                        || prev["forwarded"] != value["forwarded"]
                         || prev["preview"] != value["preview"] || prev["receipt"] != value["receipt"]);
                     if let Some(emoji) = value["emoji"].as_object() {
                         emoji_urls.extend(emoji.values().filter_map(|url| url.as_str().map(str::to_owned)));

@@ -106,6 +106,9 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
     if meta["messageId"].as_str().is_some_and(|mid| !mid.is_empty()) {
         menu = menu.item(Item::new("reply", "Reply").icon(&ic::OUTLINE_UNDO))
             .item(Item::new("pin", if is_message_pinned(s, meta) { "Unpin" } else { "Pin" }));
+        if super::new_chat::can_forward(s, meta) {
+            menu = menu.item(Item::new("forward", "Forward"));
+        }
         if incoming.is_none() {
             menu = menu.separator().item(Item::new("edit", "Edit").icon(&ic::EDIT))
                 .item(Item::new("delete", "Delete").icon(&ic::OUTLINE_TRASH).danger(true));
@@ -139,6 +142,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
     let msg_id = meta["messageId"].as_str().unwrap_or_default();
     let mid_owned = msg_id.to_owned();
     match action {
+        "forward" => super::new_chat::open_forward(s, tx, &sid, id),
         "reply" => {
             let quote = teams_core::client::ReplyQuote {
                 message_id: msg_id.to_string(),
@@ -315,7 +319,10 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
     let key = meta["senderId"].as_str().and_then(person_photo_key);
     let u_divider = if mine { None } else { unread_divider(s, p, id) };
-    let stacked = meta["stacked"] == true && u_divider.is_none() && divider.is_none();
+    let forwarded = meta["forwarded"].as_str().filter(|_| !is_deleted).map(|label| {
+        text(label.to_owned()).key(format!("teams-forwarded-{id}")).font(CAPTION).color(p.info).wrap()
+    });
+    let stacked = meta["stacked"] == true && u_divider.is_none() && divider.is_none() && forwarded.is_none();
     let size = if compact { 22.0 } else { 30.0 };
     let avatar = if stacked { el().w(size) } else { avatar(s, p, key.as_deref(), sender, size).key("teams-avatar") };
     let header = row().key("teams-sender").center_y().gap(if compact { 5.0 } else { 8.0 }).wrap()
@@ -327,7 +334,8 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .children((!is_deleted).then(|| opencode_ui::style::hover_reveal(actions)));
     let bubble = col().grow(1.0).key(if mine { "teams-outgoing" } else { "teams-incoming" }).min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if stacked { 1.0 } else if compact { 4.0 } else { 9.0 })
         .corners(if compact { [3.0, 8.0, 8.0, 8.0] } else { [3.0, 12.0, 12.0, 12.0] }).fill(if highlighted { p.info.alpha(0.14) } else { p.bg_base.alpha(0.0) }).hover(p.hover).hover_group_focus()
-        .child(if stacked { opencode_ui::style::hover_reveal(header.pin(None, Some(0.0), Some(0.0), None)) } else { header }).child(body).children(cards_row).children(reactions_row).children(floating);
+        .child(if stacked { opencode_ui::style::hover_reveal(header.pin(None, Some(0.0), Some(0.0), None)) } else { header })
+        .children(forwarded).child(body).children(cards_row).children(reactions_row).children(floating);
     let bubble = if is_deleted { bubble } else { bubble.on_secondary_press(context) };
     let inc_row = row().w_full().child(row().w_frac(0.86).gap(if compact { 6.0 } else { 9.0 }).child(avatar).child(bubble));
 

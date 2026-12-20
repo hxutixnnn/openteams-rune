@@ -192,6 +192,7 @@ pub(crate) fn fixture_json(
                     "sender": first.sender_name,
                     "senderId": first.sender_id,
                     "messageId": first.id,
+                    "forwarded": teams_core::client::forward::attribution(first, chats, self_id, self_name),
                     "arrival": first.arrival,
                     "preview": preview,
                     "deleted": deleted,

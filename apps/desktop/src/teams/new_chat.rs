@@ -17,6 +17,9 @@ use super::{BODY, BODY_MED, CAPTION, TEAMS, auth_ui_active, open_signin};
 use crate::App;
 use crate::palette::Pal;
 
+mod forward;
+pub(super) use forward::{can_forward, open_forward};
+
 pub const NEW_CHAT_OVERLAY_ID: &str = "dialog.teams_new_chat";
 
 #[derive(Default)]
@@ -27,6 +30,7 @@ enum Stage {
     Searching(Receiver<Result<Vec<Recipient>, String>>),
     Results(Vec<Recipient>),
     Creating(Receiver<Result<String, String>>),
+    Forwarding(Receiver<forward::Outcome>),
     Error(String),
 }
 
@@ -36,17 +40,20 @@ pub(super) struct NewChat {
     message: TextEdit,
     selected: Vec<Recipient>,
     existing: Option<String>,
+    forward: Option<forward::Draft>,
     stage: Stage,
 }
 
 impl NewChat {
     fn creating(&self) -> bool {
-        matches!(self.stage, Stage::Creating(_))
+        matches!(self.stage, Stage::Creating(_) | Stage::Forwarding(_))
     }
 
     fn can_submit(&self) -> bool {
-        !self.creating() && self.query.text.trim().is_empty() && !self.selected.is_empty()
-            && (self.existing.is_some() || !self.message.text.trim().is_empty())
+        !self.creating() && self.query.text.trim().is_empty() && match &self.forward {
+            Some(f) => !self.selected.is_empty() || !f.chats.is_empty(),
+            None => !self.selected.is_empty() && (self.existing.is_some() || !self.message.text.trim().is_empty()),
+        }
     }
 }
 
@@ -58,7 +65,11 @@ pub fn open_new_chat(s: &mut App, tx: &mut Tx) {
     if slot.session.is_none() || slot.new_chat.is_some() {
         return;
     }
-    slot.new_chat = Some(NewChat::default());
+    show(s, tx, NewChat::default());
+}
+
+fn show(s: &mut App, tx: &mut Tx, draft: NewChat) {
+    s.kernel.slots.get_mut(&TEAMS).new_chat = Some(draft);
     s.composer.focused = false;
     s.on_overlay_opened(NEW_CHAT_OVERLAY_ID, tx.focused().map(str::to_owned));
     tx.instant();
@@ -78,13 +89,16 @@ pub fn close_new_chat(s: &mut App, tx: &mut Tx) {
 pub(super) fn change_recipient(s: &mut App, tx: &mut Tx, person: &Recipient) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let Some(draft) = slot.new_chat.as_mut() else { return };
-    if draft.creating() {
+    if draft.creating() || draft.forward.as_ref().is_some_and(|f| !f.chats.is_empty()) {
         return;
     }
     if let Some(pos) = draft.selected.iter().position(|r| r.person.id == person.person.id) {
         draft.selected.remove(pos);
     } else {
         draft.selected.push(person.clone());
+    }
+    if let Some(f) = &mut draft.forward {
+        f.people_id = client::new_client_message_id();
     }
     draft.existing = match (&draft.selected[..], &slot.cache) {
         ([recipient], Some(cache)) => cache.load_chats().into_iter().find(|chat| {
@@ -105,7 +119,7 @@ fn query_changed(s: &mut App, tx: &mut Tx) {
     if draft.creating() {
         return;
     }
-    draft.stage = if draft.query.text.trim().is_empty() {
+    draft.stage = if draft.query.text.trim().is_empty() || draft.forward.as_ref().is_some_and(|f| !f.chats.is_empty()) {
         Stage::Idle
     } else {
         let delay = Duration::from_millis(250);
@@ -123,6 +137,9 @@ fn submit(s: &mut App, tx: &mut Tx) {
     if draft.message.text.len() > 28_000 {
         draft.stage = Stage::Error("Message too long.".into());
         return;
+    }
+    if draft.forward.is_some() {
+        return forward::submit(draft, session, tx);
     }
     if let Some(id) = draft.existing.clone() {
         return finish(s, tx, id);
@@ -183,10 +200,11 @@ pub(super) fn poll_new_chat(s: &mut App, tx: &mut Tx) -> bool {
             let query = draft.query.text.trim().to_owned();
             let session = session.clone();
             let synthetic = synthetic_teams_dir();
+            let forwarding = draft.forward.is_some();
             let (sender, receiver) = channel();
             draft.stage = Stage::Searching(receiver);
             std::thread::spawn(move || {
-                let _ = sender.send(client::search_people(&session, &query, synthetic.as_deref()));
+                let _ = sender.send(client::search_recipients(&session, &query, synthetic.as_deref(), forwarding));
             });
         }
         Stage::Searching(rx) => match rx.try_recv() {
@@ -205,6 +223,11 @@ pub(super) fn poll_new_chat(s: &mut App, tx: &mut Tx) -> bool {
             Err(TryRecvError::Disconnected) => { draft.stage = Stage::Error("Chat creation interrupted.".into()); return true; }
             Err(TryRecvError::Empty) => {}
         },
+        Stage::Forwarding(rx) => match rx.try_recv() {
+            Ok(outcome) => { forward::finish(s, tx, outcome); return true; }
+            Err(TryRecvError::Disconnected) => { draft.stage = Stage::Error("Forward interrupted.".into()); return true; }
+            Err(TryRecvError::Empty) => {}
+        },
         Stage::Debounce(_) => {}
         _ => return false,
     }
@@ -215,12 +238,17 @@ pub(super) fn poll_new_chat(s: &mut App, tx: &mut Tx) -> bool {
 pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let Some(draft) = &s.kernel.slots.get(&TEAMS).new_chat else { return Vec::new() };
     let kit = opencode_ui::palette::kit(p);
+    let forwarding = draft.forward.is_some();
+    let title = if forwarding { "Forward this message" } else { "New chat" };
     let mut card = widgets::dialog_card(p, widgets::DialogKind::Form)
-        .key("new-chat-card").label("New chat").modal_tx(true, close_new_chat)
+        .key("new-chat-card").label(title).modal_tx(true, close_new_chat)
         .padding(18.0).gap(12.0)
-        .child(text("New chat").font(BODY_MED).color(p.text));
+        .child(text(title).font(BODY_MED).color(p.text));
+    if let Some(f) = &draft.forward {
+        card = card.child(f.preview(p, draft));
+    }
     if !draft.selected.is_empty() {
-        let mut chips = row().w_full().wrap().gap(6.0);
+        let mut chips = if forwarding { col().w_full().gap(4.0) } else { row().w_full().wrap().gap(6.0) };
         for person in &draft.selected {
             let recipient = person.clone();
             let chip = row().key(format!("new-chat-remove-{}", person.person.id))
@@ -231,16 +259,28 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 chip.on_press(move |s: &mut App, tx: &mut Tx| change_recipient(s, tx, &recipient))
             });
         }
-        card = card.child(chips);
+        card = card.child(if forwarding { chips.max_h(100.0).scroll_bar_hover("teams-forward-people") } else { chips });
     }
+    let placeholder = match &draft.forward {
+        Some(f) if !f.chats.is_empty() => "Find another chat",
+        Some(_) if draft.selected.is_empty() => "Type a name, email or chat",
+        _ => "Type a name or email",
+    };
     card = card.child(TextInput::new(&draft.query).width(None).large()
-        .label("To").placeholder("Type a name or email").disabled(draft.creating())
+        .label("To").placeholder(placeholder).disabled(draft.creating())
         .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.query))
         .on_change(query_changed)
         .build(&kit).key("new-chat-query"));
+    let chats = draft.forward.as_ref().filter(|_| draft.selected.is_empty() && !draft.creating())
+        .and_then(|f| f.options(p, draft));
+    let has_chats = chats.is_some();
+    card = card.children(chats);
     match &draft.stage {
         Stage::Results(results) if results.is_empty() => {
-            card = card.child(text("No people found").font(BODY).color(p.muted));
+            if !has_chats {
+                let empty = if forwarding { "No matches found" } else { "No people found" };
+                card = card.child(text(empty).font(BODY).color(p.muted));
+            }
         }
         Stage::Results(results) => {
             let mut list = col().w_full().gap(2.0);
@@ -259,20 +299,23 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         Stage::Error(error) => card = card.child(text(error.clone()).font(BODY).color(p.danger).wrap()),
         _ => {}
     }
+    let (label, placeholder) = if forwarding { ("Note", "Add a message (optional)") } else { ("First message", "Type a message") };
     card = card.child(TextInput::new(&draft.message).width(None).large()
-        .label("First message").placeholder("Type a message").disabled(draft.creating())
+        .label(label).placeholder(placeholder).disabled(draft.creating())
         .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.message))
-        .on_submit(submit).build(&kit).key("new-chat-message"));
+        .on_submit(submit).build(&kit).key(if forwarding { "teams-forward-note" } else { "new-chat-message" }));
     let mut actions = row().w_full().justify_end().gap(8.0);
     if !draft.creating() {
         actions = actions.child(row().key("new-chat-cancel").role("button").label("Cancel")
             .px(14.0).h(32.0).center().radius(6.0).hover(p.hover)
             .on_press(close_new_chat).child(text("Cancel").font(BODY).color(p.text)));
     }
-    let label = if draft.creating() { "Starting…" } else if draft.existing.is_some() && draft.message.text.trim().is_empty() {
+    let label = if forwarding {
+        if draft.creating() { "Forwarding…" } else { "Forward" }
+    } else if draft.creating() { "Starting…" } else if draft.existing.is_some() && draft.message.text.trim().is_empty() {
         "Open chat"
     } else { "Send" };
-    let button = row().key("new-chat-submit").role("button").label(label)
+    let button = row().key(if forwarding { "teams-forward-submit" } else { "new-chat-submit" }).role("button").label(label)
         .px(14.0).h(32.0).center().radius(6.0).fill(p.text)
         .child(text(label).font(BODY_MED).color(p.bg_base));
     actions = actions.child(if draft.can_submit() { button.on_press(submit) } else { button.opacity(0.45) });
