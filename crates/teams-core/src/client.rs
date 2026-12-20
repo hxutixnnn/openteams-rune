@@ -514,7 +514,7 @@ pub fn send_message(
     reply: Option<&ReplyQuote>,
     mentions: &[Mention],
 ) -> Result<String, String> {
-    send_message_with_client_id(session, chat_id, text, reply, mentions, &new_client_message_id(), &[], None)
+    send_message_with_client_id(session, chat_id, text, reply, mentions, &new_client_message_id(), &[], None, None)
 }
 
 pub fn send_message_with_client_id(
@@ -526,6 +526,7 @@ pub fn send_message_with_client_id(
     client_id: &str,
     uploads: &[Uploaded],
     formatted: Option<&str>,
+    preview: Option<&preview::Preview>,
 ) -> Result<String, String> {
     if text.trim().is_empty() && uploads.is_empty() {
         return Err("empty message".to_string());
@@ -555,6 +556,7 @@ pub fn send_message_with_client_id(
         "importance": "", "links": "[]", "mentions": mentions_prop, "onbehalfof": Value::Null, "files": "[]", "formatVariant": "TEAMS"
     });
     let has_mentions = !mentions_json.is_empty();
+    if let Some(card) = preview { properties["links"] = Value::String(card.links()); }
     let html_paragraphs = || -> String {
         if text.is_empty() {
             return String::new();
@@ -610,6 +612,7 @@ pub fn send_message_with_client_id(
             })
         });
         let mut line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json, "clientmessageid": body["clientmessageid"]});
+        if preview.is_some() { line["links"] = body["properties"]["links"].clone(); }
         if !uploads.is_empty() {
             line["amsreferences"] = body["amsreferences"].clone();
             line["files"] = body["properties"]["files"].clone();
@@ -682,7 +685,7 @@ pub fn remove_reaction(session: &Session, chat_id: &str, message_id: &str, key: 
     Ok(())
 }
 
-pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &str, formatted: Option<&str>) -> Result<(), String> {
+pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &str, formatted: Option<&str>, preview: Option<&preview::Preview>) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err("empty message".to_string());
     }
@@ -694,6 +697,10 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
         .unwrap_or_default();
     properties.insert("edittime".to_string(), Value::from(now_ms()));
     properties.insert("formatVariant".to_string(), Value::String("TEAMS".to_string()));
+    if preview.is_some() || message.properties.as_deref().and_then(preview::Preview::received).is_some() {
+        properties.remove("urlpreviews");
+        properties.insert("links".into(), Value::String(preview.map_or_else(|| "[]".into(), preview::Preview::links)));
+    }
     let sender = format!("8:orgid:{}", session.account_id);
     let compose = if message.compose_time.is_empty() {
         message.arrival.clone()
@@ -712,7 +719,7 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
     });
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
         let line = serde_json::json!({"type": "edit", "chat": chat_id, "messageId": message.id, "text": text,
-            "messageType":kind, "content": content});
+            "messageType":kind, "content": content, "links":body["properties"]["links"]});
         write_synthetic_outbound(&path, &line);
         return Ok(());
     }
@@ -776,6 +783,7 @@ pub use parse::*;
 pub mod realtime;
 pub mod search;
 pub mod forward;
+pub mod preview;
 mod reactions;
 pub use reactions::*;
 mod auth;

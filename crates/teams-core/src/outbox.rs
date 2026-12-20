@@ -49,6 +49,8 @@ pub struct OutboxRecord {
     pub message_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formatted: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<crate::client::preview::Preview>,
     pub text: String,
     pub arrival: String,
     pub reply: Option<ReplyQuote>,
@@ -182,6 +184,10 @@ pub fn duplicate_message_id(
 }
 
 pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synthetic: Option<&std::path::Path>) -> Result<(), String> {
+    if let Some(preview) = &mut record.preview {
+        preview.resolve(session, synthetic);
+        if !contains(cache, &record.id) { return Err("Message cancelled".into()); }
+    }
     if record.kind == OutboxKind::Send && record.uploads.iter().any(|upload| matches!(upload, Uploaded::File(_))) {
         share_files(session, &record.chat_id, &mut record.uploads, synthetic)?;
         let _guard = lock();
@@ -200,6 +206,7 @@ pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synt
             &record.client_id,
             &record.uploads,
             record.formatted.as_deref(),
+            record.preview.as_ref(),
         )
         .map(|_| ()),
         OutboxKind::Edit => {
@@ -222,7 +229,7 @@ pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synt
                 delivery: String::new(),
                 properties: None,
             });
-            edit_message(session, &record.chat_id, &message, &record.text, record.formatted.as_deref())
+            edit_message(session, &record.chat_id, &message, &record.text, record.formatted.as_deref(), record.preview.as_ref())
         }
         OutboxKind::Delete => delete_message(session, &record.chat_id, &record.message_id),
     }
@@ -266,7 +273,7 @@ pub fn pending_messages(
                 OutboxState::Failed => "failed".to_string(),
             },
             compose_time: arrival.clone(),
-            properties: None,
+            properties: record.preview.as_ref().map(|p| serde_json::json!({"links":p.links()}).to_string()),
         })
         .collect()
 }

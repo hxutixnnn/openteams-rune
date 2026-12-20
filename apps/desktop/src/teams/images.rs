@@ -119,6 +119,25 @@ pub fn install_image_fetch(s: &mut App) {
     let web_state = state.clone();
     let web = Arc::new(move |url: &str| fetch_teams_image(&web_state, url));
     let files = Arc::new(move |directory: &str, path: &str| -> Result<Vec<u8>, String> {
+        if path == "preview.jpg"
+            && let Some((scope, src)) = directory.strip_prefix(PREVIEW_DIR).and_then(|dir| dir.split_once(':'))
+        {
+            let (session, cache) = {
+                let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                (guard.session.clone(), guard.cache.clone())
+            };
+            if scope != photo_scope(session.as_ref()) { return Err("Account changed".into()); }
+            let session = session.ok_or("Signed out")?;
+            if let Some(bytes) = cache.as_ref().and_then(|cache| cache.load_image(directory)).filter(|b| image_magic_ok(b)) {
+                return Ok(bytes);
+            }
+            let synthetic = super::lanes::synthetic_teams_dir();
+            if crate::headless() && synthetic.is_none() { return Err("No preview fixture".into()); }
+            let bytes = teams_core::client::preview::thumbnail(&session, src, synthetic.as_deref())
+                .filter(|b| image_magic_ok(b)).ok_or("No preview image")?;
+            if let Some(cache) = cache { let _ = cache.save_image(directory, &bytes); }
+            return Ok(bytes);
+        }
         if path == "avatar.jpg"
             && let Some((scope, key)) = directory.strip_prefix(PHOTO_DIR).and_then(|dir| dir.split_once(':'))
         {
@@ -160,6 +179,7 @@ pub(crate) fn sync_image_state(s: &mut App) {
 }
 
 pub(super) const PHOTO_DIR: &str = "\0teams-photo:";
+pub(super) const PREVIEW_DIR: &str = "\0teams-preview:";
 
 const AVATAR: TextStyle = TextStyle::new(9.0, 530.0).lh(16.0);
 

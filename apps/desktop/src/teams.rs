@@ -24,6 +24,7 @@ mod realtime;
 mod sidebar;
 mod composer;
 pub(crate) mod formatting;
+mod previews;
 mod new_chat;
 mod search;
 pub(crate) mod uploads;
@@ -98,6 +99,7 @@ pub struct TeamsSlot {
     pub chat_muted_overrides: HashMap<String, bool>,
     drafts: HashMap<String, formatting::Draft>,
     formatting: formatting::State,
+    previews: previews::State,
     pub active_draft_session: Option<String>,
     pub typing_cleared: std::collections::HashSet<String>,
     pub compact_density: bool,

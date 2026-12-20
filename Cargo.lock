@@ -6531,6 +6531,7 @@ dependencies = [
  "sha2",
  "tungstenite",
  "ureq",
+ "url",
 ]
 
 [[package]]

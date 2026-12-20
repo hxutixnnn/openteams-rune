@@ -259,6 +259,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
                     reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]
                         || prev["forwarded"] != value["forwarded"]
                         || prev["sourceHtml"] != value["sourceHtml"]
+                        || prev["previewCard"] != value["previewCard"]
                         || prev["newDay"] != value["newDay"] || prev["stacked"] != value["stacked"]
                         || prev["preview"] != value["preview"] || prev["receipt"] != value["receipt"]);
                     if let Some(emoji) = value["emoji"].as_object() {
@@ -309,8 +310,9 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let new_chat_changed = super::new_chat::poll_new_chat(s, _tx);
     let search_changed = super::search::poll(s, _tx);
     let draft_changed = sync_draft(s);
+    let preview_changed = super::previews::poll(s, _tx);
     let live_changed = super::realtime::poll(s.kernel.slots.get_mut(&TEAMS), _tx);
-    let changed = poll_chat(s) || live_changed || draft_changed || new_chat_changed || uploads_changed || search_changed;
+    let changed = poll_chat(s) || live_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed || search_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }
@@ -390,6 +392,7 @@ fn poll_chat(s: &mut App) -> bool {
                             let id = super::util::message_id_for(chat, message_id);
                             slot.edited_text.remove(&id);
                             slot.formatting.edited.remove(&id);
+                            slot.previews.edited.remove(&id);
                         }
                     }
                     teams_core::outbox::OutboxKind::Delete => {

@@ -213,6 +213,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
                     kind: teams_core::outbox::OutboxKind::Delete,
                     message_id: mid_owned.clone(),
                     formatted: None,
+                    preview: None,
                     text: String::new(),
                     arrival: teams_core::client::iso_now(),
                     reply: None,
@@ -261,7 +262,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         )
     };
     let reactions_row = if is_deleted { None } else { reaction_strip(s, p, id, meta) };
-    let cards_row = if is_deleted { None } else { attachment_and_link_cards(p, id, meta) };
+    let cards_row = if is_deleted { None } else { attachment_and_link_cards(s, p, id, meta) };
     let is_pinned = !is_deleted && is_message_pinned(s, meta);
     let pinned_tag = is_pinned.then(|| text("Pinned").key(format!("teams-pinned-badge-{id}")).font(CAPTION).color(p.info));
     let is_copied = !is_deleted && s.kernel.slots.get(&TEAMS).copied_message.as_deref() == Some(id);
@@ -371,7 +372,7 @@ pub(crate) fn file_badge(name: &str, kind: &str) -> String {
     "FILE".to_string()
 }
 
-fn attachment_and_link_cards(p: &Pal, id: &str, meta: &serde_json::Value) -> Option<El> {
+fn attachment_and_link_cards(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Option<El> {
     let mut cards: Vec<El> = Vec::new();
     if let Some(attachments) = meta["attachments"].as_array() {
         for (idx, att) in attachments.iter().enumerate() {
@@ -434,43 +435,7 @@ fn attachment_and_link_cards(p: &Pal, id: &str, meta: &serde_json::Value) -> Opt
             );
         }
     }
-    if let Some(links) = meta["links"].as_array() {
-        for (idx, link) in links.iter().enumerate() {
-            let title = link["title"].as_str().filter(|s| !s.is_empty()).unwrap_or("Link").to_string();
-            let host = link["host"].as_str().filter(|s| !s.is_empty()).unwrap_or("web").to_string();
-            let target_id = id.to_string();
-            cards.push(
-                row()
-                    .key(format!("teams-link-card-{id}-{idx}"))
-                    .role("button")
-                    .label(format!("Inspect link {title}"))
-                    .center_y()
-                    .gap(8.0)
-                    .px(10.0)
-                    .py(7.0)
-                    .radius(8.0)
-                    .fill(p.bg_base)
-                    .hover(p.hover)
-                    .on_press(move |s: &mut App, tx: &mut Tx| {
-                        let slot = s.kernel.slots.get_mut(&TEAMS);
-                        slot.inspector_visible = Some(true);
-                        slot.inspector_tab = "shared".to_string();
-                        slot.highlighted_message = Some(target_id.clone());
-                        slot.reaction_version = slot.reaction_version.wrapping_add(1);
-                        tx.instant();
-                    })
-                    .child(el().w(3.0).h(28.0).radius(2.0).fill(p.info))
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .shrink()
-                            .gap(2.0)
-                            .child(text(title).font(BODY_MED).color(p.text).truncate())
-                            .child(text(host).font(CAPTION).color(p.muted).truncate()),
-                    ),
-            );
-        }
-    }
+    cards.extend(super::previews::transcript(s, p, id, meta));
     if cards.is_empty() {
         return None;
     }

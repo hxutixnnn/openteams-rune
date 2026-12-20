@@ -31,6 +31,7 @@ pub(super) fn reset(s: &mut App) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     slot.drafts.clear();
     slot.formatting = State::default();
+    slot.previews = Default::default();
     slot.edited_text.clear();
     slot.active_draft_session = None;
     slot.editing = None;
@@ -40,6 +41,7 @@ pub(super) fn reset(s: &mut App) {
 
 pub(super) fn restore(s: &mut App) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.previews.edit = None;
     let draft = slot.active_draft_session.as_ref().and_then(|id| slot.drafts.get(id)).cloned().unwrap_or_default();
     slot.formatting.languages = draft.languages;
     slot.formatting.paragraph = draft.paragraph;
@@ -77,6 +79,8 @@ pub(super) fn start_edit(s: &mut App, tx: &mut Tx, sid: &str, id: &str) {
     slot.formatting.paragraph = source.is_some_and(rich_message);
     slot.formatting.form = None;
     slot.formatting.expanded = false;
+    slot.previews.edit = slot.previews.edited.get(id).cloned().unwrap_or_else(||
+        serde_json::from_value(meta["previewCard"].clone()).ok()).map(super::previews::Draft::existing);
     slot.reply_to = None;
     slot.editing = Some((sid.to_owned(), mid.to_owned(), edit.text.clone(), meta["arrival"].as_str().unwrap_or_default().to_owned()));
     edit.set_caret(edit.text.len());

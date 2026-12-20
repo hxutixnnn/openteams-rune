@@ -138,6 +138,20 @@ pub(crate) fn fixture_json(
                     }));
                 }
                 let mut links_meta: Vec<serde_json::Value> = Vec::new();
+                let properties = first.properties.as_deref().unwrap_or_default();
+                let has_preview_property = properties.contains("\"links\"") || properties.contains("\"urlpreviews\"");
+                let preview = if !deleted && has_preview_property {
+                    teams_core::client::preview::Preview::received(properties)
+                } else { None };
+                if let Some(card) = &preview && !first.links.iter().any(|link| link.url == card.url) {
+                    let host = url_host(&card.url);
+                    let title = match &card.status {
+                        teams_core::client::preview::Status::Ready(data) => data.title.as_deref().unwrap_or(&host),
+                        _ => &host,
+                    };
+                    shared_items.push(serde_json::json!({"kind":"link", "title":title, "url":card.url, "ext":"LINK",
+                        "host":host, "by":first.sender_name, "messageId":mid}));
+                }
                 for link in first.links.iter().filter(|_| !deleted) {
                     if link.url.is_empty() {
                         continue;
@@ -205,6 +219,8 @@ pub(crate) fn fixture_json(
                     "reactions": reactions_meta,
                     "attachments": attachments_meta,
                     "links": links_meta,
+                    "previewCard": preview,
+                    "hasPreviewProperty": has_preview_property,
                     "pinned": first.pinned,
                     "receipt": receipt
                 }));

@@ -465,7 +465,7 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
     None
 }
 
-fn edit_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<String>) -> bool {
+fn edit_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<String>, preview: Option<teams_core::client::preview::Preview>) -> bool {
     let (session, cache, tx, chat_id, edit) = {
         let slot = s.kernel.slots.get(&TEAMS);
         let Some((_, msg_id, _, arrival)) = slot.editing.as_ref().filter(|(sid, ..)| sid == session_id) else {
@@ -490,6 +490,7 @@ fn edit_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
         kind: teams_core::outbox::OutboxKind::Edit,
         message_id: msg_id,
         formatted,
+        preview,
         text: text.to_string(),
         arrival,
         reply: None,
@@ -506,6 +507,7 @@ fn edit_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
         slot.editing = None;
         slot.formatting.inflight = Some(record.id.clone());
         let id = super::util::message_id_for(&record.chat_id, &record.message_id);
+        slot.previews.edited.insert(id.clone(), record.preview.clone());
         slot.edited_text.insert(id.clone(), text.to_string());
         if let Some(html) = &record.formatted {
             slot.formatting.edited.insert(id, html.clone());
@@ -536,17 +538,19 @@ pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
     if (text.trim().is_empty() && (editing || !super::uploads::has_uploads(s))) || super::uploads::blocked(s) {
         return true;
     }
-    let formatted = super::formatting::html(&s.composer, &slot.formatting);
+    let (edit, preview) = super::previews::snapshot(s);
+    let formatted = super::formatting::html(&edit, &slot.formatting);
     if formatted.as_deref().unwrap_or(&text).len() > 28_000 {
         crate::status_toast::fail(s, "Message too long", "Shorten the message or remove formatting.");
         return true;
     }
     let queued = if editing {
-        edit_fixture(s, &sid, &text, formatted)
+        edit_fixture(s, &sid, &text, formatted, preview)
     } else {
-        send_fixture(s, &sid, &text, formatted)
+        send_fixture(s, &sid, &text, formatted, preview)
     };
     if queued {
+        if !editing { s.kernel.slots.get_mut(&TEAMS).previews.drafts.remove(&sid); }
         super::formatting::restore(s);
         tx.follow_edge();
         tx.focus("prompt", false);
@@ -556,7 +560,7 @@ pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
-fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<String>) -> bool {
+fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<String>, preview: Option<teams_core::client::preview::Preview>) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
     let reply = slot.reply_to.as_ref().filter(|(sid, _)| sid == session_id).map(|(_, q)| q.clone());
     let Some(uploads) = super::uploads::ready(s, session_id) else { return false };
@@ -565,7 +569,7 @@ fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
         .filter(|(name, _)| text.contains(&format!("@{name}")))
         .map(|(name, mri)| teams_core::domain::Mention { name, mri })
         .collect();
-    if !queue_send(s, session_id, text, reply, mentions, uploads, formatted) {
+    if !queue_send(s, session_id, text, reply, mentions, uploads, formatted, preview) {
         return false;
     }
     let slot = s.kernel.slots.get_mut(&TEAMS);
@@ -588,6 +592,7 @@ pub(super) fn queue_send(
     mentions: Vec<teams_core::domain::Mention>,
     uploads: Vec<teams_core::client::Uploaded>,
     formatted: Option<String>,
+    preview: Option<teams_core::client::preview::Preview>,
 ) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
     if slot.formatting.inflight.is_some() { return false; }
@@ -603,6 +608,7 @@ pub(super) fn queue_send(
         kind: teams_core::outbox::OutboxKind::Send,
         message_id: String::new(),
         formatted,
+        preview,
         text: text.to_string(),
         arrival: teams_core::client::iso_now(),
         reply,
