@@ -96,7 +96,6 @@ def check_requests(case, records, lang):
 def run(case):
     with tempfile.TemporaryDirectory() as td:
         syn, cache = pathlib.Path(td) / "server", pathlib.Path(td) / "cache"
-        cache.mkdir(parents=True, exist_ok=True)
         prepare(syn, cache, case)
         outbound = OUT / f"{case}.jsonl"
         outbound.write_text("")
