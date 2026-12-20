@@ -37,6 +37,7 @@ pub fn close_signin(s: &mut App) {
 }
 
 pub fn sign_out(s: &mut App) {
+    super::formatting::reset(s);
     teams_core::signin::silent_stop();
     let _ = teams_core::keychain::delete_session();
     let slot = s.kernel.slots.get_mut(&TEAMS);

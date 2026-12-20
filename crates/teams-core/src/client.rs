@@ -511,7 +511,7 @@ pub fn send_message(
     reply: Option<&ReplyQuote>,
     mentions: &[Mention],
 ) -> Result<String, String> {
-    send_message_with_client_id(session, chat_id, text, reply, mentions, &new_client_message_id(), &[])
+    send_message_with_client_id(session, chat_id, text, reply, mentions, &new_client_message_id(), &[], None)
 }
 
 pub fn send_message_with_client_id(
@@ -522,6 +522,7 @@ pub fn send_message_with_client_id(
     mentions: &[Mention],
     client_id: &str,
     uploads: &[Uploaded],
+    formatted: Option<&str>,
 ) -> Result<String, String> {
     if text.trim().is_empty() && uploads.is_empty() {
         return Err("empty message".to_string());
@@ -555,7 +556,7 @@ pub fn send_message_with_client_id(
         if text.is_empty() {
             return String::new();
         }
-        let base = emoji_paragraphs(text).unwrap_or_else(|| {
+        let base = formatted.map(str::to_owned).or_else(|| emoji_paragraphs(text)).unwrap_or_else(|| {
             text.split('\n')
                 .map(|line| format!("<p>{}</p>", escape_html(line)))
                 .collect()
@@ -579,7 +580,7 @@ pub fn send_message_with_client_id(
             );
             (format!("{block}{paragraphs}"), "RichText/Html")
         }
-        None if !uploads.is_empty() => (html_paragraphs(), "RichText/Html"),
+        None if formatted.is_some() || !uploads.is_empty() => (html_paragraphs(), "RichText/Html"),
         None if has_mentions => {
             let html = html_paragraphs();
             if html.len() <= 28_000 { (html, "RichText/Html") } else { (text.to_string(), "Text") }
@@ -678,7 +679,7 @@ pub fn remove_reaction(session: &Session, chat_id: &str, message_id: &str, key: 
     Ok(())
 }
 
-pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &str) -> Result<(), String> {
+pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &str, formatted: Option<&str>) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err("empty message".to_string());
     }
@@ -696,16 +697,19 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
     } else {
         message.compose_time.clone()
     };
+    let kind = if formatted.is_some() { "RichText/Html" } else { "Text" };
+    let content = formatted.unwrap_or(text);
     let body = serde_json::json!({
         "id": message.id, "type": "Message", "conversationid": chat_id,
         "conversationLink": format!("blah/{chat_id}"), "from": sender, "fromUserId": sender,
         "composetime": compose, "originalarrivaltime": message.arrival,
-        "content": text, "messagetype": "Text", "contenttype": "Text",
+        "content": content, "messagetype": kind, "contenttype": "Text",
         "imdisplayname": message.sender_name, "clientmessageid": message.client_message_id.clone().unwrap_or_else(|| message.id.clone()),
         "callId": "", "state": 0, "version": iso_now(), "amsreferences": [], "properties": Value::Object(properties)
     });
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-        let line = serde_json::json!({"type": "edit", "chat": chat_id, "messageId": message.id, "text": text});
+        let line = serde_json::json!({"type": "edit", "chat": chat_id, "messageId": message.id, "text": text,
+            "messageType":kind, "content": content});
         write_synthetic_outbound(&path, &line);
         return Ok(());
     }

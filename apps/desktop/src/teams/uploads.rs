@@ -7,7 +7,7 @@ use rune::{El, SurfaceFit, Tx, col, el, row, text};
 use session_view::composer::attachments;
 use teams_core::client::{self, Uploaded};
 
-use super::composer::{active_session_id, send_fixture};
+use super::composer::active_session_id;
 use super::lanes::synthetic_teams_dir;
 use super::{BODY_MED, CAPTION, TEAMS};
 use crate::App;
@@ -50,23 +50,6 @@ pub(super) fn ready(s: &App, sid: &str) -> Option<Vec<Uploaded>> {
             _ => None,
         }
     }).collect()
-}
-
-pub(crate) fn submit(s: &mut App, tx: &mut Tx) -> bool {
-    if !has_uploads(s) { return false; }
-    let Some(sid) = active_session_id(s).map(str::to_owned) else { return false };
-    let slot = s.kernel.slots.get(&TEAMS);
-    if slot.editing.as_ref().is_some_and(|(id, ..)| id == &sid) { return false; }
-    if blocked(s) || slot.active_draft_session.as_ref() != Some(&sid) { return true; }
-    let text = s.composer.text.clone();
-    if send_fixture(s, &sid, &text) {
-        s.composer.clear();
-        tx.follow_edge();
-        tx.focus("prompt", false);
-    } else {
-        crate::status_toast::fail(s, "Could not queue message", "Your attachments are still in the composer.");
-    }
-    true
 }
 
 pub(crate) fn button(p: &Pal) -> El {

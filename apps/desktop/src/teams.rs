@@ -23,6 +23,7 @@ mod sync;
 mod realtime;
 mod sidebar;
 mod composer;
+pub(crate) mod formatting;
 mod new_chat;
 mod search;
 pub(crate) mod uploads;
@@ -95,7 +96,8 @@ pub struct TeamsSlot {
     pub pinned_overrides: HashMap<String, bool>,
     pub chat_pinned_overrides: HashMap<String, bool>,
     pub chat_muted_overrides: HashMap<String, bool>,
-    pub drafts: HashMap<String, String>,
+    drafts: HashMap<String, formatting::Draft>,
+    formatting: formatting::State,
     pub active_draft_session: Option<String>,
     pub typing_cleared: std::collections::HashSet<String>,
     pub compact_density: bool,
@@ -131,6 +133,7 @@ pub struct TeamsUpdate {
     pub lane: Option<LaneKind>,
     pub catalog: bool,
     pub revert: Option<(String, teams_core::outbox::OutboxKind)>,
+    pub completed_write: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

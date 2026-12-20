@@ -438,7 +438,7 @@ pub fn sidebar_muted_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
 }
 
 pub fn has_draft(s: &App, session_id: &str) -> bool {
-    s.kernel.slots.get(&TEAMS).drafts.get(session_id).is_some_and(|d| !d.trim().is_empty())
+    s.kernel.slots.get(&TEAMS).drafts.contains_key(session_id)
 }
 
 pub fn sync_draft(s: &mut App) -> bool {
@@ -446,46 +446,28 @@ pub fn sync_draft(s: &mut App) -> bool {
         return false;
     }
     let current = active_session_id(s).map(str::to_string);
-    let (prev, is_editing) = {
-        let slot = s.kernel.slots.get(&TEAMS);
-        (slot.active_draft_session.clone(), slot.editing.is_some())
-    };
-    if is_editing {
-        if prev != current {
-            s.kernel.slots.get_mut(&TEAMS).active_draft_session = current;
-        }
-        return false;
-    }
-    if prev == current {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    if slot.active_draft_session == current {
         let Some(sid) = current else { return false };
-        let text_now = s.composer.text.clone();
-        let slot = s.kernel.slots.get_mut(&TEAMS);
-        if text_now.trim().is_empty() {
+        if slot.editing.is_some() { return false; }
+        if s.composer.text.trim().is_empty() {
             if slot.drafts.remove(&sid).is_some() {
                 slot.unread_version = slot.unread_version.wrapping_add(1);
                 return true;
             }
             return false;
         }
-        let changed = slot.drafts.get(&sid).map(|d| d != &text_now).unwrap_or(true);
-        if changed {
-            let had = slot.drafts.contains_key(&sid);
-            slot.drafts.insert(sid, text_now);
-            if !had {
-                slot.unread_version = slot.unread_version.wrapping_add(1);
-                return true;
-            }
+        let draft = super::formatting::Draft { edit: (*s.composer).clone(), languages: slot.formatting.languages.clone() };
+        if slot.drafts.insert(sid, draft).is_none() {
+            slot.unread_version = slot.unread_version.wrapping_add(1);
+            return true;
         }
         return false;
     }
-    let restored = {
-        let slot = s.kernel.slots.get_mut(&TEAMS);
-        slot.active_draft_session = current.clone();
-        current.as_ref().and_then(|sid| slot.drafts.get(sid).cloned()).unwrap_or_default()
-    };
-    let len = restored.len();
-    s.composer.text = restored;
-    s.composer.set_selection(len, len);
+    slot.active_draft_session = current;
+    slot.editing = None;
+    slot.reply_to = None;
+    super::formatting::restore(s);
     true
 }
 

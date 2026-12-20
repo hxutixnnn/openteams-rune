@@ -603,7 +603,7 @@ impl ComposerHost for App {
     }
     fn composer_below_toolbar(&self, p: &Pal) -> Option<El> {
         if crate::teams::enabled() {
-            return crate::teams::reply_banner(self, p);
+            return crate::teams::formatting::panel(self, p);
         }
         crate::dictation::status(self, p)
     }

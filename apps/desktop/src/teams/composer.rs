@@ -170,27 +170,13 @@ fn edit_last_own_message(s: &mut App, tx: &mut Tx) -> bool {
                 if slot.deleted_ids.contains(mid) {
                     return None;
                 }
-                let body = slot
-                    .edited_text
-                    .get(mid)
-                    .cloned()
-                    .unwrap_or_else(|| meta["preview"].as_str().unwrap_or("").to_string());
-                let arrival = meta["arrival"].as_str().unwrap_or("").to_string();
-                Some((mid.to_string(), body, arrival))
+                Some(id.to_owned())
             })
     };
-    let Some((mid, body, arrival)) = found else {
+    let Some(id) = found else {
         return false;
     };
-    {
-        let slot = s.kernel.slots.get_mut(&TEAMS);
-        slot.reply_to = None;
-        slot.editing = Some((sid, mid, body.clone(), arrival));
-    }
-    let len = body.len();
-    s.composer.text = body;
-    s.composer.set_selection(len, len);
-    tx.instant();
+    super::formatting::start_edit(s, tx, &sid, &id);
     true
 }
 
@@ -226,9 +212,11 @@ fn reply_latest_incoming(s: &mut App, tx: &mut Tx) -> bool {
     let Some(quote) = found else {
         return false;
     };
+    if s.kernel.slots.get_mut(&TEAMS).editing.take().is_some() {
+        super::formatting::restore(s);
+    }
     {
         let slot = s.kernel.slots.get_mut(&TEAMS);
-        slot.editing = None;
         slot.reply_to = Some((sid, quote));
     }
     tx.focus("prompt", false);
@@ -256,8 +244,7 @@ fn cancel_active_state(s: &mut App, tx: &mut Tx) -> bool {
         }
     };
     if cleared_edit {
-        s.composer.text.clear();
-        s.composer.set_selection(0, 0);
+        super::formatting::restore(s);
     }
     if handled {
         tx.instant();
@@ -270,6 +257,9 @@ pub fn shortcut_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     let ch = shortcut_char(ev);
+    if super::formatting::shortcut(s, ev, ch, tx) {
+        return true;
+    }
     let primary = matches!(ev.key, rune::Key::Command(_)) || ev.mods.cmd || ev.mods.ctrl;
     if primary && !ev.mods.alt && !ev.mods.shift && ch == Some('f') {
         return open_search_shortcut(s, tx);
@@ -412,8 +402,7 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
                             .radius(4.0)
                             .on_press(|s: &mut App, _tx: &mut Tx| {
                                 s.kernel.slots.get_mut(&TEAMS).editing = None;
-                                s.composer.text.clear();
-                                s.composer.set_selection(0, 0);
+                                super::formatting::restore(s);
                             })
                             .child(text("Cancel").font(CAPTION).color(p.muted)),
                     ),
@@ -476,14 +465,10 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
     None
 }
 
-pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
+fn edit_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<String>) -> bool {
     let (session, cache, tx, chat_id, edit) = {
-        let slot = s.kernel.slots.get_mut(&TEAMS);
-        let edit = match &slot.editing {
-            Some((sid, _, _, _)) if sid == session_id => slot.editing.take(),
-            _ => None,
-        };
-        let Some((_, msg_id, _, arrival)) = edit else {
+        let slot = s.kernel.slots.get(&TEAMS);
+        let Some((_, msg_id, _, arrival)) = slot.editing.as_ref().filter(|(sid, ..)| sid == session_id) else {
             return false;
         };
         (
@@ -491,11 +476,11 @@ pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
             slot.cache.clone(),
             slot.tx.clone(),
             slot.chat_by_session.get(session_id).cloned(),
-            (msg_id, arrival),
+            (msg_id.clone(), arrival.clone()),
         )
     };
     let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (session, cache, tx, chat_id) else {
-        return true;
+        return false;
     };
     let (msg_id, arrival) = edit;
     let now = teams_core::client::now_ms();
@@ -504,6 +489,7 @@ pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
         chat_id,
         kind: teams_core::outbox::OutboxKind::Edit,
         message_id: msg_id,
+        formatted,
         text: text.to_string(),
         arrival,
         reply: None,
@@ -517,14 +503,60 @@ pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
     };
     if teams_core::outbox::upsert(&cache, record.clone()).is_ok() {
         let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.editing = None;
+        slot.formatting.inflight = Some(record.id.clone());
+        let id = super::util::message_id_for(&record.chat_id, &record.message_id);
+        if let Some(html) = &record.formatted {
+            slot.formatting.edited.insert(id, html.clone());
+        } else {
+            slot.formatting.edited.remove(&id);
+        }
         slot.edited_text.insert(record.message_id.clone(), text.to_string());
         slot.reaction_version = slot.reaction_version.wrapping_add(1);
         std::thread::spawn(move || deliver_outbox(session, cache, tx, record));
+        return true;
+    }
+    false
+}
+
+pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
+    let Some(sid) = active_session_id(s).map(str::to_owned) else { return false };
+    let slot = s.kernel.slots.get(&TEAMS);
+    if slot.session.is_none() { return false; }
+    if slot.active_draft_session.as_ref() != Some(&sid) || slot.formatting.form.is_some() {
+        crate::status_toast::fail(s, "Message not sent", "Check the active conversation and finish formatting.");
+        return true;
+    }
+    if slot.formatting.inflight.is_some() {
+        crate::status_toast::say(s, "Still sending", "Wait for the previous message before submitting again.");
+        return true;
+    }
+    let editing = slot.editing.is_some();
+    let text = s.composer.text.clone();
+    if (text.trim().is_empty() && (editing || !super::uploads::has_uploads(s))) || super::uploads::blocked(s) {
+        return true;
+    }
+    let formatted = super::formatting::html(&s.composer, &slot.formatting.languages);
+    if formatted.as_deref().unwrap_or(&text).len() > 28_000 {
+        crate::status_toast::fail(s, "Message too long", "Shorten the message or remove formatting.");
+        return true;
+    }
+    let queued = if editing {
+        edit_fixture(s, &sid, &text, formatted)
+    } else {
+        send_fixture(s, &sid, &text, formatted)
+    };
+    if queued {
+        super::formatting::restore(s);
+        tx.follow_edge();
+        tx.focus("prompt", false);
+    } else {
+        crate::status_toast::fail(s, "Could not queue message", "Your draft is still in the composer.");
     }
     true
 }
 
-pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
+fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<String>) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
     let reply = slot.reply_to.as_ref().filter(|(sid, _)| sid == session_id).map(|(_, q)| q.clone());
     let Some(uploads) = super::uploads::ready(s, session_id) else { return false };
@@ -533,7 +565,7 @@ pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
         .filter(|(name, _)| text.contains(&format!("@{name}")))
         .map(|(name, mri)| teams_core::domain::Mention { name, mri })
         .collect();
-    if !queue_send(s, session_id, text, reply, mentions, uploads) {
+    if !queue_send(s, session_id, text, reply, mentions, uploads, formatted) {
         return false;
     }
     let slot = s.kernel.slots.get_mut(&TEAMS);
@@ -555,8 +587,10 @@ pub(super) fn queue_send(
     reply: Option<teams_core::client::ReplyQuote>,
     mentions: Vec<teams_core::domain::Mention>,
     uploads: Vec<teams_core::client::Uploaded>,
+    formatted: Option<String>,
 ) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
+    if slot.formatting.inflight.is_some() { return false; }
     let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (
         slot.session.clone(), slot.cache.clone(), slot.tx.clone(), slot.chat_by_session.get(session_id).cloned(),
     ) else {
@@ -568,6 +602,7 @@ pub(super) fn queue_send(
         chat_id: chat_id.clone(),
         kind: teams_core::outbox::OutboxKind::Send,
         message_id: String::new(),
+        formatted,
         text: text.to_string(),
         arrival: teams_core::client::iso_now(),
         reply,
@@ -582,6 +617,7 @@ pub(super) fn queue_send(
     if teams_core::outbox::upsert(&cache, record.clone()).is_err() {
         return false;
     }
+    s.kernel.slots.get_mut(&TEAMS).formatting.inflight = Some(record.id.clone());
     push_transcript(s, &chat_id);
     std::thread::spawn(move || deliver_outbox(session, cache, tx, record));
     true

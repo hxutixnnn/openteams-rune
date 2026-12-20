@@ -151,6 +151,9 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
                 arrival_ms: meta["at"].as_i64().unwrap_or(0),
                 preview: meta["preview"].as_str().unwrap_or("").to_string(),
             };
+            if s.kernel.slots.get_mut(&TEAMS).editing.take().is_some() {
+                super::formatting::restore(s);
+            }
             s.kernel.slots.get_mut(&TEAMS).reply_to = Some((sid, quote));
         }
         "pin" => {
@@ -178,16 +181,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
             tx.instant();
         }
         "edit" => {
-            let orig = copy_text;
-            let arrival = meta["arrival"].as_str().unwrap_or_default().to_owned();
-            {
-                let slot = s.kernel.slots.get_mut(&TEAMS);
-                slot.reply_to = None;
-                slot.editing = Some((sid, mid_owned, orig.clone(), arrival.clone()));
-            }
-            let len = orig.len();
-            s.composer.text = orig;
-            s.composer.set_selection(len, len);
+            super::formatting::start_edit(s, tx, &sid, id);
         }
         "delete" => {
             let (session, cache, tx, chat_id) = {
@@ -218,6 +212,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
                     chat_id,
                     kind: teams_core::outbox::OutboxKind::Delete,
                     message_id: mid_owned.clone(),
+                    formatted: None,
                     text: String::new(),
                     arrival: teams_core::client::iso_now(),
                     reply: None,
@@ -309,6 +304,8 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     });
     let body = if is_deleted {
         text("This message has been deleted").key(format!("teams-deleted-{id}")).font(CAPTION).color(p.muted)
+    } else if let Some(rich) = super::formatting::render(s, p, id, meta, edited_body.is_some()) {
+        rich
     } else if let Some(value) = edited_body {
         text(value).key(format!("teams-edited-body-{id}")).font(BODY).color(p.text)
     } else if let Some(items) = meta["jumbo"].as_array().filter(|items| !items.is_empty()) {

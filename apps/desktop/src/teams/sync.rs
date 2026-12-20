@@ -103,10 +103,11 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
 
 fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     let slot = s.kernel.slots.get_mut(&TEAMS);
-    if slot.session.as_ref().is_some_and(|old| old.account_id != sess.account_id || old.tenant_id != sess.tenant_id)
-        && slot.new_chat.take().is_some()
-    {
-        opencode_kernel::AppOverlays::on_overlay_closed(s, super::NEW_CHAT_OVERLAY_ID);
+    if slot.session.as_ref().is_some_and(|old| old.account_id != sess.account_id || old.tenant_id != sess.tenant_id) {
+        if slot.new_chat.take().is_some() {
+            opencode_kernel::AppOverlays::on_overlay_closed(s, super::NEW_CHAT_OVERLAY_ID);
+        }
+        super::formatting::reset(s);
     }
     let _ = teams_core::keychain::save_session(&sess);
     teams_core::signin::silent_stop();
@@ -257,6 +258,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
                 if key == "messages" {
                     reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]
                         || prev["forwarded"] != value["forwarded"]
+                        || prev["sourceHtml"] != value["sourceHtml"]
                         || prev["preview"] != value["preview"] || prev["receipt"] != value["receipt"]);
                     if let Some(emoji) = value["emoji"].as_object() {
                         emoji_urls.extend(emoji.values().filter_map(|url| url.as_str().map(str::to_owned)));
@@ -365,6 +367,9 @@ fn poll_chat(s: &mut App) -> bool {
     if let Some(update) = update {
         {
             let slot = s.kernel.slots.get_mut(&TEAMS);
+            if update.completed_write.is_some() && update.completed_write == slot.formatting.inflight {
+                slot.formatting.inflight = None;
+            }
             if update.renew_failed {
                 slot.auth_failed = true;
             }
@@ -381,6 +386,9 @@ fn poll_chat(s: &mut App) -> bool {
                 match kind {
                     teams_core::outbox::OutboxKind::Edit => {
                         slot.edited_text.remove(message_id);
+                        if let Some(chat) = &update.target {
+                            slot.formatting.edited.remove(&super::util::message_id_for(chat, message_id));
+                        }
                     }
                     teams_core::outbox::OutboxKind::Delete => {
                         slot.deleted_ids.remove(message_id);

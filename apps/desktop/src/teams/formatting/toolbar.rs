@@ -1,0 +1,266 @@
+use rune::{Block, El, Key, KeyEvent, Mark, TextEdit, Tx, col, row, text};
+use rune_kit::TextInput;
+use session_view::composer::ComposerHost;
+
+use crate::App;
+use crate::palette::Pal;
+use crate::teams::{BODY_MED, CAPTION, TEAMS, composer::active_session_id, reply_banner};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Bold, Italic, Underline, Strike, Bullet, Numbered, Quote, Heading(u8), Paragraph, Link, Code, CodeBlock,
+}
+
+use Action::*;
+
+const COMMANDS: &[(Action, &str, &str, &str, &str)] = &[
+    (Bold, "bold", "B", "Bold", "⌘B"),
+    (Italic, "italic", "I", "Italic", "⌘I"),
+    (Underline, "underline", "U", "Underline", "⌘U"),
+    (Strike, "strike", "S", "Strikethrough", "⌃⌘X"),
+    (Bullet, "bullets", "• List", "Bulleted list", "⇧⌘8"),
+    (Numbered, "numbered", "1. List", "Numbered list", "⇧⌘7"),
+    (Quote, "quote", "Quote", "Quote", "⌥⌘4"),
+    (Heading(1), "h1", "H1", "Heading 1", "⌥⌘1"),
+    (Heading(2), "h2", "H2", "Heading 2", "⌥⌘2"),
+    (Heading(3), "h3", "H3", "Heading 3", "⌥⌘3"),
+    (Paragraph, "paragraph", "¶", "Paragraph", "⌥⌘P"),
+    (Link, "link", "Link", "Insert link", "⌘K"),
+    (Code, "inline-code", "</>", "Inline code", "⇧⌘C"),
+    (CodeBlock, "code-block", "Code block", "Code block", "⇧⌘B"),
+];
+
+impl Action {
+    fn mark(self) -> Option<Mark> {
+        Some(match self {
+            Bold => Mark::Bold,
+            Italic => Mark::Italic,
+            Underline => Mark::Underline,
+            Strike => Mark::Strike,
+            Code => Mark::Code,
+            _ => return None,
+        })
+    }
+
+    fn block(self) -> Option<Block> {
+        Some(match self {
+            Bullet => Block::Bullet(0),
+            Numbered => Block::Numbered(0),
+            Quote => Block::Quote,
+            Heading(level) => Block::Heading(level),
+            Paragraph => Block::Paragraph,
+            CodeBlock => Block::Code,
+            _ => return None,
+        })
+    }
+}
+
+pub(crate) struct Form {
+    label: Option<TextEdit>,
+    value: TextEdit,
+    range: (usize, usize),
+    error: Option<&'static str>,
+}
+
+pub(super) fn language(name: &str) -> Option<&'static str> {
+    let name = name.trim().to_lowercase();
+    match name.as_str() {
+        "" | "text" | "txt" | "plain text" => Some("plaintext"),
+        "js" => Some("javascript"),
+        "ts" => Some("typescript"),
+        "py" => Some("python"),
+        "c++" => Some("cpp"),
+        "c#" => Some("csharp"),
+        "shell" | "sh" => Some("bash"),
+        "objective-c" => Some("objectivec"),
+        "vb.net" => Some("vbnet"),
+        _ => "plaintext bash c cpp csharp css dart dockerFile dos go graphql html http java javascript json jsp jsx kotlin kql latex lisp markdown objectivec octave perl php powershell python r ruby rust scala scss sql swift typescript vbnet vbscript verilog vhdl xml yaml"
+            .split_whitespace().find(|slug| slug.eq_ignore_ascii_case(&name)),
+    }
+}
+
+pub(super) fn safe_url(url: &str) -> bool {
+    url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))
+        .is_some_and(|rest| !rest.starts_with(['/', '?', '#']) && !rest.is_empty())
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '\\' | '"'))
+}
+
+fn focus(s: &mut App, tx: &mut Tx) {
+    s.composer.focused = true;
+    s.composer_on_change(tx);
+    tx.focus("prompt", false);
+    tx.instant();
+}
+
+fn expand(s: &mut App, tx: &mut Tx) {
+    let state = &mut s.kernel.slots.get_mut(&TEAMS).formatting;
+    state.form = None;
+    state.expanded = !state.expanded;
+    s.composer.set_return_inserts_newline(state.expanded);
+    focus(s, tx);
+}
+
+fn code_index(edit: &TextEdit) -> usize {
+    let line = edit.text[..edit.range().0].matches('\n').count();
+    let blocks = edit.blocks();
+    (0..line.min(blocks.len())).filter(|&i| blocks[i] == Block::Code && blocks.get(i+1) != Some(&Block::Code)).count()
+}
+
+fn apply(s: &mut App, tx: &mut Tx, action: Action) {
+    let current = active_session_id(s).map(str::to_owned);
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    if slot.active_draft_session != current { return; }
+    let state = &mut slot.formatting;
+    state.form = None;
+    if action == Link || action == CodeBlock {
+        let range = s.composer.range();
+        let label = (action == Link).then(|| TextEdit::new(&s.composer.text[range.0..range.1]));
+        let value = if action == Link {
+            s.composer.active_link().unwrap_or_default()
+        } else if s.composer.active_block() == Block::Code {
+            state.languages.get(code_index(&s.composer)).map(String::as_str).unwrap_or_default()
+        } else { "" };
+        state.form = Some(Form { label, value: TextEdit::new(value), range, error: None });
+        tx.focus(if action == Link && range.0 == range.1 { "format-link-label" } else { "format-value" }, false);
+        tx.instant();
+        return;
+    }
+    if let Some(mark) = action.mark() {
+        s.composer.toggle_mark(mark);
+    } else if let Some(block) = action.block() {
+        if s.composer.active_block() == Block::Code {
+            let index = code_index(&s.composer);
+            if index < state.languages.len() { state.languages.remove(index); }
+        }
+        s.composer.toggle_block(block);
+    }
+    focus(s, tx);
+}
+
+fn confirm(s: &mut App, tx: &mut Tx) {
+    let current = active_session_id(s).map(str::to_owned);
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    if current != slot.active_draft_session { return; }
+    let state = &mut slot.formatting;
+    let Some(form) = &mut state.form else { return };
+    let value = form.value.text.trim();
+    let (a, b) = form.range;
+    if s.composer.text.get(a..b).is_none() {
+        form.error = Some("Select the text again.");
+        return;
+    }
+    s.composer.set_selection(a, b);
+    if let Some(label) = &form.label {
+        if !safe_url(value) || label.text.trim().is_empty() {
+            form.error = Some("Enter link text and an http:// or https:// address.");
+            return;
+        }
+        if s.composer.text[a..b] != label.text {
+            s.composer.insert(&label.text);
+            s.composer.set_selection(a, a + label.text.len());
+        }
+        s.composer.set_link(Some(value));
+        s.composer.set_caret(a + label.text.len());
+    } else {
+        let Some(lang) = language(value) else {
+            form.error = Some("Choose a Teams language or leave blank for plain text.");
+            return;
+        };
+        let index = code_index(&s.composer);
+        if index > state.languages.len() { state.languages.resize(index, "plaintext".into()); }
+        if s.composer.active_block() == Block::Code && index < state.languages.len() {
+            state.languages[index] = lang.to_owned();
+        } else {
+            state.languages.insert(index, lang.to_owned());
+        }
+        s.composer.set_block(Block::Code);
+    }
+    state.form = None;
+    focus(s, tx);
+}
+
+pub(crate) fn shortcut(s: &mut App, ev: &KeyEvent, ch: Option<char>, tx: &mut Tx) -> bool {
+    if s.kernel.slots.get(&TEAMS).formatting.form.is_some() {
+        if ev.key == Key::Escape {
+            s.kernel.slots.get_mut(&TEAMS).formatting.form = None;
+            focus(s, tx);
+            return true;
+        }
+        return false;
+    }
+    if !s.composer.focused || s.composer.is_composing() || active_session_id(s).is_none() { return false; }
+    let m = ev.mods;
+    let cmd = m.cmd || matches!(ev.key, Key::Command(_));
+    if !cmd && !m.ctrl { return false; }
+    let Some(key) = tx.key_base().or(ch) else { return false };
+    let action = match (key, m.shift, m.alt) {
+        ('x', false, _) if m.ctrl && (cmd || m.alt) => Strike,
+        ('x', true, false) => { expand(s, tx); return true; }
+        ('b', false, false) => Bold,
+        ('i', false, false) => Italic,
+        ('u', false, false) => Underline,
+        ('k', false, false) => Link,
+        ('c', true, _) => Code,
+        ('b', true, _) => CodeBlock,
+        ('7' | '&', true, false) => Numbered,
+        ('8' | '*', true, false) => Bullet,
+        ('1', false, true) => Heading(1),
+        ('2', false, true) => Heading(2),
+        ('3', false, true) => Heading(3),
+        ('4', false, true) => Quote,
+        ('p', false, true) => Paragraph,
+        _ => return false,
+    };
+    apply(s, tx, action);
+    true
+}
+
+pub(crate) fn button(p: &Pal) -> El {
+    row().key("teams-format").role("button").label("Format").help("Format (⇧⌘X)")
+        .radius(6.0).hover(p.hover).center().h(28.0).px(7.0)
+        .child(text("Aa").font(BODY_MED).color(p.text)).on_press(expand)
+}
+
+pub(crate) fn panel(s: &App, p: &Pal) -> Option<El> {
+    let state = &s.kernel.slots.get(&TEAMS).formatting;
+    let banner = reply_banner(s, p);
+    if !state.expanded && state.form.is_none() { return banner; }
+    let mut panel = col().key("format-panel").w_full().gap(5.0).children(banner);
+    if let Some(form) = &state.form {
+        let kit = opencode_ui::palette::kit(p);
+        let link = form.label.is_some();
+        let mut fields = row().w_full().gap(6.0).center_y();
+        if let Some(label) = &form.label {
+            fields = fields.child(TextInput::new(label).width(None).label("Text to display").placeholder("Text to display")
+                .on_edit_opt(|s: &mut App| s.kernel.slots.get_mut(&TEAMS).formatting.form.as_mut()?.label.as_mut())
+                .build(&kit).key("format-link-label").w(0.0).grow(1.0));
+        }
+        let prompt = if link { "Address (https://…)" } else { "Language (plain text, rust, python…)" };
+        fields = fields.child(TextInput::new(&form.value).width(None).label(prompt).placeholder(prompt)
+            .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).formatting.form.as_mut()?.value))
+            .on_submit(confirm).build(&kit).key("format-value").w(0.0).grow(1.5))
+            .child(row().key("format-cancel").role("button").label("Cancel").px(8.0).h(28.0).center()
+                .child(text("Cancel").font(CAPTION).color(p.muted)).on_press(|s: &mut App, tx: &mut Tx| {
+                    s.kernel.slots.get_mut(&TEAMS).formatting.form = None;
+                    focus(s, tx);
+                }))
+            .child(row().key("format-apply").role("button").label("Insert").px(10.0).h(28.0).center().radius(6.0)
+                .fill(p.info.alpha(0.18)).hover(p.hover).child(text("Insert").font(BODY_MED).color(p.text)).on_press(confirm));
+        panel = panel.child(fields);
+        if let Some(error) = form.error { panel = panel.child(text(error).font(CAPTION).color(p.danger)); }
+    } else {
+        let mut bar = row().w_full().wrap().gap(3.0);
+        for &(action, id, title, label, keys) in COMMANDS {
+            let active = action.mark().is_some_and(|mark| s.composer.has_mark(&mark))
+                || action.block() == Some(s.composer.active_block()) || (action == Link && s.composer.active_link().is_some());
+            let mut control = row().key(format!("format-{id}")).role("button").label(label).help(format!("{label} ({keys})"))
+                .center().px(8.0).min_w(28.0).h(28.0).radius(5.0).hover(p.hover);
+            if active { control = control.fill(p.info.alpha(0.18)); }
+            let mut icon = text(title).font(BODY_MED).color(if active { p.info } else { p.text });
+            if action == Strike { icon = icon.strike(0, 1, None); }
+            bar = bar.child(control.child(icon).on_press(move |s: &mut App, tx: &mut Tx| apply(s, tx, action)));
+        }
+        panel = panel.child(bar);
+    }
+    Some(panel)
+}

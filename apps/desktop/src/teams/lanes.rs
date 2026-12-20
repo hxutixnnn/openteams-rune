@@ -136,11 +136,9 @@ fn finish_outbox(
         }
     }
     let revert = failed.then(|| (record.message_id.clone(), record.kind));
-    if let Some((json, _)) = fixture_from_cache(cache, Some(session), Some(&record.chat_id)) {
-        let _ = tx.send(TeamsUpdate { target: Some(record.chat_id.clone()), json, revert, ..Default::default() });
-    } else if revert.is_some() {
-        let _ = tx.send(TeamsUpdate { revert, ..Default::default() });
-    }
+    let json = fixture_from_cache(cache, Some(session), Some(&record.chat_id)).map(|(json, _)| json).unwrap_or_default();
+    let _ = tx.send(TeamsUpdate { target: Some(record.chat_id.clone()), json, revert,
+        completed_write: Some(record.id.clone()), ..Default::default() });
 }
 
 pub(crate) fn deliver_outbox(
@@ -153,6 +151,7 @@ pub(crate) fn deliver_outbox(
     let mut attempts = record.attempts;
     loop {
         if !teams_core::outbox::contains(&cache, &record.id) {
+            let _ = tx.send(TeamsUpdate { completed_write: Some(record.id), ..Default::default() });
             return;
         }
         if record.kind == teams_core::outbox::OutboxKind::Send

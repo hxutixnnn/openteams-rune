@@ -194,6 +194,7 @@ fn items_inner(
     if teams {
         #[cfg(not(target_arch = "wasm32"))]
         out.push(crate::teams::uploads::button(p));
+        out.push(crate::teams::formatting::button(p));
         out.extend(emoji_items(s, p));
     } else if presets {
         out.push(hidden(session_view::pickers::presets::view::trigger(s, p, fold.chevrons).shrink().min_w(0.0)));

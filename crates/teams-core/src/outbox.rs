@@ -47,6 +47,8 @@ pub struct OutboxRecord {
     pub chat_id: String,
     pub kind: OutboxKind,
     pub message_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formatted: Option<String>,
     pub text: String,
     pub arrival: String,
     pub reply: Option<ReplyQuote>,
@@ -197,10 +199,11 @@ pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synt
             &record.mentions,
             &record.client_id,
             &record.uploads,
+            record.formatted.as_deref(),
         )
         .map(|_| ()),
         OutboxKind::Edit => {
-            let message = Message {
+            let message = cache.load_messages(&record.chat_id).into_iter().find(|m| m.id == record.message_id).unwrap_or_else(|| Message {
                 id: record.message_id.clone(),
                 chat_id: record.chat_id.clone(),
                 sender_name: session.display_name.clone(),
@@ -218,8 +221,8 @@ pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synt
                 compose_time: record.arrival.clone(),
                 delivery: String::new(),
                 properties: None,
-            };
-            edit_message(session, &record.chat_id, &message, &record.text)
+            });
+            edit_message(session, &record.chat_id, &message, &record.text, record.formatted.as_deref())
         }
         OutboxKind::Delete => delete_message(session, &record.chat_id, &record.message_id),
     }
@@ -245,7 +248,7 @@ pub fn pending_messages(
             sender_name: session.display_name.clone(),
             sender_id: sender_id.clone(),
             html: {
-                let mut html = paragraphs(&record.text);
+                let mut html = record.formatted.clone().unwrap_or_else(|| paragraphs(&record.text));
                 append_uploads(&mut html, &record.uploads);
                 html
             },
