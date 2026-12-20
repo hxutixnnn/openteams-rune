@@ -27,6 +27,24 @@ pub fn sidebar_preview(s: &App, session_id: &str) -> Option<String> {
         .filter(|line| !line.is_empty()).map(str::to_owned)
 }
 
+pub fn sidebar_activity(s: &App, p: &Pal, sid: &str) -> Option<El> {
+    let slot = s.kernel.slots.get(&TEAMS);
+    let chat = slot.chat_by_session.get(sid)?;
+    let teams = &s.fixture_run.fixture["teams"];
+    let last = teams["chats"][sid]["lastId"].as_str().filter(|id| !id.is_empty())?;
+    let mid = format!("msg_teams{}", &teams_core::cache::digest_of(&[chat, last])[..24]);
+    let meta = &teams["messages"][mid];
+    if meta["deleted"] == true { return None; }
+    let label = if meta["receipt"] == "sent" && slot.realtime.seen(sid, meta["at"].as_u64()?) {
+        "Seen"
+    } else if meta["reactions"].as_array().is_some_and(|reactions| !reactions.is_empty()) {
+        "Reacted"
+    } else {
+        return None;
+    };
+    Some(text(label).key(format!("teams-activity-{sid}")).font(CAPTION).color(p.info))
+}
+
 pub fn sidebar_chat_matches_filter(s: &App, session_id: &str) -> bool {
     let q = sidebar_filter_query(s);
     if q.is_empty() {

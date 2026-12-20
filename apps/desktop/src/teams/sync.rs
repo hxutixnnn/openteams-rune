@@ -235,7 +235,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
         }
     }
     for (sid, messages) in transcripts {
-        if !messages.is_empty() && (selected.as_ref() == Some(&sid) || (catalog && s.transcripts.get(&sid).is_none())) {
+        if selected.as_ref() == Some(&sid) || (!messages.is_empty() && catalog && s.transcripts.get(&sid).is_none()) {
             s.transcripts.insert(sid.clone(), model::Transcript::new(sid, messages));
         }
     }
@@ -274,7 +274,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
         let slot = s.kernel.slots.get_mut(&TEAMS);
         slot.reaction_version = slot.reaction_version.wrapping_add(1);
     }
-    if sidebar_changed {
+    if sidebar_changed || reactions_changed {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         slot.unread_version = slot.unread_version.wrapping_add(1);
     }

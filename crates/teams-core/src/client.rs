@@ -116,10 +116,13 @@ impl HttpTeamsRead {
                     _ => String::new(),
                 };
                 (
-                    lm.get("content")
-                        .and_then(|c| c.as_str())
-                        .map(|c| crate::html::one_line(&crate::html::plain_text(c)))
-                        .unwrap_or_default(),
+                    if deleted(&lm["properties"]) {
+                        "This message has been deleted".to_string()
+                    } else {
+                        lm.get("content").and_then(|c| c.as_str())
+                            .map(|c| crate::html::one_line(&crate::html::plain_text(c)))
+                            .unwrap_or_default()
+                    },
                     s(lm, "originalArrivalTime").unwrap_or_default(),
                     s(lm, "id").unwrap_or_default(),
                     sender,
@@ -273,7 +276,7 @@ impl TeamsRead for HttpTeamsRead {
             esc(chat_id)
         );
         let page = self.get_json(&url, &self.session.csa_token, page_token)?;
-        let items = page.get("messages").and_then(|m| m.as_array()).cloned().unwrap_or_default();
+        let items = page.get("messages").and_then(|m| m.as_array()).ok_or("Teams response missing messages")?;
         let messages = items
             .iter()
             .filter_map(|v| self.parse_message(chat_id, v))
@@ -315,6 +318,14 @@ impl TeamsRead for HttpTeamsRead {
         } else {
             Err(format!("mark-read HTTP {status}"))
         }
+    }
+}
+
+pub fn deleted(properties: &Value) -> bool {
+    match properties.get("deletetime").or_else(|| properties.get("deleteTime")) {
+        Some(Value::String(time)) => !time.is_empty() && time != "0",
+        Some(Value::Number(time)) => time.as_u64().is_some_and(|t| t != 0),
+        _ => false,
     }
 }
 

@@ -50,7 +50,7 @@ def run(name):
         wire.write_text("")
         tree = OUT / f"{name}.tree.json"
         script = root / "actions.json"
-        duration = {"push": 2.5, "typing-read": 3.0, "changes": 5.0, "fallback": 38.0}[name]
+        duration = {"push": 2.5, "typing-read": 3.0, "changes": 5.0, "deleted": 3.0, "fallback": 38.0}[name]
         store(script, [{"t": duration, "type": "mark", "name": name}])
         env = dict(os.environ, HOME=str(home), RUNE_DIRS_ROOT=str(dirs), OPENTEAMS_RUNE_CACHE_DIR=str(cache),
                    OPENTEAMS_RUNE_SYNTHETIC_TEAMS=str(syn), OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND=str(wire),
@@ -84,7 +84,7 @@ def run(name):
             assert uuid.UUID(endpoint).version == 4 and query["timeout"] == ["40"]
             assert json.loads(query["tc"][0]) == {"ua": "TeamsCDL", "v": "1415/26113008715", "cv": "2026.47.01.1", "hr": ""}
             send("1::", CONNECT, "2::")
-            wait(lambda: len(records("trouter_register")) == count, "no registration")
+            wait(lambda: sum(e["frame"] == "2::" for e in records("trouter_frame")) == count, "no heartbeat after registration")
             grant = records("trouter_register")[-1]
             assert grant == {"type": "trouter_register", "method": "POST", "url": REGISTRAR, "body": {
                 "registrationId": endpoint, "nodeId": "", "transports": {"TROUTER": [{"context": "", "path": SURL, "ttl": 500}]},
@@ -132,6 +132,14 @@ def run(name):
                 notify(1, message_type="Control/Typing")
                 notify(2, message_type="ThreadActivity/MemberConsumptionHorizonUpdate",
                        content=json.dumps({"user": "8:orgid:sam-1", "consumptionhorizon": "2026-12-13T09:01:00Z"}))
+            elif name == "deleted":
+                store(messages, [])
+                notify(1, "MessageUpdate", message_id="m1")
+                wait(lambda: not history(), "the final deleted row is still cached")
+                chat.update(last_id="", preview="")
+                store(chats, [chat])
+                send('5:::{"name":"trouter.message_loss","args":[{"droppedIndicators":["messaging"]}]}')
+                wait(lambda: json.loads((cache / "chats.json").read_text())["payload"][0]["preview"] == "", "no loss recovery")
             else:
                 publish(PUSH)
                 time.sleep(0.2)
@@ -147,10 +155,10 @@ def run(name):
                     store(messages, rows)
                     notify(3, "PartialMessageUpdate")
                     wait(lambda: history()[-1]["reactions"], "reaction missing")
-                    rows.pop(0)
+                    rows[0]["properties"] = json.dumps({"deletetime": "1797152580000"})
                     store(messages, rows)
                     notify(4, "MessageUpdate", message_id="m1")
-                    wait(lambda: [r["id"] for r in history()] == ["m2"], "deleted row still present")
+                    wait(lambda: history()[0]["properties"] == rows[0]["properties"], "deleted row still present")
                 if name == "fallback":
                     send("0::")
                     wait(lambda: len(records("trouter_connect")) >= 2, "no reconnect attempt", 5)
@@ -174,19 +182,25 @@ def run(name):
         elements = json.loads(tree.read_text())["elements"]
         labels = [e.get("text") or e.get("label") for e in elements if e.get("key") != PREVIEW]
         previews = [e.get("text") or e.get("label") for e in elements if e.get("key") == PREVIEW]
+        if name == "deleted":
+            assert not previews and "Ready when you are" not in labels and not history(), (previews, labels)
+            print("PASS deletion of final message and loss recovery without stale preview", flush=True)
+            return
+        activity = [e.get("text") for e in elements if (e.get("key") or "").startswith("teams-activity-")]
         expected = {"push": PUSH, "fallback": RESUMED, "changes": EDIT, "typing-read": "Sam Sample is typing..."}[name]
         assert previews == [expected] and labels.count(expected) == 1, (name, previews, labels)
         if name == "fallback":
             assert labels.count(PUSH) == labels.count(MISSED) == 1 and [r["id"] for r in history()] == ["m1", "m2", "m3", "m4"]
         if name == "typing-read":
-            assert "Seen" in labels and "Sent" not in labels
+            assert labels.count("Seen") == 2 and "Sent" not in labels and activity == ["Seen"]
         if name == "changes":
-            assert PUSH not in labels and "Ready when you are" not in labels
+            assert PUSH not in labels and "Ready when you are" not in labels and activity == ["Reacted"]
+            assert "This message has been deleted" in labels
             assert any((e.get("key") or "").startswith("teams-pill-") for e in elements)
         print(f"PASS {name}: {expected} in the open chat and sidebar", flush=True)
 
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True, parents=True)
-    for case in ("push", "typing-read", "changes", "fallback"):
+    for case in ("push", "typing-read", "changes", "deleted", "fallback"):
         run(case)

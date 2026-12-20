@@ -67,14 +67,13 @@ fn synthetic_sidebar(dir: &std::path::Path, cache: &Cache) -> (Vec<Chat>, Vec<Fo
     (chats, folders)
 }
 
-fn synthetic_messages(dir: &std::path::Path, cache: &Cache, chat_id: &str) -> Vec<Message> {
+fn synthetic_messages(dir: &std::path::Path, cache: &Cache, chat_id: &str) -> Result<Vec<Message>, String> {
     synthetic_delay();
-    let list: Vec<Message> = synthetic_array(&dir.join(format!("messages/{chat_id}.json")));
-    if !list.is_empty() {
-        let _ = cache.save_messages(chat_id, &list);
-        rune::marks::mark("teams.fetch.history");
-    }
-    list
+    let bytes = std::fs::read(dir.join(format!("messages/{chat_id}.json"))).map_err(|e| e.to_string())?;
+    let list: Vec<Message> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let _ = cache.save_messages(chat_id, &list);
+    rune::marks::mark("teams.fetch.history");
+    Ok(list)
 }
 
 fn synthetic_outbound_failure(attempt: u32) -> Option<String> {
@@ -232,7 +231,7 @@ pub(crate) fn fetch_sidebar(session: &Session, cache: &Cache) -> Result<(Vec<Cha
 
 pub(crate) fn fetch_messages(session: &Session, cache: &Cache, chat_id: &str) -> Result<Vec<Message>, String> {
     if let Some(dir) = synthetic_teams_dir() {
-        return Ok(synthetic_messages(&dir, cache, chat_id));
+        return synthetic_messages(&dir, cache, chat_id);
     }
     let client = HttpTeamsRead::new(session.clone());
     let (messages, _) = client.messages(chat_id, None)?;

@@ -87,7 +87,11 @@ pub(crate) fn fixture_json(
                 let first_mine = is_mine(first, self_id, self_name);
                 let first_ms = teams_core::client::arrival_ms(&first.arrival).unwrap_or(0);
                 let first_day = if first_ms > 0 { teams_core::client::local_day(first_ms) } else { i64::MIN };
-                let text = body_markdown(first, &by_id);
+                let deleted = first.properties.as_deref()
+                    .filter(|props| props.contains("deletetime") || props.contains("deleteTime"))
+                    .and_then(|props| serde_json::from_str(props).ok())
+                    .is_some_and(|props| teams_core::client::deleted(&props));
+                let text = if deleted { "This message has been deleted".to_owned() } else { body_markdown(first, &by_id) };
                 if text.is_empty() {
                     continue;
                 }
@@ -190,6 +194,7 @@ pub(crate) fn fixture_json(
                     "messageId": first.id,
                     "arrival": first.arrival,
                     "preview": preview,
+                    "deleted": deleted,
                     "at": first_ms,
                     "newDay": new_day,
                     "stacked": stacked,
@@ -224,7 +229,7 @@ pub(crate) fn fixture_json(
                 }
             }
         }
-        if items.is_empty() && !chat.preview.is_empty() {
+        if raw.is_none() && !chat.preview.is_empty() {
             let sender = chat
                 .members
                 .iter()
@@ -277,6 +282,7 @@ pub(crate) fn fixture_json(
             serde_json::json!({
                 "people": people,
                 "preview": chat.preview,
+                "lastId": chat.last_id,
                 "peopleIds": people_ids,
                 "messages": search_msgs,
                 "shared": shared_items,

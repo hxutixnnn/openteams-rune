@@ -257,7 +257,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let (is_deleted, edited_body) = {
         let slot = s.kernel.slots.get(&TEAMS);
         (
-            msg_id_str.is_some_and(|m| slot.deleted_ids.contains(m)),
+            meta["deleted"] == true || msg_id_str.is_some_and(|m| slot.deleted_ids.contains(m)),
             msg_id_str.and_then(|m| slot.edited_text.get(m).cloned()),
         )
     };
