@@ -94,13 +94,20 @@ pub(crate) fn fixture_json(
                 let first_mine = activity.is_none() && is_mine(first, self_id, self_name);
                 let first_ms = teams_core::client::arrival_ms(&first.arrival).unwrap_or(0);
                 let props = first.properties.as_deref().and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()).unwrap_or_default();
+                let translation = teams_core::client::translate::showing(first);
+                let translated = translation.map(|t| {
+                    let mut copy = (*first).clone();
+                    copy.html = t.body.clone();
+                    copy
+                });
+                let source = translated.as_ref().unwrap_or(first);
                 let deleted = teams_core::client::deleted(&props);
                 let importance = if deleted || activity.is_some() { Importance::Standard } else { Importance::parse(&props["importance"]) };
                 latest_importance = Some((importance, first_ms));
                 let first_day = if first_ms > 0 { teams_core::client::local_day(first_ms) } else { i64::MIN };
                 let mut gifs = Vec::new();
                 let mut text = if deleted { "This message has been deleted".to_owned() }
-                    else { activity.clone().unwrap_or_else(|| body_markdown(first, &by_id, &mut gifs)) };
+                    else { activity.clone().unwrap_or_else(|| body_markdown(source, &by_id, &mut gifs)) };
                 let gif_only = text.is_empty() && !gifs.is_empty();
                 if gif_only { text = "GIF".into(); }
                 if text.is_empty() {
@@ -117,7 +124,7 @@ pub(crate) fn fixture_json(
                     sender == first.sender_id.as_str() && ms > 0 && first_ms - ms <= 300_000
                 });
                 previous = Some((if activity.is_some() { "" } else { first.sender_id.as_str() }, first_ms, first_day));
-                let mut emoji: HashMap<String, String> = teams_core::html::inline_emojis(&first.html).into_iter()
+                let mut emoji: HashMap<String, String> = teams_core::html::inline_emojis(&source.html).into_iter()
                     .filter(|(_, url)| teams_core::client::media_access(url).is_ok()).collect();
                 for key in shortcode_keys(&text) {
                     if let Some(url) = teams_core::emoji::artwork(&key) {
@@ -202,7 +209,7 @@ pub(crate) fn fixture_json(
                 } else {
                     "sent"
                 };
-                let jumbo_meta: Vec<serde_json::Value> = teams_core::jumbo::detect(&first.html)
+                let jumbo_meta: Vec<serde_json::Value> = teams_core::jumbo::detect(&source.html)
                     .map(|items| {
                         items
                             .iter()
@@ -227,7 +234,7 @@ pub(crate) fn fixture_json(
                     "gifOnly": gif_only,
                     "chatId": chat.id,
                     "parentMessageId": first.parent_message_id,
-                    "sourceHtml": (!deleted && (first_mine || super::formatting::rich_message(&first.html))).then_some(&first.html),
+                    "sourceHtml": (!deleted && (first_mine || super::formatting::rich_message(&source.html))).then_some(&source.html),
                     "forwarded": teams_core::client::forward::attribution(first, chats, self_id, self_name),
                     "arrival": first.arrival,
                     "preview": preview,
@@ -245,7 +252,11 @@ pub(crate) fn fixture_json(
                     "pinned": first.pinned,
                     "pinActor": first.pinned.then(|| teams_core::client::pins::pinned_time(first)
                         .and_then(|time| pin_actors.get(&time))).flatten(),
-                    "receipt": receipt
+                    "receipt": receipt,
+                    "version": first.version,
+                    "messageType": first.message_type,
+                    "translated": translation.is_some(),
+                    "hasTranslation": first.translation.is_some()
                 }));
                 if first_mine {
                     items.push(serde_json::json!({

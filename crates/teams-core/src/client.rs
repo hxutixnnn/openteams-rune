@@ -38,7 +38,6 @@ fn esc(id: &str) -> String {
     out
 }
 
-
 impl HttpTeamsRead {
     pub fn new(session: Session) -> Self {
         Self {
@@ -214,6 +213,8 @@ impl HttpTeamsRead {
                 Some(obj) if !obj.is_empty() => Some(props.to_string()),
                 _ => None,
             },
+            version: s(v, "version").unwrap_or_default(),
+            translation: None,
         })
     }
 }
@@ -773,6 +774,7 @@ pub mod status;
 pub mod realtime;
 pub mod search;
 pub mod saved;
+pub mod translate;
 pub mod group;
 pub mod forward;
 pub mod preview;

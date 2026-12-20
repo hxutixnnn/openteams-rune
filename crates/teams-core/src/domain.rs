@@ -109,6 +109,17 @@ pub struct Attachment {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Translation {
+    pub body: String,
+    pub subject: String,
+    pub title: String,
+    pub toggled: bool,
+    pub detected_language_code: String,
+    pub target_language_code: String,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Message {
     pub id: String,
     pub chat_id: String,
@@ -141,6 +152,10 @@ pub struct Message {
     pub compose_time: String,
     #[serde(default)]
     pub properties: Option<String>,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<Translation>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

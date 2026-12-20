@@ -117,6 +117,13 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
                 });
             }
         }
+        if incoming.is_some() {
+            menu = menu.item(if meta["translated"] == true {
+                Item::new("original", "Show original")
+            } else {
+                Item::new("translate", "Translate")
+            });
+        }
         if incoming.is_none() {
             menu = menu.separator();
             if meta["gifs"].as_array().is_none_or(Vec::is_empty) {
@@ -154,6 +161,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
     let mid_owned = msg_id.to_owned();
     match action {
         "forward" => super::new_chat::open_forward(s, tx, &sid, id),
+        "translate" | "original" => super::translate::change(s, tx, &sid, id),
         "save" | "unsave" => super::saved::change(s, tx, &sid, id, action == "save"),
         "reply" => {
             let quote = teams_core::client::ReplyQuote {
@@ -301,6 +309,9 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         text(label).key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info)
     });
     let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
+    let translated_tag = (meta["translated"] == true).then(|| {
+        text("Translated").key(format!("teams-translated-{id}")).font(CAPTION).color(p.info)
+    });
     let receipt = (mine && !is_deleted).then(|| {
         let (label, color, reveal) = match meta["receipt"].as_str() {
             Some("sent") if active_session_id(s).is_some_and(|sid| s.kernel.slots.get(&TEAMS).realtime
@@ -341,6 +352,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .children(copied_tag)
         .children(pinned_tag)
         .children(highlight_tag)
+        .children(translated_tag)
         .children(edited_tag).children(receipt)
         .children((!is_deleted).then(|| opencode_ui::style::hover_reveal(actions)));
     let bubble = col().grow(1.0).key(if mine { "teams-outgoing" } else { "teams-incoming" }).min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if stacked { 1.0 } else if compact { 4.0 } else { 9.0 })

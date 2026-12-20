@@ -237,6 +237,8 @@ pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synt
                 compose_time: record.arrival.clone(),
                 delivery: String::new(),
                 properties: None,
+                version: String::new(),
+                translation: None,
             });
             edit_message(session, &record.chat_id, &message, &record.text, record.formatted.as_deref(), record.preview.as_ref())
         }
@@ -287,6 +289,8 @@ pub fn pending_messages(
             properties: (record.importance != Importance::Standard || record.preview.is_some()).then(|| {
                 serde_json::json!({"importance":record.importance, "links":crate::client::preview::links(record.preview.as_ref())}).to_string()
             }),
+            version: String::new(),
+            translation: None,
         })
         .collect()
 }

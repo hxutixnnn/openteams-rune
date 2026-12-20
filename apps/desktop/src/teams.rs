@@ -32,6 +32,7 @@ mod previews;
 mod new_chat;
 mod search;
 mod saved;
+mod translate;
 mod own_status;
 pub(crate) mod uploads;
 mod inspector;
@@ -100,6 +101,7 @@ pub struct TeamsSlot {
     pub search_query: rune::TextEdit,
     search: search::Search,
     saved: saved::Saved,
+    translate: translate::State,
     pub highlighted_message: Option<String>,
     pub unread_overrides: HashMap<String, usize>,
     pub unread_only: bool,
