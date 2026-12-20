@@ -206,6 +206,7 @@ pub(crate) fn fixture_json(
                     "sender": first.sender_name,
                     "senderId": first.sender_id,
                     "messageId": first.id,
+                    "parentMessageId": first.parent_message_id,
                     "sourceHtml": (!deleted && (first_mine || super::formatting::rich_message(&first.html))).then_some(&first.html),
                     "forwarded": teams_core::client::forward::attribution(first, chats, self_id, self_name),
                     "arrival": first.arrival,

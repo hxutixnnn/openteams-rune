@@ -103,6 +103,7 @@ pub fn sidebar_filter_bar(s: &App, p: &Pal) -> El {
             false
         })
         .child(input.grow(1.0).shrink())
+        .children(super::saved::button(s, p))
         .children(has_text.then(|| {
             row()
                 .key("teams-sidebar-filter-clear")

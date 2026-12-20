@@ -72,6 +72,10 @@ pub(super) fn poll(slot: &mut TeamsSlot, tx: &mut Tx) -> bool {
                 }
                 continue;
             }
+            Event::Refresh(Some(id)) if id == teams_core::client::saved::STREAM => {
+                slot.saved.refresh_due = None;
+                continue;
+            }
             Event::Refresh(chat) => chat,
         };
         if let Some(id) = &chat {

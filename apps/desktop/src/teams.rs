@@ -27,6 +27,7 @@ pub(crate) mod formatting;
 mod previews;
 mod new_chat;
 mod search;
+mod saved;
 pub(crate) mod uploads;
 mod inspector;
 mod auth;
@@ -41,6 +42,7 @@ pub use sync::*;
 pub use sidebar::*;
 pub use composer::*;
 pub use new_chat::*;
+pub use saved::{SAVED_OVERLAY_ID, close_saved, saved_dialog};
 pub use inspector::*;
 pub use auth::*;
 
@@ -89,6 +91,7 @@ pub struct TeamsSlot {
     pub mention_dismissed: Option<usize>,
     pub search_query: rune::TextEdit,
     search: search::Search,
+    saved: saved::Saved,
     pub highlighted_message: Option<String>,
     pub unread_overrides: HashMap<String, usize>,
     pub unread_only: bool,

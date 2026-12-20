@@ -189,6 +189,7 @@ impl HttpTeamsRead {
         Some(Message {
             id,
             chat_id: chat_id.to_string(),
+            parent_message_id: s(v, "parentMessageId"),
             sender_name: s(v, "imDisplayName").unwrap_or_default(),
             sender_id,
             html: html.clone(),
@@ -773,6 +774,7 @@ mod parse;
 pub use parse::*;
 pub mod realtime;
 pub mod search;
+pub mod saved;
 pub mod forward;
 pub mod preview;
 mod reactions;

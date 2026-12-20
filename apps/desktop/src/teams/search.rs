@@ -156,7 +156,7 @@ fn open(s: &mut App, tx: &mut Tx, hit: &Hit) {
     tx.wake_after(Duration::from_millis(40));
 }
 
-fn reveal(s: &mut App, tx: &mut Tx, hit: &Hit, message: Message) -> Result<(), String> {
+pub(super) fn reveal(s: &mut App, tx: &mut Tx, hit: &Hit, message: Message) -> Result<(), String> {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let (Some(cache), Some(session)) = (&slot.cache, &slot.session) else { return Err("Sign in again.".into()) };
     let mut chats = cache.load_chats();

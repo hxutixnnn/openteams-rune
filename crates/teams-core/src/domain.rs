@@ -95,6 +95,8 @@ pub struct Attachment {
 pub struct Message {
     pub id: String,
     pub chat_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_message_id: Option<String>,
     pub sender_name: String,
     pub sender_id: String,
     /// Raw Teams HTML. Parsed into blocks at render time by `html.rs`.

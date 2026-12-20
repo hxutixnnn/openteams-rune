@@ -215,6 +215,7 @@ pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synt
         .map(|_| ()),
         OutboxKind::Edit => {
             let message = cache.load_messages(&record.chat_id).into_iter().find(|m| m.id == record.message_id).unwrap_or_else(|| Message {
+                parent_message_id: None,
                 id: record.message_id.clone(),
                 chat_id: record.chat_id.clone(),
                 sender_name: session.display_name.clone(),
@@ -254,6 +255,7 @@ pub fn pending_messages(
     pending
         .into_iter()
         .map(|record| Message {
+            parent_message_id: None,
             id: format!("outbox{}", record.id),
             chat_id: record.chat_id.clone(),
             sender_name: session.display_name.clone(),

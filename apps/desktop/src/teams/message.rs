@@ -108,6 +108,9 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
             .item(Item::new("pin", if is_message_pinned(s, meta) { "Unpin" } else { "Pin" }));
         if super::new_chat::can_forward(s, meta) {
             menu = menu.item(Item::new("forward", "Forward"));
+            if let Some((action, label)) = super::saved::menu(s, meta) {
+                menu = menu.item(Item::new(action, label));
+            }
         }
         if incoming.is_none() {
             menu = menu.separator().item(Item::new("edit", "Edit").icon(&ic::EDIT))
@@ -143,6 +146,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
     let mid_owned = msg_id.to_owned();
     match action {
         "forward" => super::new_chat::open_forward(s, tx, &sid, id),
+        "save" | "unsave" => super::saved::change(s, tx, &sid, id, action == "save"),
         "reply" => {
             let quote = teams_core::client::ReplyQuote {
                 message_id: msg_id.to_string(),
