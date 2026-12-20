@@ -192,7 +192,7 @@ fn finish(s: &mut App, tx: &mut Tx, id: String) {
     let sid = session_id_for(&id);
     let fixture = fixture_from_cache(cache, Some(session), Some(&id));
     if !fixture.is_some_and(|(json, _)| merge_chat(s, &json, Some(&id), true))
-        || (!message.trim().is_empty() && !queue_send(s, &sid, &message, None, Vec::new(), Vec::new(), None, None, Default::default()))
+        || (!message.trim().is_empty() && !queue_send(s, &sid, &message, None, Vec::new(), Vec::new(), None, None, Default::default(), None))
     {
         if let Some(draft) = s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut() {
             draft.stage = Stage::Error("Could not open this chat. Your message was not sent.".into());

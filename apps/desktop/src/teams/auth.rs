@@ -37,6 +37,7 @@ pub fn close_signin(s: &mut App) {
 }
 
 pub fn sign_out(s: &mut App) {
+    super::schedule::reset(s);
     super::gif::reset(s);
     super::saved::reset(s);
     super::own_status::reset(s);

@@ -20,6 +20,8 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub enum Event {
     Connected,
+    Drafts,
+    DeliveredDraft { chat: String, id: String },
     Disconnected,
     Refresh(Option<String>),
     Settings,
@@ -307,6 +309,7 @@ pub fn start(session: Session, synthetic: Option<&Path>) -> Option<Listener> {
 fn notification(event: &Value, account: &str) -> Option<Event> {
     let resource = &event["resource"];
     match event["resourceType"].as_str()? {
+        "NewDraft" | "UpdateDraft" | "DeleteDraft" => return Some(Event::Drafts),
         "ConversationUpdate" | "ThreadUpdate" | "ThreadPropertyUpdate" => {
             return Some(Event::Thread(resource["id"].as_str().map(str::to_owned)));
         }
@@ -332,6 +335,10 @@ fn notification(event: &Value, account: &str) -> Option<Event> {
         return Some(Event::Urgent { chat, id, at });
     }
     if let Some(id) = resource["id"].as_str() {
+        if event["resourceType"] == "NewMessage" && mine(sender)
+            && let Some(draft) = props["draftId"].as_str().filter(|draft| !draft.is_empty() && *draft != id) {
+            return Some(Event::DeliveredDraft { chat, id: draft.to_owned() });
+        }
         if deleted(props) || acknowledged(props, account) {
             return Some(Event::ClearUrgent { chat, id: id.to_owned() });
         }

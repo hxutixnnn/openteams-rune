@@ -24,6 +24,7 @@ mod realtime;
 mod controls;
 mod importance;
 pub(crate) mod gif;
+pub(crate) mod schedule;
 mod sidebar;
 mod composer;
 pub(crate) mod formatting;
@@ -107,6 +108,7 @@ pub struct TeamsSlot {
     controls: controls::State,
     importance: importance::State,
     gif: gif::State,
+    schedule: schedule::State,
     drafts: HashMap<String, formatting::Draft>,
     formatting: formatting::State,
     previews: previews::State,

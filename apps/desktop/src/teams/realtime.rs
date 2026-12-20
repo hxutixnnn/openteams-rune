@@ -48,7 +48,17 @@ pub(super) fn poll(slot: &mut TeamsSlot, tx: &mut Tx) -> bool {
             Event::Connected => {
                 live.connected = true;
                 slot.controls.refresh_pins();
+                slot.schedule.refresh();
                 None
+            }
+            Event::Drafts => {
+                slot.schedule.refresh();
+                continue;
+            }
+            Event::DeliveredDraft { chat, id } => {
+                slot.schedule.delivered(&chat, &id);
+                changed = true;
+                Some(chat)
             }
             Event::Disconnected => {
                 if !live.connected { continue; }

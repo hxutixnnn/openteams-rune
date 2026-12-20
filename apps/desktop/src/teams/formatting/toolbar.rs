@@ -223,6 +223,9 @@ pub(crate) fn button(p: &Pal) -> El {
 pub(crate) fn panel(s: &App, p: &Pal) -> Option<El> {
     let state = &s.kernel.slots.get(&TEAMS).formatting;
     let mut banner = reply_banner(s, p);
+    if let Some(scheduled) = crate::teams::schedule::panel(s, p) {
+        banner = Some(col().w_full().gap(5.0).child(scheduled).children(banner));
+    }
     if let Some(mark) = crate::teams::importance::compose_mark(s, p) {
         banner = Some(col().w_full().gap(5.0).children(banner).child(mark));
     }

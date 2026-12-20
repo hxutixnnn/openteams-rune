@@ -203,6 +203,8 @@ fn items_inner(
         out.extend(crate::teams::delivery_options(s, p));
         #[cfg(not(target_arch = "wasm32"))]
         if crate::teams::gif::available(s) { out.push(crate::teams::gif::button(p)); }
+        #[cfg(not(target_arch = "wasm32"))]
+        out.push(crate::teams::schedule::button(p));
         out.extend(emoji_items(s, p));
     } else if presets {
         out.push(hidden(session_view::pickers::presets::view::trigger(s, p, fold.chevrons).shrink().min_w(0.0)));

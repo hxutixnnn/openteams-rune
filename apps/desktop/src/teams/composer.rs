@@ -523,6 +523,11 @@ fn edit_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
 }
 
 pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
+    if s.kernel.slots.get(&TEAMS).schedule.open() { return true; }
+    submit(s, tx, None)
+}
+
+pub(super) fn submit(s: &mut App, tx: &mut Tx, send_at: Option<i64>) -> bool {
     let Some(sid) = active_session_id(s).map(str::to_owned) else { return false };
     let slot = s.kernel.slots.get(&TEAMS);
     if slot.session.is_none() { return false; }
@@ -535,6 +540,7 @@ pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
         return true;
     }
     let editing = slot.editing.is_some();
+    if editing && send_at.is_some() { return true; }
     let text = s.composer.text.clone();
     if (text.trim().is_empty() && (editing || !super::uploads::has_uploads(s))) || super::uploads::blocked(s) {
         return true;
@@ -548,7 +554,7 @@ pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
     let queued = if editing {
         edit_fixture(s, &sid, &text, formatted, preview)
     } else {
-        send_fixture(s, &sid, &text, formatted, preview)
+        send_fixture(s, &sid, &text, formatted, preview, send_at)
     };
     if queued {
         if !editing { s.kernel.slots.get_mut(&TEAMS).previews.drafts.remove(&sid); }
@@ -561,7 +567,8 @@ pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
-fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<String>, preview: Option<teams_core::client::preview::Preview>) -> bool {
+fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<String>,
+    preview: Option<teams_core::client::preview::Preview>, send_at: Option<i64>) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
     let reply = slot.reply_to.as_ref().filter(|(sid, _)| sid == session_id).map(|(_, q)| q.clone());
     let Some(mut uploads) = super::uploads::ready(s, session_id) else { return false };
@@ -578,7 +585,7 @@ fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
     if importance == teams_core::domain::Importance::Urgent && !super::importance::urgent_allowed(s, session_id) {
         return false;
     }
-    if !queue_send(s, session_id, text, reply, mentions, uploads, formatted, preview, importance) {
+    if !queue_send(s, session_id, text, reply, mentions, uploads, formatted, preview, importance, send_at) {
         return false;
     }
     let slot = s.kernel.slots.get_mut(&TEAMS);
@@ -605,6 +612,7 @@ pub(super) fn queue_send(
     formatted: Option<String>,
     preview: Option<teams_core::client::preview::Preview>,
     importance: teams_core::domain::Importance,
+    send_at: Option<i64>,
 ) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
     if slot.formatting.inflight.is_some() { return false; }
@@ -633,6 +641,9 @@ pub(super) fn queue_send(
         created_at: now,
         client_id: teams_core::client::new_client_message_id(),
     };
+    if let Some(at) = send_at {
+        return super::schedule::admit(s, &record, at);
+    }
     if teams_core::outbox::upsert(&cache, record.clone()).is_err() {
         return false;
     }

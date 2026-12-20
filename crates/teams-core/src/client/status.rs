@@ -29,7 +29,7 @@ pub enum Expiry {
     Custom,
 }
 
-fn timestamp(ms: i64) -> String {
+pub(super) fn timestamp(ms: i64) -> String {
     iso_time(ms / 1000).replace('Z', &format!(".{:03}Z", ms % 1000))
 }
 
@@ -49,7 +49,7 @@ fn local_instant(wall: i64) -> Option<i64> {
     None
 }
 
-fn parse_input(value: &str) -> Option<i64> {
+pub(super) fn parse_input(value: &str) -> Option<i64> {
     let value = value.trim();
     if value.len() != 16 || !value.is_ascii() { return None; }
     let wall = arrival_ms(&format!("{}:00Z", value.replace(' ', "T")))? as i64;

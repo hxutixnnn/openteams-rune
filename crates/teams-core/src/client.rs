@@ -538,6 +538,39 @@ pub fn send_message_with_client_id(
     preview: Option<&preview::Preview>,
     importance: Importance,
 ) -> Result<String, String> {
+    let body = prepare_message(session, chat_id, text, reply, mentions, client_id, uploads, formatted, preview, importance)?;
+    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        let reply_json = reply.map(|r| serde_json::json!({
+            "messageId": r.message_id, "senderId": r.sender_id, "senderName": r.sender_name,
+            "arrivalMs": r.arrival_ms, "preview": r.preview
+        }));
+        let mentions_json = props_json(&body["properties"]["mentions"]).unwrap_or_default();
+        let mut line = serde_json::json!({"chat": chat_id, "text": text, "messageType": body["messagetype"], "content": body["content"], "replyTo": reply_json, "mentions": mentions_json, "clientmessageid": body["clientmessageid"]});
+        if std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_ENVELOPE").is_some() { line["body"] = body.clone(); }
+        if preview.is_some() { line["links"] = body["properties"]["links"].clone(); }
+        if !uploads.is_empty() {
+            line["amsreferences"] = body["amsreferences"].clone();
+            line["files"] = body["properties"]["files"].clone();
+        }
+        write_synthetic_outbound(&path, &line);
+        return Ok("1".to_string());
+    }
+    let (_text, location) = messaging_perform(session, chat_id, "/messages", "POST", None, Some(body))?;
+    let id = location
+        .as_deref()
+        .and_then(|loc| loc.rsplit('/').next())
+        .unwrap_or("");
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("send outcome unknown".to_string());
+    }
+    Ok(id.to_string())
+}
+
+fn prepare_message(
+    session: &Session, chat_id: &str, text: &str, reply: Option<&ReplyQuote>, mentions: &[Mention],
+    client_id: &str, uploads: &[Uploaded], formatted: Option<&str>, preview: Option<&preview::Preview>,
+    importance: Importance,
+) -> Result<Value, String> {
     if text.trim().is_empty() && uploads.is_empty() {
         return Err("empty message".to_string());
     }
@@ -561,11 +594,11 @@ pub fn send_message_with_client_id(
             })
         })
         .collect();
-    let mentions_prop = Value::Array(mentions_json.clone()).to_string();
+    let has_mentions = !mentions_json.is_empty();
+    let mentions_prop = Value::Array(mentions_json).to_string();
     let mut properties = serde_json::json!({
         "importance": importance, "links": preview::links(preview), "mentions": mentions_prop, "onbehalfof": Value::Null, "files": "[]", "formatVariant": "TEAMS"
     });
-    let has_mentions = !mentions_json.is_empty();
     let html_paragraphs = || -> String {
         if text.is_empty() {
             return String::new();
@@ -609,31 +642,7 @@ pub fn send_message_with_client_id(
     if content.len() > 28_000 {
         return Err("message too large".to_string());
     }
-    let body = message_envelope(session, chat_id, client_id, &content, messagetype, &ams, properties);
-    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-        let reply_json = reply.map(|r| serde_json::json!({
-            "messageId": r.message_id, "senderId": r.sender_id, "senderName": r.sender_name,
-            "arrivalMs": r.arrival_ms, "preview": r.preview
-        }));
-        let mut line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json, "clientmessageid": body["clientmessageid"]});
-        if std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_ENVELOPE").is_some() { line["body"] = body.clone(); }
-        if preview.is_some() { line["links"] = body["properties"]["links"].clone(); }
-        if !uploads.is_empty() {
-            line["amsreferences"] = body["amsreferences"].clone();
-            line["files"] = body["properties"]["files"].clone();
-        }
-        write_synthetic_outbound(&path, &line);
-        return Ok("1".to_string());
-    }
-    let (_text, location) = messaging_perform(session, chat_id, "/messages", "POST", None, Some(body))?;
-    let id = location
-        .as_deref()
-        .and_then(|loc| loc.rsplit('/').next())
-        .unwrap_or("");
-    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("send outcome unknown".to_string());
-    }
-    Ok(id.to_string())
+    Ok(message_envelope(session, chat_id, client_id, &content, messagetype, &ams, properties))
 }
 
 fn message_envelope(session: &Session, chat_id: &str, client_id: &str, content: &str, kind: &str, ams: &[&str], properties: Value) -> Value {
@@ -759,6 +768,7 @@ pub use parse::*;
 pub mod pins;
 pub mod importance;
 pub mod gif;
+pub mod schedule;
 pub mod status;
 pub mod realtime;
 pub mod search;
