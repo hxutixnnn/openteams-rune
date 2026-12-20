@@ -259,6 +259,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
                     reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]
                         || prev["forwarded"] != value["forwarded"]
                         || prev["sourceHtml"] != value["sourceHtml"]
+                        || prev["newDay"] != value["newDay"] || prev["stacked"] != value["stacked"]
                         || prev["preview"] != value["preview"] || prev["receipt"] != value["receipt"]);
                     if let Some(emoji) = value["emoji"].as_object() {
                         emoji_urls.extend(emoji.values().filter_map(|url| url.as_str().map(str::to_owned)));
