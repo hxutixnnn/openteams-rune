@@ -98,8 +98,11 @@ pub(crate) fn fixture_json(
                 let importance = if deleted || activity.is_some() { Importance::Standard } else { Importance::parse(&props["importance"]) };
                 latest_importance = Some((importance, first_ms));
                 let first_day = if first_ms > 0 { teams_core::client::local_day(first_ms) } else { i64::MIN };
-                let text = if deleted { "This message has been deleted".to_owned() }
-                    else { activity.clone().unwrap_or_else(|| body_markdown(first, &by_id)) };
+                let mut gifs = Vec::new();
+                let mut text = if deleted { "This message has been deleted".to_owned() }
+                    else { activity.clone().unwrap_or_else(|| body_markdown(first, &by_id, &mut gifs)) };
+                let gif_only = text.is_empty() && !gifs.is_empty();
+                if gif_only { text = "GIF".into(); }
                 if text.is_empty() {
                     continue;
                 }
@@ -220,6 +223,8 @@ pub(crate) fn fixture_json(
                     "senderId": first.sender_id,
                     "messageId": first.id,
                     "importance": importance,
+                    "gifs": gifs,
+                    "gifOnly": gif_only,
                     "chatId": chat.id,
                     "parentMessageId": first.parent_message_id,
                     "sourceHtml": (!deleted && (first_mine || super::formatting::rich_message(&first.html))).then_some(&first.html),

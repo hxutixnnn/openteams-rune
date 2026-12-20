@@ -72,6 +72,10 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
         .then(|| super::model_badge_stamp_for(s, &selected.model.provider, &selected.model.id))
         .flatten();
     let key = super::super::header::scoped(scope, "composer-toolbar-items");
+    #[cfg(not(target_arch = "wasm32"))]
+    let gif = crate::teams::enabled() && crate::teams::gif::available(s);
+    #[cfg(target_arch = "wasm32")]
+    let gif = false;
     let inputs = (
         (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
         opencode_i18n::locale().id(),
@@ -81,7 +85,7 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
         (s.narrow(), s.layout.narrow.sm()),
         crate::keymap::overrides::version(),
         crate::speech::listening(s),
-        (queues, editing_ready, crate::teams::enabled().then(|| {
+        (queues, editing_ready, gif, crate::teams::enabled().then(|| {
             let query = emoji_query(s);
             let page = query.as_ref().map_or(0, |(_, _, q)| crate::teams::emoji_page(s, &q.to_ascii_lowercase()));
             (query, s.media_store().markdown.version(), page, crate::teams::recent_emoji(s))
@@ -197,6 +201,8 @@ fn items_inner(
         out.push(crate::teams::formatting::button(p));
         #[cfg(not(target_arch = "wasm32"))]
         out.extend(crate::teams::delivery_options(s, p));
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::gif::available(s) { out.push(crate::teams::gif::button(p)); }
         out.extend(emoji_items(s, p));
     } else if presets {
         out.push(hidden(session_view::pickers::presets::view::trigger(s, p, fold.chevrons).shrink().min_w(0.0)));

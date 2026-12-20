@@ -63,6 +63,9 @@ pub(super) fn start_edit(s: &mut App, tx: &mut Tx, sid: &str, id: &str) {
     if active_session_id(s) != Some(sid) { return; }
     super::sync_draft(s);
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
+    if meta["gifs"].as_array().is_some_and(|items| !items.is_empty()) {
+        return crate::status_toast::say(s, "Cannot edit a message with a GIF", "");
+    }
     let Some(mid) = meta["messageId"].as_str() else { return };
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let source = if slot.edited_text.contains_key(id) {

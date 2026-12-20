@@ -564,7 +564,11 @@ pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
 fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<String>, preview: Option<teams_core::client::preview::Preview>) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
     let reply = slot.reply_to.as_ref().filter(|(sid, _)| sid == session_id).map(|(_, q)| q.clone());
-    let Some(uploads) = super::uploads::ready(s, session_id) else { return false };
+    let Some(mut uploads) = super::uploads::ready(s, session_id) else { return false };
+    if let Some(gif) = slot.gif.drafts.get(session_id) {
+        if slot.gif.policy.rating != Some(gif.rating) { return false; }
+        uploads.push(teams_core::client::Uploaded::Gif(gif.clone()));
+    }
     let mentions: Vec<teams_core::domain::Mention> = session_people(s, session_id)
         .into_iter()
         .filter(|(name, _)| text.contains(&format!("@{name}")))
@@ -579,6 +583,7 @@ fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
     }
     let slot = s.kernel.slots.get_mut(&TEAMS);
     slot.importance.drafts.remove(session_id);
+    slot.gif.drafts.remove(session_id);
     if slot.reply_to.as_ref().is_some_and(|(sid, _)| sid == session_id) {
         slot.reply_to = None;
     }

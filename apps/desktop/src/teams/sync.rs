@@ -102,6 +102,7 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
 }
 
 fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
+    super::gif::reset(s);
     super::saved::reset(s);
     super::own_status::reset(s);
     let slot = s.kernel.slots.get_mut(&TEAMS);
@@ -267,7 +268,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
             if !dest.is_object() { *dest = serde_json::json!({}); }
             for (id, value) in values {
                 if key == "messages" {
-                    reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]
+                    reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"] || prev["gifs"] != value["gifs"]
                         || prev["activity"] != value["activity"]
                         || prev["pinned"] != value["pinned"] || prev["pinActor"] != value["pinActor"]
                         || prev["importance"] != value["importance"]
@@ -327,6 +328,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     }
     start_avatar_pump(s);
     let uploads_changed = super::uploads::poll(s, _tx);
+    let gif_changed = super::gif::poll(s, _tx);
     let new_chat_changed = super::new_chat::poll_new_chat(s, _tx);
     let search_changed = super::search::poll(s, _tx);
     let saved_changed = super::saved::poll(s, _tx);
@@ -337,7 +339,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let controls_changed = super::controls::poll(s, _tx);
     let importance_changed = super::importance::poll(s, _tx);
     let changed = poll_chat(s) || live_changed || controls_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
-        || search_changed || saved_changed || status_changed;
+        || search_changed || saved_changed || status_changed || gif_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }

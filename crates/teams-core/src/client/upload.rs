@@ -17,11 +17,15 @@ pub(crate) use files::{file_cards, share_files};
 pub enum Uploaded {
     Image { id: String, url: String },
     File(Box<FileUpload>),
+    Gif(super::gif::Gif),
 }
 
 pub(crate) fn append_uploads<'a>(html: &mut String, uploads: &'a [Uploaded]) -> Vec<&'a str> {
     let mut references = Vec::new();
     for upload in uploads {
+        if let Uploaded::Gif(gif) = upload {
+            gif.append(html);
+        }
         if let Uploaded::Image { id, url } = upload {
             references.push(id.as_str());
             let id = super::escape_html(id);

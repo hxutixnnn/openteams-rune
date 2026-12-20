@@ -36,7 +36,7 @@ fn current(s: &App) -> &[Upload] {
 }
 
 pub(crate) fn has_uploads(s: &App) -> bool {
-    !current(s).is_empty()
+    !current(s).is_empty() || super::gif::draft(s).is_some()
 }
 
 pub(crate) fn blocked(s: &App) -> bool {
@@ -200,5 +200,5 @@ pub(crate) fn chips(s: &App, p: &Pal) -> Vec<El> {
             .h(28.0).px(6.0).center().radius(5.0).hover(p.hover)
             .on_press(move |s: &mut App, _: &mut Tx| remove(s, &id, false))
             .child(text(action).font(CAPTION).color(p.text)))
-    }).collect()
+    }).chain(super::gif::chip(s, p)).collect()
 }

@@ -470,6 +470,14 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
     );
     #[cfg(not(target_arch = "wasm32"))]
     b.register_overlay(
+        OverlayRegistration::<App>::new(crate::teams::gif::OVERLAY)
+            .with_render(crate::overlays::layer::DIALOG, |s, cx| {
+                crate::teams::gif::dialog(s, &crate::palette::pal(s.dark(cx)), cx)
+            })
+            .with_dismiss(crate::teams::gif::close),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    b.register_overlay(
         OverlayRegistration::<App>::new(crate::teams::NEW_CHAT_OVERLAY_ID)
             .with_render(crate::overlays::layer::DIALOG, |s, cx| {
                 crate::teams::new_chat_dialog(s, &crate::palette::pal(s.dark(cx)), cx)

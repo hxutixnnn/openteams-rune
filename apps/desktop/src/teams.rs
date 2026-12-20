@@ -23,6 +23,7 @@ mod sync;
 mod realtime;
 mod controls;
 mod importance;
+pub(crate) mod gif;
 mod sidebar;
 mod composer;
 pub(crate) mod formatting;
@@ -105,6 +106,7 @@ pub struct TeamsSlot {
     pub inspector_visible: Option<bool>,
     controls: controls::State,
     importance: importance::State,
+    gif: gif::State,
     drafts: HashMap<String, formatting::Draft>,
     formatting: formatting::State,
     previews: previews::State,

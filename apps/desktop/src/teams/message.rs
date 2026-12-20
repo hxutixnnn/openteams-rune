@@ -118,8 +118,11 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
             }
         }
         if incoming.is_none() {
-            menu = menu.separator().item(Item::new("edit", "Edit").icon(&ic::EDIT))
-                .item(Item::new("delete", "Delete").icon(&ic::OUTLINE_TRASH).danger(true));
+            menu = menu.separator();
+            if meta["gifs"].as_array().is_none_or(Vec::is_empty) {
+                menu = menu.item(Item::new("edit", "Edit").icon(&ic::EDIT));
+            }
+            menu = menu.item(Item::new("delete", "Delete").icon(&ic::OUTLINE_TRASH).danger(true));
         }
     }
     let copy_text = edited.or(incoming).or_else(|| meta["preview"].as_str()).unwrap_or_default().to_owned();
@@ -316,6 +319,8 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         rich
     } else if let Some(value) = edited_body {
         text(value).key(format!("teams-edited-body-{id}")).font(BODY).color(p.text)
+    } else if meta["gifs"].as_array().is_some_and(|items| !items.is_empty()) {
+        super::gif::inline(s, p, id, meta, body)
     } else if let Some(items) = meta["jumbo"].as_array().filter(|items| !items.is_empty()) {
         jumbo_row(s, p, id, items)
     } else {

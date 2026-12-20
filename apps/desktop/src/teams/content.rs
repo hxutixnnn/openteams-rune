@@ -85,7 +85,7 @@ fn push_block(md: &mut String, text: &str, list: bool) {
     md.push_str(text);
 }
 
-pub(crate) fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>) -> String {
+pub(crate) fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>, gifs: &mut Vec<String>) -> String {
     use teams_core::html::Block;
     let mut md = String::new();
     let mut has_quote = false;
@@ -103,6 +103,9 @@ pub(crate) fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>
                 push_block(&mut md, &emoji_prose(&text.join("\n")), false);
             }
             Block::Code(t) => push_block(&mut md, &format!("```\n{}\n```", t.trim_end_matches('\n')), false),
+            Block::Image(url) if message.html.contains("schema.skype.com/Giphy") && teams_core::client::gif::media(&url) => {
+                gifs.push(url);
+            }
             Block::Image(url) => {
                 let dest = if url.contains([' ', '(', ')']) { format!("<{url}>") } else { url.clone() };
                 push_block(&mut md, &format!("![image]({dest})"), false);

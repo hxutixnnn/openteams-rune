@@ -758,6 +758,7 @@ mod parse;
 pub use parse::*;
 pub mod pins;
 pub mod importance;
+pub mod gif;
 pub mod status;
 pub mod realtime;
 pub mod search;

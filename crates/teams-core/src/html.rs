@@ -255,6 +255,8 @@ pub fn plain_text(html: &str) -> String {
                     if let Some(alt) = attr(&tag, "alt").filter(|a| !a.is_empty()) {
                         line.push_str(&alt);
                     }
+                } else if attr(&tag, "src").is_some_and(|src| crate::client::gif::media(&src)) {
+                    line.push_str("GIF");
                 }
                 continue;
             }
