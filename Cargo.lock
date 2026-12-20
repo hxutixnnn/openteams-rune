@@ -6515,6 +6515,7 @@ name = "teams-core"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "getrandom 0.3.4",
  "keyring",
  "libc",
  "objc2 0.6.5",
@@ -6528,6 +6529,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tungstenite",
  "ureq",
 ]
 

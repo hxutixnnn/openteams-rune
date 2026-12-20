@@ -20,6 +20,7 @@ mod message;
 mod fixture;
 mod lanes;
 mod sync;
+mod realtime;
 mod sidebar;
 mod composer;
 mod new_chat;
@@ -73,6 +74,7 @@ pub struct TeamsSlot {
     pub avatars_pumping: bool,
     pub recent_emoji: Vec<teams_core::recent_emoji::Entry>,
     pub lanes: teams_core::lanes::Lanes,
+    realtime: realtime::Realtime,
     pub emoji_page: (String, usize),
     pub reply_to: Option<(String, teams_core::client::ReplyQuote)>,
     pub local_reactions: HashMap<(String, String), bool>,

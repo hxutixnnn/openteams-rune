@@ -276,6 +276,7 @@ pub(crate) fn fixture_json(
             sid.clone(),
             serde_json::json!({
                 "people": people,
+                "preview": chat.preview,
                 "peopleIds": people_ids,
                 "messages": search_msgs,
                 "shared": shared_items,

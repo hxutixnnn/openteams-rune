@@ -293,6 +293,8 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
     let receipt = (mine && !is_deleted).then(|| {
         let (label, color, reveal) = match meta["receipt"].as_str() {
+            Some("sent") if active_session_id(s).is_some_and(|sid| s.kernel.slots.get(&TEAMS).realtime
+                .seen(sid, meta["at"].as_u64().unwrap_or_default())) => ("Seen", p.info, true),
             Some("seen") => ("Seen", p.info, true),
             Some("failed") => ("Failed", p.danger, false),
             Some("sending") => ("Sending", p.muted, false),

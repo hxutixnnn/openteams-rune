@@ -42,6 +42,7 @@ pub fn sign_out(s: &mut App) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let new_chat_open = slot.new_chat.take().is_some();
     slot.uploads.clear();
+    slot.realtime = Default::default();
     slot.session = None;
     slot.next_renew_at = None;
     slot.renewing = false;

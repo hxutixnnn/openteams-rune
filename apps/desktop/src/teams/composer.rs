@@ -455,8 +455,8 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
         }
     }
     if !slot.typing_cleared.contains(active) {
-        if let Some(who) = s.fixture_run.fixture["teams"]["chats"][active]["typing"]
-            .as_str()
+        if let Some(who) = slot.realtime.typing(active)
+            .or_else(|| s.fixture_run.fixture["teams"]["chats"][active]["typing"].as_str())
             .map(str::trim)
             .filter(|v| !v.is_empty())
         {

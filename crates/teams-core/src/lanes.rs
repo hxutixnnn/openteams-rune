@@ -34,8 +34,8 @@ impl Lane {
         }
     }
 
-    pub fn due(&self) -> bool {
-        !self.running && self.last.is_none_or(|last| last.elapsed() >= self.interval)
+    pub fn due(&self, polling: bool) -> bool {
+        !self.running && self.last.is_none_or(|last| polling && last.elapsed() >= self.interval)
     }
 
     pub fn start(&mut self) {

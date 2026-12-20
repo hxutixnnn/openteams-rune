@@ -57,6 +57,9 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
     {
         let slot = app.kernel.slots.get_mut(&TEAMS);
         slot.session = live_session.clone();
+        if let Some(session) = &live_session {
+            slot.realtime.connect(session);
+        }
         slot.cache = Some(cache.clone());
         slot.tx = Some(tx.clone());
         slot.rx = Some(rx);
@@ -106,6 +109,8 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     let pump_tx = {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         slot.uploads.clear();
+        slot.realtime = Default::default();
+        slot.realtime.connect(&sess);
         slot.session = Some(sess.clone());
         slot.cache = Some(cache.clone());
         slot.selected_chat = None;
@@ -236,16 +241,22 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
     }
     let mut emoji_urls: Vec<String> = Vec::new();
     let mut reactions_changed = false;
+    let mut sidebar_changed = false;
     for key in ["messages", "chats"] {
         if let Some(values) = data["teams"][key].take().as_object() {
             let dest = &mut s.fixture_run.fixture["teams"][key];
             if !dest.is_object() { *dest = serde_json::json!({}); }
             for (id, value) in values {
                 if key == "messages" {
-                    reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]);
+                    reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]
+                        || prev["preview"] != value["preview"] || prev["receipt"] != value["receipt"]);
                     if let Some(emoji) = value["emoji"].as_object() {
                         emoji_urls.extend(emoji.values().filter_map(|url| url.as_str().map(str::to_owned)));
                     }
+                }
+                if key == "chats" {
+                    sidebar_changed |= dest.get(id).is_none_or(|prev| prev["preview"] != value["preview"]
+                        || prev["unreadCount"] != value["unreadCount"]);
                 }
                 if key == "messages" || selected.as_ref() == Some(id) || dest.get(id).is_none() {
                     dest[id] = value.clone();
@@ -263,6 +274,10 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
         let slot = s.kernel.slots.get_mut(&TEAMS);
         slot.reaction_version = slot.reaction_version.wrapping_add(1);
     }
+    if sidebar_changed {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.unread_version = slot.unread_version.wrapping_add(1);
+    }
     let store = &s.composer_ext.attach.store.markdown;
     for url in emoji_urls {
         let _ = store.read_image(None, &url);
@@ -278,7 +293,8 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let uploads_changed = super::uploads::poll(s, _tx);
     let new_chat_changed = super::new_chat::poll_new_chat(s, _tx);
     let draft_changed = sync_draft(s);
-    let changed = poll_chat(s) || draft_changed || new_chat_changed || uploads_changed;
+    let live_changed = super::realtime::poll(s.kernel.slots.get_mut(&TEAMS), _tx);
+    let changed = poll_chat(s) || live_changed || draft_changed || new_chat_changed || uploads_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }
@@ -339,6 +355,7 @@ fn poll_chat(s: &mut App) -> bool {
                 slot.auth_failed = true;
             }
             if let Some(sess) = &update.session {
+                slot.realtime.connect(sess);
                 slot.session = Some(sess.clone());
                 slot.auth_failed = false;
                 slot.next_renew_at = Some(Instant::now() + Duration::from_secs(45 * 60));
@@ -402,10 +419,11 @@ fn poll_chat(s: &mut App) -> bool {
             _ => None,
         };
         let live = slot.session.is_some() && slot.tx.is_some();
-        let sidebar_due = live && slot.lanes.sidebar.due();
-        let messages_due = live && route_chat.is_some() && slot.lanes.messages.due() && !slot.lanes.reactions.is_running();
-        let reactions_due = live && route_chat.is_some() && slot.lanes.reactions.due() && !slot.lanes.messages.is_running();
-        let settings_due = live && slot.lanes.settings.due();
+        let polling = !slot.realtime.connected;
+        let sidebar_due = live && slot.lanes.sidebar.due(polling);
+        let messages_due = live && route_chat.is_some() && slot.lanes.messages.due(polling) && !slot.lanes.reactions.is_running();
+        let reactions_due = live && route_chat.is_some() && slot.lanes.reactions.due(polling) && !slot.lanes.messages.is_running() && !messages_due;
+        let settings_due = live && slot.lanes.settings.due(true);
         if sidebar_due {
             slot.lanes.sidebar.start();
         }

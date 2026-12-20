@@ -19,6 +19,14 @@ pub fn sidebar_filter_query(s: &App) -> String {
     s.kernel.slots.get(&TEAMS).sidebar_filter.text.trim().to_ascii_lowercase()
 }
 
+pub fn sidebar_preview(s: &App, session_id: &str) -> Option<String> {
+    if let Some(name) = s.kernel.slots.get(&TEAMS).realtime.typing(session_id) {
+        return Some(format!("{name} is typing..."));
+    }
+    s.fixture_run.fixture["teams"]["chats"][session_id]["preview"].as_str()
+        .filter(|line| !line.is_empty()).map(str::to_owned)
+}
+
 pub fn sidebar_chat_matches_filter(s: &App, session_id: &str) -> bool {
     let q = sidebar_filter_query(s);
     if q.is_empty() {

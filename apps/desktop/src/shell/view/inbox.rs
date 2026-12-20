@@ -529,7 +529,12 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
     let name = project_or_dir(project, &info.directory);
     let title = crate::tabs::tab_title(&info.title);
     let avatar = if crate::teams::enabled() { crate::teams::chat_avatar(s, p, &info.id, &title) } else { crate::icons::badge(s, p, project, &name) };
-    let mut place = row().key("place").grow(1.0).shrink().min_w(0.0).gap(8.0).center_y().clip_x().child(sub_label(p, name.clone()));
+    let subtitle = if crate::teams::enabled() && let Some(preview) = crate::teams::sidebar_preview(s, &info.id) {
+        sub_label(p, preview).key(format!("teams-preview-{}", info.id))
+    } else {
+        sub_label(p, name.clone())
+    };
+    let mut place = row().key("place").grow(1.0).shrink().min_w(0.0).gap(8.0).center_y().clip_x().child(subtitle);
     if e.worktree {
         place = place.child(icon(&ic::OUTLINE_WORKTREE, 16.0).key("worktree").color(p.icon_muted).help(info.directory.clone()).help_side(rune::Side::Right));
     }
