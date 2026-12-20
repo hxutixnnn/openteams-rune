@@ -190,6 +190,10 @@ def run(name):
             check_frames(root / "frames")
         elif name in ("trending", "strict", "open", "unknown", "scroll", "unsafe"):
             assert "Trending" in text and "Powered by GIPHY" in text, text
+            boxes = {e.get("key"): e["rect"] for e in view["elements"] if e.get("rect")}
+            _, top, _, h = boxes["gif-card"]
+            _, y, _, height = boxes["gif-results"]
+            assert top < y and y + height <= top + h, (top, h, y, height)
             assert (cache / "images" / digest("https://media1.giphy.com/media/0/100.webp")).is_file(), keys
             assert (cache / "images" / digest("https://media1.giphy.com/media/6/100.webp")).is_file() == (name == "scroll"), keys
             if name == "unsafe":

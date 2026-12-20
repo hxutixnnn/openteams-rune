@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
 use rune::{Cx, El, SurfaceFit, TextEdit, Tx, col, el, row, text};
-use rune_kit::{ScrollBar, TextInput};
+use rune_kit::TextInput;
 use teams_core::client::gif::{self, Gif, Item, Policy};
 
 use super::{BODY, BODY_MED, CAPTION, TEAMS, composer::active_session_id, lanes::synthetic_teams_dir};
@@ -221,18 +221,19 @@ fn more(s: &mut App, far: bool) -> bool {
 }
 
 fn grid(s: &App, p: &Pal, items: &[Item], visible: usize) -> El {
-    let mut grid = col().key("gif-grid").gap(7.0).h(280.0).shrink();
+    let mut grid = col().key("gif-grid").gap(8.0).w_full();
     for (index, pair) in items[..items.len().min(visible)].chunks(2).enumerate() {
-        let mut line = row().gap(7.0).h(112.0);
+        let mut line = row().gap(8.0).h(140.0).w_full();
         for (column, item) in pair.iter().enumerate() {
             let src = item.gif.src.clone();
-            line = line.child(image(s, p, &item.preview, &item.gif.title, 172.0, 112.0)
+            line = line.child(image(s, p, &item.preview, &item.gif.title, 210.0, 140.0).shrink().min_w(0.0)
                 .key(format!("gif-result-{}", index * 2 + column)).role("button").label(item.gif.title.clone())
-                .help(item.gif.title.clone()).hover(p.hover).on_press(move |s, tx| pick(s, tx, &src)));
+                .help(item.gif.title.clone()).hover(p.hover).on_press(move |s: &mut App, tx: &mut Tx| pick(s, tx, &src)));
         }
         grid = grid.child(line);
     }
-    grid.scroll_bar_hover("gif-results").on_scroll_tail_gap_if(30.0, more)
+    let viewport = col().w_full().h(340.0).shrink().min_h(0.0).on_scroll_tail_gap_if(40.0, more);
+    session_view::scroller::scroller("gif-results").build::<App>(p, viewport, grid)
 }
 
 pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
@@ -262,6 +263,6 @@ pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 .child(text("Retry").font(BODY_MED).color(p.info)).on_press(search)),
         _ => text("Loading GIFs…").font(BODY).color(p.muted),
     });
-    widgets::sized_modal("gif-picker", p, widgets::DialogSize::Normal, widgets::Fit::Anchored,
+    widgets::sized_modal("gif-picker", p, widgets::DialogSize::Tall, widgets::Fit::Anchored,
         widgets::dialog_window(cx, s.effective_zoom()), card)
 }
