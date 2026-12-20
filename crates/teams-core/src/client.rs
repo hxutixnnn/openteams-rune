@@ -577,8 +577,8 @@ pub fn send_message_with_client_id(
             _ => (text.to_string(), "Text"),
         },
     };
-    append_uploads(&mut content, uploads);
-    let ams: Vec<_> = uploads.iter().map(|upload| match upload { Uploaded::Image { id, .. } => id }).collect();
+    let ams = append_uploads(&mut content, uploads);
+    properties["files"] = Value::String(file_cards(uploads).to_string());
     if content.len() > 28_000 {
         return Err("message too large".to_string());
     }

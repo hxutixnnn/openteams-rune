@@ -131,7 +131,7 @@ fn finish_outbox(
 ) {
     if record.kind == teams_core::outbox::OutboxKind::Send {
         if synthetic_teams_dir().is_some() {
-            append_sent(cache, session, record);
+            if !failed { append_sent(cache, session, record); }
         } else {
             reload_messages(session, cache, &record.chat_id);
         }
@@ -148,7 +148,7 @@ pub(crate) fn deliver_outbox(
     session: Session,
     cache: Cache,
     tx: Sender<TeamsUpdate>,
-    record: teams_core::outbox::OutboxRecord,
+    mut record: teams_core::outbox::OutboxRecord,
 ) {
     let own = format!("8:orgid:{}", session.account_id);
     let mut attempts = record.attempts;
@@ -165,7 +165,7 @@ pub(crate) fn deliver_outbox(
         }
         let outcome = match synthetic_outbound_failure(attempts) {
             Some(error) => Err(error),
-            None => teams_core::outbox::deliver(&session, &record),
+            None => teams_core::outbox::deliver(&session, &cache, &mut record, synthetic_teams_dir().as_deref()),
         };
         match outcome {
             Ok(()) => {

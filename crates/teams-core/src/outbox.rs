@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::cache::Cache;
 use crate::client::{
-    ReplyQuote, Uploaded, append_uploads, delete_message, edit_message, escape_html, iso_now, send_message_with_client_id,
+    ReplyQuote, Uploaded, append_uploads, delete_message, edit_message, escape_html, file_cards, iso_now,
+    parse_attachments, send_message_with_client_id, share_files,
 };
 use crate::domain::{Mention, Message, Session};
 
@@ -13,11 +14,13 @@ pub const OUTBOX_FILE: &str = "outbox.json";
 pub const MAX_ATTEMPTS: u32 = 4;
 pub const RETRY_BACKOFF_MS: [i64; 3] = [2_000, 8_000, 30_000];
 
-const PERMANENT_ERRORS: [&str; 4] = [
+const PERMANENT_ERRORS: [&str; 6] = [
     "empty message",
     "message too large",
     "invalid reaction",
     "unsafe teams base url",
+    "chat membership changed",
+    "could not share with all recipients",
 ];
 
 static ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -176,7 +179,15 @@ pub fn duplicate_message_id(
         .map(|message| message.id.clone())
 }
 
-pub fn deliver(session: &Session, record: &OutboxRecord) -> Result<(), String> {
+pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synthetic: Option<&std::path::Path>) -> Result<(), String> {
+    if record.kind == OutboxKind::Send && record.uploads.iter().any(|upload| matches!(upload, Uploaded::File(_))) {
+        share_files(session, &record.chat_id, &mut record.uploads, synthetic)?;
+        let _guard = lock();
+        let mut records = load(cache);
+        let stored = records.iter_mut().find(|r| r.id == record.id).ok_or("Message cancelled")?;
+        stored.uploads.clone_from(&record.uploads);
+        save(cache, &records)?;
+    }
     match record.kind {
         OutboxKind::Send => send_message_with_client_id(
             session,
@@ -245,7 +256,7 @@ pub fn pending_messages(
             mentions_me: false,
             mentions: Vec::new(),
             reply_to: None,
-            attachments: Vec::new(),
+            attachments: parse_attachments(&serde_json::json!({"files":file_cards(&record.uploads)})),
             pinned: false,
             delivery: match record.state {
                 OutboxState::Sending => "sending".to_string(),

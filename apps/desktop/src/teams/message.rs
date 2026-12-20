@@ -379,6 +379,13 @@ fn attachment_and_link_cards(p: &Pal, id: &str, meta: &serde_json::Value) -> Opt
                 (true, true) => "Shared file".to_string(),
             };
             let target_id = id.to_string();
+            let open = att["url"].as_str().filter(|url| url.starts_with("https://")).map(|url| {
+                let url = url.to_owned();
+                row().key("teams-open-attachment").role("button").label(format!("Open {name}"))
+                    .px(8.0).h(28.0).center().radius(5.0).hover(p.hover)
+                    .on_press(move |_: &mut App, tx: &mut Tx| { crate::open_in::open_external(tx, &url); })
+                    .child(text("Open").font(BODY_MED).color(p.info))
+            });
             cards.push(
                 row()
                     .key(format!("teams-attachment-{id}-{idx}"))
@@ -415,7 +422,8 @@ fn attachment_and_link_cards(p: &Pal, id: &str, meta: &serde_json::Value) -> Opt
                             .gap(2.0)
                             .child(text(name).font(BODY_MED).color(p.text).truncate())
                             .child(text(subtitle).font(CAPTION).color(p.muted).truncate()),
-                    ),
+                    )
+                    .children(open),
             );
         }
     }

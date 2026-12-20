@@ -71,13 +71,16 @@ pub(super) fn parse_reply(props: &Value) -> Option<ReplyRef> {
     Some(ReplyRef { message_id, sender_id, time_ms })
 }
 
-pub(super) fn parse_attachments(props: &Value) -> Vec<Attachment> {
+pub(crate) fn parse_attachments(props: &Value) -> Vec<Attachment> {
     let Some(list) = props.get("files").and_then(props_json).and_then(|v| v.as_array().cloned()) else {
         return Vec::new();
     };
     let mut out: Vec<Attachment> = Vec::new();
     for entry in &list {
-        let url = s(entry, "webUrl")
+        let url = s(&entry["fileInfo"], "shareUrl").filter(|url| url.starts_with("https://"))
+            .or_else(|| s(&entry["fileInfo"], "fileUrl").filter(|url| url.starts_with("https://")))
+            .or_else(|| s(entry, "objectUrl").filter(|url| url.starts_with("https://")))
+            .or_else(|| s(entry, "webUrl"))
             .or_else(|| s(entry, "fileUrl"))
             .or_else(|| s(entry, "downloadUrl"))
             .or_else(|| s(entry, "url"))

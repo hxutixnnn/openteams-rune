@@ -9,23 +9,29 @@ use sha2::{Digest, Sha256};
 use super::{MediaAccess, media_access, media_discovery, write_synthetic_outbound};
 use crate::domain::Session;
 
+mod files;
+pub use files::{FileUpload, MAX_CHAT_FILE_BYTES, upload_file};
+pub(crate) use files::{file_cards, share_files};
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Uploaded {
     Image { id: String, url: String },
+    File(Box<FileUpload>),
 }
 
-pub(crate) fn append_uploads(html: &mut String, uploads: &[Uploaded]) {
+pub(crate) fn append_uploads<'a>(html: &mut String, uploads: &'a [Uploaded]) -> Vec<&'a str> {
+    let mut references = Vec::new();
     for upload in uploads {
-        match upload {
-            Uploaded::Image { id, url } => {
-                let id = super::escape_html(id);
-                let url = super::escape_html(url);
-                html.push_str(&format!(
-                    r#"<p><img id="{id}" itemid="{id}" href="{url}" target-src="{url}" src="{url}" itemtype="http://schema.skype.com/AMSImage"></p>"#
-                ));
-            }
+        if let Uploaded::Image { id, url } = upload {
+            references.push(id.as_str());
+            let id = super::escape_html(id);
+            let url = super::escape_html(url);
+            html.push_str(&format!(
+                r#"<p><img id="{id}" itemid="{id}" href="{url}" target-src="{url}" src="{url}" itemtype="http://schema.skype.com/AMSImage"></p>"#
+            ));
         }
     }
+    references
 }
 
 fn media_base(data: &Value, key: &str) -> Result<String, String> {
@@ -50,6 +56,19 @@ fn upload_error(error: ureq::Error) -> String {
         ureq::Error::StatusCode(status) => format!("Upload failed (HTTP {status})"),
         _ => "Upload failed".into(),
     }
+}
+
+fn upload_agent() -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(90))).max_redirects(0).build(),
+    )
+}
+
+fn fixture(synthetic: Option<&Path>) -> Result<Option<Value>, String> {
+    synthetic.map(|dir| {
+        let data = std::fs::read(dir.join("upload.json")).map_err(|_| "Missing upload fixture")?;
+        serde_json::from_slice(&data).map_err(|_| "Invalid upload fixture".to_string())
+    }).transpose()
 }
 
 struct UploadReader<'a> {
@@ -80,12 +99,7 @@ pub fn upload_image(
     if bytes.is_empty() || session.messaging_token.is_empty() {
         return Err("Missing image or Teams session".into());
     }
-    let fixture = if let Some(dir) = synthetic {
-        let data = std::fs::read(dir.join("upload.json")).map_err(|_| "Missing upload fixture")?;
-        Some(serde_json::from_slice::<Value>(&data).map_err(|_| "Invalid upload fixture")?)
-    } else {
-        None
-    };
+    let fixture = fixture(synthetic)?;
     let discovery = if let Some(data) = &fixture {
         record(json!({"type":"media_discovery","method":"POST","url":"https://teams.microsoft.com/api/authsvc/v1.0/authz"}))?;
         data.clone()
@@ -96,9 +110,7 @@ pub fn upload_image(
     let view = media_base(&discovery, "ams")?;
     let url = format!("{base}/v1/objects/");
     let body = json!({"type":"pish/image","permissions":{(chat):["read"]},"sharingMode":"Inline","filename":"MicrosoftTeams-image.png"});
-    let agent = ureq::Agent::new_with_config(
-        ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(90))).max_redirects(0).build(),
-    );
+    let agent = upload_agent();
     let request = |req: ureq::RequestBuilder<ureq::typestate::WithBody>| {
         req.header("Authorization", format!("Bearer {}", session.messaging_token))
             .header("X-MS-Migration", "True").header("X-Ms-Test-User", "False")
