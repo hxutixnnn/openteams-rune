@@ -524,7 +524,7 @@ pub fn edit_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
 }
 
 pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
-    let (session, cache, tx, chat_id, reply) = {
+    let reply = {
         let slot = s.kernel.slots.get_mut(&TEAMS);
         let reply = match &slot.reply_to {
             Some((sid, _)) if sid == session_id => slot.reply_to.take().map(|(_, q)| q),
@@ -534,22 +534,29 @@ pub fn send_fixture(s: &mut App, session_id: &str, text: &str) -> bool {
         if slot.drafts.remove(session_id).is_some() {
             slot.unread_version = slot.unread_version.wrapping_add(1);
         }
-        (
-            slot.session.clone(),
-            slot.cache.clone(),
-            slot.tx.clone(),
-            slot.chat_by_session.get(session_id).cloned(),
-            reply,
-        )
-    };
-    let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (session, cache, tx, chat_id) else {
-        return false;
+        reply
     };
     let mentions: Vec<teams_core::domain::Mention> = session_people(s, session_id)
         .into_iter()
         .filter(|(name, _)| text.contains(&format!("@{name}")))
         .map(|(name, mri)| teams_core::domain::Mention { name, mri })
         .collect();
+    queue_send(s, session_id, text, reply, mentions)
+}
+
+pub(super) fn queue_send(
+    s: &App,
+    session_id: &str,
+    text: &str,
+    reply: Option<teams_core::client::ReplyQuote>,
+    mentions: Vec<teams_core::domain::Mention>,
+) -> bool {
+    let slot = s.kernel.slots.get(&TEAMS);
+    let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (
+        slot.session.clone(), slot.cache.clone(), slot.tx.clone(), slot.chat_by_session.get(session_id).cloned(),
+    ) else {
+        return false;
+    };
     let now = teams_core::client::now_ms();
     let record = teams_core::outbox::OutboxRecord {
         id: teams_core::outbox::new_id(now),

@@ -22,6 +22,7 @@ mod lanes;
 mod sync;
 mod sidebar;
 mod composer;
+mod new_chat;
 mod inspector;
 mod auth;
 
@@ -34,6 +35,7 @@ pub use lanes::*;
 pub use sync::*;
 pub use sidebar::*;
 pub use composer::*;
+pub use new_chat::*;
 pub use inspector::*;
 pub use auth::*;
 
@@ -94,6 +96,7 @@ pub struct TeamsSlot {
     pub compact_density: bool,
     pub copied_message: Option<String>,
     pub sidebar_filter: rune::TextEdit,
+    new_chat: Option<new_chat::NewChat>,
 }
 
 pub struct ImageFetchState {

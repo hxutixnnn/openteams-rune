@@ -747,6 +747,8 @@ mod shared;
 pub use shared::*;
 mod directory;
 pub use directory::*;
+mod new_chat;
+pub use new_chat::*;
 mod channels;
 pub use channels::*;
 

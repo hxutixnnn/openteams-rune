@@ -468,6 +468,14 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
             .with_key(|s, ev, tx| crate::deep_links::key(s, ev, tx))
             .with_dismiss(|s, tx| crate::deep_links::decline_current(s, tx)),
     );
+    #[cfg(not(target_arch = "wasm32"))]
+    b.register_overlay(
+        OverlayRegistration::<App>::new(crate::teams::NEW_CHAT_OVERLAY_ID)
+            .with_render(crate::overlays::layer::DIALOG, |s, cx| {
+                crate::teams::new_chat_dialog(s, &crate::palette::pal(s.dark(cx)), cx)
+            })
+            .with_dismiss(crate::teams::close_new_chat),
+    );
     b.register_overlay(
         OverlayRegistration::<App>::new(crate::teams::SIGNIN_OVERLAY_ID)
             .with_render(crate::overlays::layer::DIALOG, |s, cx| {

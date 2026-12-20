@@ -40,6 +40,7 @@ pub fn sign_out(s: &mut App) {
     teams_core::signin::silent_stop();
     let _ = teams_core::keychain::delete_session();
     let slot = s.kernel.slots.get_mut(&TEAMS);
+    let new_chat_open = slot.new_chat.take().is_some();
     slot.session = None;
     slot.next_renew_at = None;
     slot.renewing = false;
@@ -49,7 +50,9 @@ pub fn sign_out(s: &mut App) {
     slot.signin_sheet = false;
     slot.just_signed_in = false;
     slot.signin_timed_out = false;
-    drop(slot);
+    if new_chat_open {
+        opencode_kernel::AppOverlays::on_overlay_closed(s, super::NEW_CHAT_OVERLAY_ID);
+    }
     sync_image_state(s);
 }
 

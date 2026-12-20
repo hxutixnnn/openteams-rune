@@ -211,7 +211,7 @@ fn drive_auth(s: &mut App) -> bool {
     changed
 }
 
-fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog: bool) -> bool {
+pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog: bool) -> bool {
     use opencode_kit::model;
     let Ok((mut data, transcripts)) = model::parse_fixture_json(json) else { return false };
     let selected = target.map(session_id_for);
@@ -274,8 +274,9 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
         return false;
     }
     start_avatar_pump(s);
+    let new_chat_changed = super::new_chat::poll_new_chat(s, _tx);
     let draft_changed = sync_draft(s);
-    let changed = poll_chat(s) || draft_changed;
+    let changed = poll_chat(s) || draft_changed || new_chat_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }

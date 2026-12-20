@@ -401,7 +401,7 @@ fn folders_url(session: &Session) -> Result<String, String> {
     ))
 }
 
-fn messaging_base(session: &Session) -> Result<String, String> {
+pub(crate) fn messaging_base(session: &Session) -> Result<String, String> {
     let base = session.messaging_base.trim_end_matches('/');
     if base == MESSAGING_BASE_PREFIX {
         return Ok(base.to_string());
