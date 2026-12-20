@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
-use rune_kit::TextInput;
+use rune_kit::{ScrollBar, TextInput};
 use teams_core::client::{self, Recipient};
 use teams_core::domain::{Chat, Person};
 
@@ -237,7 +237,7 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         .label("To").placeholder("Type a name or email").disabled(draft.creating())
         .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.query))
         .on_change(query_changed)
-        .build(kit.clone()).key("new-chat-query"));
+        .build(&kit).key("new-chat-query"));
     match &draft.stage {
         Stage::Results(results) if results.is_empty() => {
             card = card.child(text("No people found").font(BODY).color(p.muted));
@@ -262,7 +262,7 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     card = card.child(TextInput::new(&draft.message).width(None).large()
         .label("First message").placeholder("Type a message").disabled(draft.creating())
         .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.message))
-        .on_submit(submit).build(kit).key("new-chat-message"));
+        .on_submit(submit).build(&kit).key("new-chat-message"));
     let mut actions = row().w_full().justify_end().gap(8.0);
     if !draft.creating() {
         actions = actions.child(row().key("new-chat-cancel").role("button").label("Cancel")
