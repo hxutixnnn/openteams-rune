@@ -22,6 +22,7 @@ enum Stage {
     Waiting(Instant, Scope),
     Running(Scope, Receiver<Result<Results, String>>),
     Opening(Hit, Receiver<Result<Message, String>>),
+    Placing,
 }
 
 #[derive(Default)]
@@ -36,14 +37,23 @@ pub(super) struct Search {
     end: TextEdit,
     error: Option<String>,
     pub target: Option<Message>,
+    seek_after_load: bool,
 }
 
 impl Search {
     pub fn leave_chat(&mut self, active: Option<&str>) {
         if self.target.as_ref().is_some_and(|m| Some(m.chat_id.as_str()) != active) {
             self.target = None;
+            self.seek_after_load = false;
         }
         if matches!(self.stage, Stage::Opening(..)) { self.stage = Stage::Idle; }
+    }
+
+    pub fn loaded(&mut self, chat: &str) {
+        if self.seek_after_load && self.target.as_ref().is_some_and(|m| m.chat_id == chat) {
+            self.seek_after_load = false;
+            self.stage = Stage::Placing;
+        }
     }
 }
 
@@ -78,6 +88,7 @@ pub(super) fn changed(s: &mut App, tx: &mut Tx) {
 fn schedule(slot: &mut TeamsSlot, tx: &mut Tx, scope: Scope) {
     let state = &mut slot.search;
     state.error = None;
+    state.seek_after_load = false;
     if scope == Scope::Messages(0) {
         state.results.messages.clear();
         state.results.next = None;
@@ -136,6 +147,7 @@ fn open(s: &mut App, tx: &mut Tx, hit: &Hit) {
     let hit = hit.clone();
     let (send, recv) = channel();
     let dir = synthetic_teams_dir();
+    slot.search.seek_after_load = false;
     slot.search.stage = Stage::Opening(hit.clone(), recv);
     slot.search.error = None;
     std::thread::spawn(move || {
@@ -165,6 +177,7 @@ fn reveal(s: &mut App, tx: &mut Tx, hit: &Hit, message: Message) -> Result<(), S
     let sid = session_id_for(&hit.chat);
     let slot = s.kernel.slots.get_mut(&TEAMS);
     slot.search.target = Some(message);
+    slot.search.seek_after_load = slot.selected_chat.as_deref() != Some(&hit.chat);
     slot.highlighted_message = Some(mid.clone());
     slot.reaction_version = slot.reaction_version.wrapping_add(1);
     slot.history = None;
@@ -177,6 +190,17 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let state = &mut slot.search;
     match &state.stage {
         Stage::Idle => return false,
+        Stage::Placing => {
+            state.stage = Stage::Idle;
+            if let Some(message) = &state.target {
+                let sid = session_id_for(&message.chat_id);
+                let mid = message_id_for(&message.chat_id, &message.id);
+                if s.active_session_id() == Some(&sid) {
+                    crate::plugin_host::services::timeline::scroll_to_message(s, sid, mid, true, tx);
+                }
+            }
+            return true;
+        }
         Stage::Waiting(due, scope) if Instant::now() >= *due => {
             let scope = *scope;
             if let Err(error) = run(slot, scope) {
@@ -241,8 +265,7 @@ fn filters(s: &App, p: &Pal) -> El {
     let state = &s.kernel.slots.get(&TEAMS).search;
     let filters = &state.filters;
     let label = filters.from.as_ref().map(|person| format!("From: {} ×", person.name)).unwrap_or_else(|| "From".into());
-    let mut list = col().w_full().px(10.0).gap(6.0);
-    let mut chips = row().w_full().wrap().gap(5.0)
+    let mut list = col().key("teams-search-filters").w_full().px(10.0).gap(6.0)
         .child(chip(p, "from", &label, filters.from.is_some() || state.sender.is_some(), |s, tx| {
             let state = &mut s.kernel.slots.get_mut(&TEAMS).search;
             if state.filters.from.take().is_some() {
@@ -255,6 +278,7 @@ fn filters(s: &App, p: &Pal) -> El {
                 state.stage = Stage::Idle;
             }
         }));
+    let mut chips = row().key("teams-search-dates").w_full().gap(5.0);
     for (key, label, dates) in [("week","Last 7 days",Dates::Week), ("month","Last month",Dates::LastMonth),
         ("custom","Custom",Dates::Custom(String::new(),String::new()))] {
         let active = std::mem::discriminant(&filters.dates) == std::mem::discriminant(&dates);
@@ -263,14 +287,16 @@ fn filters(s: &App, p: &Pal) -> El {
             filter_changed(s, tx);
         }));
     }
-    chips = chips.child(chip(p, "attachment", "Has attachment", filters.attachment, |s, tx| {
-        s.kernel.slots.get_mut(&TEAMS).search.filters.attachment ^= true;
-        filter_changed(s, tx);
-    })).child(chip(p, "mentions", "Mentions me", filters.mentions, |s, tx| {
-        s.kernel.slots.get_mut(&TEAMS).search.filters.mentions ^= true;
-        filter_changed(s, tx);
-    }));
     list = list.child(chips);
+    let flags = row().key("teams-search-flags").w_full().gap(5.0)
+        .child(chip(p, "attachment", "Has attachment", filters.attachment, |s, tx| {
+            s.kernel.slots.get_mut(&TEAMS).search.filters.attachment ^= true;
+            filter_changed(s, tx);
+        })).child(chip(p, "mentions", "Mentions me", filters.mentions, |s, tx| {
+            s.kernel.slots.get_mut(&TEAMS).search.filters.mentions ^= true;
+            filter_changed(s, tx);
+        }));
+    list = list.child(flags);
     let kit = opencode_ui::palette::kit(p);
     if let Some(sender) = &state.sender {
         list = list.child(TextInput::new(sender).width(None).label("From").placeholder("Find a person")
@@ -286,7 +312,7 @@ fn filters(s: &App, p: &Pal) -> El {
         }
     }
     if matches!(filters.dates, Dates::Custom(..)) {
-        list = list.child(row().w_full().gap(5.0)
+        list = list.child(row().key("teams-search-range").w_full().gap(5.0)
             .child(TextInput::new(&state.start).width(None).label("Start date").placeholder("YYYY-MM-DD")
                 .on_edit(|s: &mut App| &mut s.kernel.slots.get_mut(&TEAMS).search.start).on_change(filter_changed)
                 .build(&kit).key("teams-search-start").grow(1.0).shrink())
@@ -302,7 +328,8 @@ pub(super) fn view(s: &App, p: &Pal) -> El {
     let state = &slot.search;
     let results = &state.results;
     let mut list = col().w_full().gap(4.0).child(filters(s,p));
-    let heading = |label: &str, n: usize| text(format!("{label} ({n})")).font(BODY_MED).color(p.text).px(10.0).pt(6.0);
+    let heading = |label: &str, n: usize| text(format!("{label} ({n})")).key(format!("teams-search-section-{label}"))
+        .font(BODY_MED).color(p.text).px(10.0).pt(6.0);
     let line = |key: &str, title: &str, detail: &str| {
         col().key(format!("teams-search-{key}")).w_full().px(10.0).py(5.0).gap(2.0).radius(5.0).hover(p.hover)
             .child(text(title.to_owned()).font(BODY).color(p.text).truncate())
@@ -325,7 +352,7 @@ pub(super) fn view(s: &App, p: &Pal) -> El {
             .on_press(move |s: &mut App, tx: &mut Tx| open(s, tx, &target)));
     }
     if let Some(offset) = results.next && matches!(state.stage, Stage::Idle) {
-        list = list.child(row().px(10.0).child(chip(p,"more","More messages",false,move |s, tx| {
+        list = list.child(row().key("teams-search-paging").px(10.0).child(chip(p,"more","More messages",false,move |s, tx| {
             let slot = s.kernel.slots.get_mut(&TEAMS);
             if matches!(slot.search.stage, Stage::Idle) && slot.search.results.next == Some(offset) {
                 schedule(slot, tx, Scope::Messages(offset));

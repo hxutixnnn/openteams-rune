@@ -399,6 +399,9 @@ fn poll_chat(s: &mut App) -> bool {
                 s.kernel.slots.get_mut(&TEAMS).history = None;
             }
             let merged = merge_chat(s, &update.json, update.target.as_deref(), true);
+            if merged && update.lane == Some(LaneKind::Messages) && let Some(chat) = &update.target {
+                s.kernel.slots.get_mut(&TEAMS).search.loaded(chat);
+            }
             if merged
                 && synthetic_teams_dir().is_some()
                 && !matches!(&*s.route, crate::Route::Session { .. })
