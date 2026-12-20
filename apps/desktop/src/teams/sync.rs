@@ -527,7 +527,9 @@ fn poll_chat(s: &mut App) -> bool {
             let update = match run_lane(&session, &cache, |session, cache| fetch_messages(session, cache, &chat_id)) {
                 Ok((mut messages, renewed)) => {
                     let current = renewed.clone().unwrap_or_else(|| session.clone());
-                    mark_read_after(&current, &cache, &chat_id, &messages);
+                    if !super::importance::awaiting_view(&messages, &current.account_id) {
+                        mark_read_after(&current, &cache, &chat_id, &messages);
+                    }
                     if let Some(target) = target.filter(|m| m.chat_id == chat_id)
                         && !messages.iter().any(|m| m.id == target.id)
                         && messages.iter().all(|m| teams_core::client::arrival_ms(&m.arrival) > teams_core::client::arrival_ms(&target.arrival))

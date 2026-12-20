@@ -57,6 +57,8 @@ pub struct Chat {
     #[serde(default)]
     pub unread_importance: Importance,
     #[serde(default)]
+    pub last_urgent_acknowledged: bool,
+    #[serde(default)]
     pub presence: String,
     #[serde(default)]
     pub typing: Option<String>,

@@ -324,6 +324,7 @@ pub(crate) fn fixture_json(
                 "lastTime": teams_core::client::arrival_ms(&chat.ts),
                 "lastSender": chat.last_sender,
                 "importance": chat.importance,
+                "lastUrgentAcknowledged": chat.last_urgent_acknowledged,
                 "unreadImportance": chat.unread_importance,
                 "latestImportance": latest_importance.map(|(value, at)| serde_json::json!({"value":value,"at":at})),
                 "pendingAcks": pending_acks,

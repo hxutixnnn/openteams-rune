@@ -162,6 +162,13 @@ def run(name):
             steps.tap("popup-item-reply")
             choose(steps, "important")
             post(steps, "Following up")
+        elif name == "formatted":
+            steps.click()
+            steps.type("Urgent and bold")
+            steps.key("a")
+            steps.key("b")
+            choose(steps, "urgent")
+            steps.send()
         elif name == "edit":
             store(server, {"messages": [message(START, "urgent", SELF)]})
             choose(steps, "important")
@@ -177,12 +184,20 @@ def run(name):
             store(server, {"messages": [message(START - 1, 2), message(START, 3, emotions=acks),
                    message(START + 1, "low"), message(START + 2, "urgent", SELF),
                    message(START + 3, "urgent", deletetime="123")]})
+        elif name == "viewport":
+            rows = [message(START + i * 1000, "urgent" if i in (0, 40) else "") for i in range(41)]
+            store(server, {"messages": rows})
         elif name in ("catalog", "horizons"):
             inactive = chat(B, message(START - 1, "high"))
             if name == "horizons":
                 inactive = chat(B, message(START - 1, ""), False, lastUrgentMessageTime=str(START - 2),
                                 lastImportantMessageTime=str(START - 4), consumptionHorizon={"originalArrivalTime": str(START - 3)})
             store(syn / "chat-page.json", {"items": [chat(A, message(START, "urgent")), inactive]})
+        elif name in ("catch-up", "already-read"):
+            store(syn / "importance-clock.json", START)
+            acks = [{"key": "acks", "users": [{"mri": SELF}]}] if name == "already-read" else []
+            store(syn / "chat-page.json", {"items": [chat(A, message(START - 1, "")),
+                   chat(B, message(START, "urgent", emotions=acks), False)]})
         else:
             raise ValueError(name)
         steps.t += .45
@@ -209,6 +224,7 @@ def run(name):
             "important": [(A, "high")], "urgent": [(A, "urgent")], "retry": [(A, "urgent")],
             "manual-reset": [(A, "")], "reset": [(A, "urgent"), (A, "")],
             "draft": [(B, ""), (A, "urgent")], "reply": [(A, "high")], "edit": [(A, "urgent"), (A, "high")],
+            "formatted": [(A, "urgent")],
         }.get(name, [])
         assert actual == expected, (name, actual, expected, text)
         if expected:
@@ -217,6 +233,8 @@ def run(name):
                 assert [m["content"] for m in sends] == ["Routine", "Private"]
             if name == "reply":
                 assert json.loads(sends[0]["properties"]["qtdMsgs"])[0]["messageId"] == "m1"
+            if name == "formatted":
+                assert sends[0]["content"] == "<p><strong>Urgent and bold</strong></p>" and "URGENT" in text
             if name == "edit":
                 assert sends[0]["id"] == str(START) and sends[0]["content"] == "Corrected"
             if name in ("important", "urgent", "retry", "manual-reset"):
@@ -233,15 +251,18 @@ def run(name):
             assert markers == {"teams-importance-" + row(START + n) for n in (-1, 0, 2)}, (name, markers, text)
             assert "IMPORTANT!" in text and "URGENT" in text and "acks" not in text, text
             assert ("Could not acknowledge an urgent message." in text) == (name == "denied"), text
+        elif name == "viewport":
+            assert "teams-importance-" + row(START + 40000) in keys and "teams-importance-" + row(START) not in keys
         elif name in ("catalog", "horizons"):
             marks = {e["key"]: e.get("text") for e in tree["elements"] if (e.get("key") or "").startswith("teams-chat-importance-")}
             assert marks == {"teams-chat-importance-" + sid(A): "!!",
                              "teams-chat-importance-" + sid(B): "!" if name == "catalog" else "!!"}, marks
         acks = [e for e in logs if e.get("type") == "urgent_ack"]
-        if name in ("received", "denied", "open-read"):
+        if name in ("received", "denied", "open-read", "viewport"):
             ack, = acks
             chat_id = B if name == "open-read" else A
-            assert ack["url"] == BASE + f"users/ME/conversations/{chat_id}/messages/{START}/properties?name=emotions", ack
+            viewed = START + 40000 if name == "viewport" else START
+            assert ack["url"] == BASE + f"users/ME/conversations/{chat_id}/messages/{viewed}/properties?name=emotions", ack
             assert ack["method"] == "PUT" and ack["headers"]["X-MS-Migration"] == "True"
             stamp = ack["body"]["emotions"]["value"]
             assert ack["body"] == {"emotions": {"key": "acks", "value": stamp}}
@@ -249,7 +270,7 @@ def run(name):
         else:
             assert not acks, acks
         notifications = [(e["chat"], e["messageId"], e["at"]) for e in logs if e.get("type") == "urgent_notification"]
-        count = 10 if name == "cadence" else 2 if live else 0
+        count = 10 if name == "cadence" else 2 if live else 1 if name == "catch-up" else 0
         assert notifications == [(B, str(START), START + 120000 * i) for i in range(count)], notifications
         assert not any(e.get("type") == "notification" for e in logs)
         print(f"PASS {name}: importance", flush=True)
@@ -259,9 +280,9 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     harness.OUT = OUT
     os.environ["OPENTEAMS_RUNE_SYNTHETIC_ENVELOPE"] = "1"
-    cases = ["picker", "important", "urgent", "warning", "reset", "manual-reset", "draft", "retry", "reply", "edit",
-             "received", "acknowledged", "denied", "catalog", "horizons", "large-chat", "cadence", "other-device",
-             "open-read", "deleted"]
+    cases = ["picker", "important", "urgent", "warning", "reset", "manual-reset", "draft", "retry", "reply", "edit", "formatted",
+             "received", "acknowledged", "denied", "viewport", "catalog", "horizons", "large-chat", "cadence", "other-device",
+             "open-read", "deleted", "catch-up", "already-read"]
     for case in cases:
         run(case)
     print(f"ALL IMPORTANCE E2E CHECKS PASSED ({len(cases)}/{len(cases)})")

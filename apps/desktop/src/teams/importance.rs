@@ -5,10 +5,11 @@ use std::time::Duration;
 use opencode_ui::popup::{Item, Menu, MenuButton as _};
 use rune::{El, Tx, row, text};
 use serde_json::Value;
-use teams_core::client::{group::same_person, importance::{acknowledge, record_reminder}, now_ms};
-use teams_core::domain::Importance;
+use teams_core::client::{arrival_ms, deleted, group::same_person, importance::{acknowledge, acknowledged, record_reminder}, now_ms};
+use teams_core::domain::{Importance, Message};
 
-use super::{BODY_MED, CAPTION, TEAMS, composer::active_session_id, lanes::synthetic_teams_dir, sidebar::unread_count, util::message_id_for};
+use super::{BODY_MED, CAPTION, TEAMS, composer::active_session_id, lanes::{mark_read_after, synthetic_teams_dir}, sidebar::unread_count,
+    util::{message_id_for, session_id_for}};
 use crate::App;
 use crate::palette::Pal;
 
@@ -83,16 +84,28 @@ pub(super) fn reconcile(s: &mut App) {
         } else if item["importance"] == "urgent" && item["lastSender"].as_str().is_some_and(|sender| {
             !sender.is_empty() && !same_person(sender, &session.account_id)
         }) && let Some(id) = item["lastId"].as_str() {
-            slot.importance.arrive(chat, id, Some(at));
+            if item["lastUrgentAcknowledged"] == true {
+                slot.importance.dismiss(chat, id);
+                slot.importance.receipts.insert(message_id_for(chat, id), Receipt::Sent);
+            } else {
+                slot.importance.arrive(chat, id, Some(at));
+            }
         }
     }
+}
+
+pub(super) fn awaiting_view(messages: &[Message], account: &str) -> bool {
+    let Some(latest) = messages.iter().max_by_key(|m| arrival_ms(&m.arrival)) else { return false };
+    if same_person(&latest.sender_id, account) { return false; }
+    let Some(props) = latest.properties.as_deref().and_then(|raw| serde_json::from_str::<Value>(raw).ok()) else { return false };
+    Importance::parse(&props["importance"]) == Importance::Urgent && !deleted(&props) && !acknowledged(&props, account)
 }
 
 fn visible_receipts(s: &mut App) {
     let Some(sid) = active_session_id(s) else { return };
     let Some(pending) = s.fixture_run.fixture["teams"]["chats"][sid]["pendingAcks"].as_array()
         .filter(|items| !items.is_empty()) else { return };
-    if !crate::shell::view::session_timeline_visible(s) || (!crate::headless() && !crate::windows::app_focused(s)) { return; }
+    if !crate::shell::view::session_timeline_visible(s) || (!crate::headless() && (s.window.hidden || !s.window.focused)) { return; }
     let slot = s.kernel.slots.get(&TEAMS);
     let Some(chat) = slot.chat_by_session.get(sid) else { return };
     let messages = &s.fixture_run.fixture["teams"]["messages"];
@@ -111,15 +124,28 @@ fn visible_receipts(s: &mut App) {
     let chat = chat.clone();
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let Some(session) = &slot.session else { return };
+    let mut seen = Vec::new();
     for (mid, id) in acks {
-        let chat = chat.clone();
-        let session = session.clone();
-        let dir = synthetic_teams_dir();
         let (send, rx) = channel();
         slot.importance.dismiss(&chat, &id);
         slot.importance.receipts.insert(mid, Receipt::Pending(rx));
-        std::thread::spawn(move || { let _ = send.send(acknowledge(&session, &chat, &id, dir.as_deref())); });
+        seen.push((id, send));
     }
+    let session = session.clone();
+    let cache = slot.cache.clone();
+    let dir = synthetic_teams_dir();
+    std::thread::spawn(move || {
+        if let Some(cache) = cache.filter(|_| dir.is_none()) {
+            let messages = cache.load_messages(&chat);
+            let latest = messages.iter().max_by_key(|m| arrival_ms(&m.arrival));
+            if latest.is_some_and(|m| seen.iter().any(|(id, _)| *id == m.id)) {
+                mark_read_after(&session, &cache, &chat, &messages);
+            }
+        }
+        for (id, send) in seen {
+            let _ = send.send(acknowledge(&session, &chat, &id, dir.as_deref()));
+        }
+    });
 }
 
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
@@ -159,11 +185,10 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
                 record_reminder(&path, &chat, &id, time);
             }
-        } else if !s.settings.notify.agent {
-            continue;
-        } else if !crate::windows::app_focused(s) {
-            teams_core::notify::post("Teams · URGENT", "You have an unread urgent message.", &chat, &mid);
-            continue;
+        } else if !crate::windows::app_focused(s) && rune_notify::available() {
+            let note = rune_notify::Notification::new(&mid, "Teams · URGENT")
+                .body("You have an unread urgent message.").sound(true).info("session", &session_id_for(&chat));
+            if rune_notify::post(&note) { continue; }
         }
         crate::status_toast::say(s, "URGENT", "You have an unread urgent message.");
     }
