@@ -209,6 +209,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
                     id: teams_core::outbox::new_id(now),
                     chat_id,
                     kind: teams_core::outbox::OutboxKind::Delete,
+                    importance: Default::default(),
                     message_id: mid_owned.clone(),
                     formatted: None,
                     preview: None,
@@ -326,7 +327,8 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let forwarded = meta["forwarded"].as_str().filter(|_| !is_deleted).map(|label| {
         text(label.to_owned()).key(format!("teams-forwarded-{id}")).font(CAPTION).color(p.info).wrap()
     });
-    let stacked = meta["stacked"] == true && u_divider.is_none() && divider.is_none() && forwarded.is_none();
+    let priority = (!is_deleted).then(|| super::importance::message_mark(p, meta, id)).flatten();
+    let stacked = meta["stacked"] == true && u_divider.is_none() && divider.is_none() && forwarded.is_none() && priority.is_none();
     let size = if compact { 22.0 } else { 30.0 };
     let avatar = if stacked { el().w(size) } else { avatar(s, p, key.as_deref(), sender, size).key("teams-avatar") };
     let header = row().key("teams-sender").center_y().gap(if compact { 5.0 } else { 8.0 }).wrap()
@@ -339,7 +341,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let bubble = col().grow(1.0).key(if mine { "teams-outgoing" } else { "teams-incoming" }).min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if stacked { 1.0 } else if compact { 4.0 } else { 9.0 })
         .corners(if compact { [3.0, 8.0, 8.0, 8.0] } else { [3.0, 12.0, 12.0, 12.0] }).fill(if highlighted { p.info.alpha(0.14) } else { p.bg_base.alpha(0.0) }).hover(p.hover).hover_group_focus()
         .child(if stacked { opencode_ui::style::hover_reveal(header.pin(None, Some(0.0), Some(0.0), None)) } else { header })
-        .children(forwarded).child(body).children(cards_row).children(reactions_row).children(floating);
+        .children(priority).children(forwarded).child(body).children(cards_row).children(reactions_row).children(floating);
     let bubble = if is_deleted { bubble } else { bubble.on_secondary_press(context) };
     let inc_row = row().w_full().child(row().w_frac(0.86).gap(if compact { 6.0 } else { 9.0 }).child(avatar).child(bubble));
 

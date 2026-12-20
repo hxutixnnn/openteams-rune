@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::domain::{Attachment, ChannelRef, Chat, Folder, Mention, Message, Person, Reaction, ReplyRef, Session, SharedItem, TeamSection};
+use crate::domain::{Attachment, ChannelRef, Chat, Folder, Importance, Mention, Message, Person, Reaction, ReplyRef, Session, SharedItem, TeamSection};
 
 pub trait TeamsRead {
     fn chats(&self, continuation: Option<&str>) -> Result<(Vec<Chat>, Option<String>), String>;
@@ -82,7 +82,7 @@ impl HttpTeamsRead {
             .map_err(|e| e.to_string())
     }
 
-    fn parse_chat(&self, v: &Value) -> Option<Chat> {
+    pub fn parse_chat(&self, v: &Value) -> Option<Chat> {
         let id = s(v, "id")?;
         let mut members: Vec<Person> = v
             .get("members")
@@ -152,6 +152,8 @@ impl HttpTeamsRead {
             team_name: String::new(),
             last_id,
             last_sender,
+            importance: importance::latest(v),
+            unread_importance: importance::unread_mark(v),
             presence: String::new(),
             typing: None,
             read_horizon: String::new(),
@@ -520,7 +522,7 @@ pub fn send_message(
     reply: Option<&ReplyQuote>,
     mentions: &[Mention],
 ) -> Result<String, String> {
-    send_message_with_client_id(session, chat_id, text, reply, mentions, &new_client_message_id(), &[], None, None)
+    send_message_with_client_id(session, chat_id, text, reply, mentions, &new_client_message_id(), &[], None, None, Importance::Standard)
 }
 
 pub fn send_message_with_client_id(
@@ -533,6 +535,7 @@ pub fn send_message_with_client_id(
     uploads: &[Uploaded],
     formatted: Option<&str>,
     preview: Option<&preview::Preview>,
+    importance: Importance,
 ) -> Result<String, String> {
     if text.trim().is_empty() && uploads.is_empty() {
         return Err("empty message".to_string());
@@ -559,7 +562,7 @@ pub fn send_message_with_client_id(
         .collect();
     let mentions_prop = Value::Array(mentions_json.clone()).to_string();
     let mut properties = serde_json::json!({
-        "importance": "", "links": preview::links(preview), "mentions": mentions_prop, "onbehalfof": Value::Null, "files": "[]", "formatVariant": "TEAMS"
+        "importance": importance, "links": preview::links(preview), "mentions": mentions_prop, "onbehalfof": Value::Null, "files": "[]", "formatVariant": "TEAMS"
     });
     let has_mentions = !mentions_json.is_empty();
     let html_paragraphs = || -> String {
@@ -612,6 +615,7 @@ pub fn send_message_with_client_id(
             "arrivalMs": r.arrival_ms, "preview": r.preview
         }));
         let mut line = serde_json::json!({"chat": chat_id, "text": text, "messageType": messagetype, "content": content, "replyTo": reply_json, "mentions": mentions_json, "clientmessageid": body["clientmessageid"]});
+        if std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_ENVELOPE").is_some() { line["body"] = body.clone(); }
         if preview.is_some() { line["links"] = body["properties"]["links"].clone(); }
         if !uploads.is_empty() {
             line["amsreferences"] = body["amsreferences"].clone();
@@ -715,8 +719,9 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
         "callId": "", "state": 0, "version": iso_now(), "amsreferences": [], "properties": Value::Object(properties)
     });
     if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-        let line = serde_json::json!({"type": "edit", "chat": chat_id, "messageId": message.id, "text": text,
+        let mut line = serde_json::json!({"type": "edit", "chat": chat_id, "messageId": message.id, "text": text,
             "messageType":kind, "content": content, "links":body["properties"]["links"]});
+        if std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_ENVELOPE").is_some() { line["body"] = body.clone(); }
         write_synthetic_outbound(&path, &line);
         return Ok(());
     }
@@ -751,6 +756,7 @@ pub fn delete_message(session: &Session, chat_id: &str, message_id: &str) -> Res
 mod parse;
 pub use parse::*;
 pub mod pins;
+pub mod importance;
 pub mod status;
 pub mod realtime;
 pub mod search;

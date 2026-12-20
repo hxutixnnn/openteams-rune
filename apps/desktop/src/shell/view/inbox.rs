@@ -553,6 +553,10 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
     });
     let mut end = row().key("end").gap(6.0).center_y();
     if crate::teams::enabled() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(mark) = crate::teams::sidebar_importance(s, p, &info.id) {
+            end = end.child(mark);
+        }
         if let Some(activity) = crate::teams::sidebar_activity(s, p, &info.id) {
             end = end.child(activity);
         }

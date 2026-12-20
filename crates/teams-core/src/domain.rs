@@ -17,6 +17,17 @@ pub struct Folder {
     pub chat_ids: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Importance {
+    #[default]
+    #[serde(rename = "")]
+    Standard,
+    #[serde(rename = "high")]
+    Important,
+    #[serde(rename = "urgent")]
+    Urgent,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Chat {
     pub id: String,
@@ -41,6 +52,10 @@ pub struct Chat {
     pub last_id: String,
     #[serde(default)]
     pub last_sender: String,
+    #[serde(default)]
+    pub importance: Importance,
+    #[serde(default)]
+    pub unread_importance: Importance,
     #[serde(default)]
     pub presence: String,
     #[serde(default)]

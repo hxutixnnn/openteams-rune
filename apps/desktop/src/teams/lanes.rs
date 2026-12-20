@@ -53,7 +53,13 @@ fn synthetic_delay() {
 fn synthetic_sidebar(dir: &std::path::Path, cache: &Cache) -> (Vec<Chat>, Vec<Folder>) {
     rune::marks::mark("teams.fetch.start");
     synthetic_delay();
-    let mut chats: Vec<Chat> = synthetic_array(&dir.join("chats.json"));
+    let mut chats: Vec<Chat> = if let Ok(bytes) = std::fs::read(dir.join("chat-page.json")) {
+        let page = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default();
+        let client = HttpTeamsRead::new(synthetic_session());
+        page["items"].as_array().into_iter().flatten().filter_map(|v| client.parse_chat(v)).collect()
+    } else {
+        synthetic_array(&dir.join("chats.json"))
+    };
     let folders: Vec<Folder> = synthetic_array(&dir.join("folders.json"));
     for chat in chats.iter_mut() {
         chat.folder_id = folders

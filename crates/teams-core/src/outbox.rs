@@ -8,7 +8,7 @@ use crate::client::{
     ReplyQuote, Uploaded, append_uploads, delete_message, edit_message, escape_html, file_cards, iso_now,
     parse_attachments, send_message_with_client_id, share_files,
 };
-use crate::domain::{Mention, Message, Session};
+use crate::domain::{Importance, Mention, Message, Session};
 
 pub const OUTBOX_FILE: &str = "outbox.json";
 pub const MAX_ATTEMPTS: u32 = 4;
@@ -51,6 +51,8 @@ pub struct OutboxRecord {
     pub formatted: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<crate::client::preview::Preview>,
+    #[serde(default)]
+    pub importance: Importance,
     pub text: String,
     pub arrival: String,
     pub reply: Option<ReplyQuote>,
@@ -211,6 +213,7 @@ pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synt
             &record.uploads,
             record.formatted.as_deref(),
             record.preview.as_ref(),
+            record.importance,
         )
         .map(|_| ()),
         OutboxKind::Edit => {
@@ -281,7 +284,9 @@ pub fn pending_messages(
                 OutboxState::Failed => "failed".to_string(),
             },
             compose_time: arrival.clone(),
-            properties: record.preview.as_ref().map(|p| serde_json::json!({"links":crate::client::preview::links(Some(p))}).to_string()),
+            properties: (record.importance != Importance::Standard || record.preview.is_some()).then(|| {
+                serde_json::json!({"importance":record.importance, "links":crate::client::preview::links(record.preview.as_ref())}).to_string()
+            }),
         })
         .collect()
 }

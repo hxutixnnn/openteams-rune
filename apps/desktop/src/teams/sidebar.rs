@@ -153,6 +153,9 @@ pub fn unread_count(s: &App, session_id: &str) -> usize {
 
 pub fn mark_read(s: &mut App, session_id: &str) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
+    if let Some(chat) = slot.chat_by_session.get(session_id) {
+        slot.importance.read(chat, super::importance::now());
+    }
     slot.unread_overrides.insert(session_id.to_string(), 0);
     slot.unread_version = slot.unread_version.wrapping_add(1);
     slot.reaction_version = slot.reaction_version.wrapping_add(1);
@@ -160,6 +163,7 @@ pub fn mark_read(s: &mut App, session_id: &str) {
 
 pub fn toggle_unread(s: &mut App, session_id: &str) {
     let next = if unread_count(s, session_id) > 0 { 0 } else { 1 };
+    if next == 0 { return mark_read(s, session_id); }
     let slot = s.kernel.slots.get_mut(&TEAMS);
     slot.unread_overrides.insert(session_id.to_string(), next);
     slot.unread_version = slot.unread_version.wrapping_add(1);

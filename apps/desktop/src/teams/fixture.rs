@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use teams_core::cache::Cache;
-use teams_core::domain::{Chat, Folder, Message, Session};
+use teams_core::domain::{Chat, Folder, Importance, Message, Session};
 
 use super::util::{is_mine, project_key, session_id_for, slug};
 use super::images::chat_avatar_key;
@@ -77,6 +77,8 @@ pub(crate) fn fixture_json(
             }
         }
         let raw = messages.get(&chat.id);
+        let mut latest_importance = None;
+        let mut pending_acks = Vec::new();
         let mut items: Vec<serde_json::Value> = Vec::new();
         if let Some(list) = raw {
             let pin_actors: HashMap<_, _> = list.iter()
@@ -91,11 +93,11 @@ pub(crate) fn fixture_json(
                 let activity = teams_core::client::group::activity(first.message_type.as_deref().unwrap_or_default(), &first.html, &chat.members, self_id);
                 let first_mine = activity.is_none() && is_mine(first, self_id, self_name);
                 let first_ms = teams_core::client::arrival_ms(&first.arrival).unwrap_or(0);
+                let props = first.properties.as_deref().and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()).unwrap_or_default();
+                let deleted = teams_core::client::deleted(&props);
+                let importance = if deleted || activity.is_some() { Importance::Standard } else { Importance::parse(&props["importance"]) };
+                latest_importance = Some((importance, first_ms));
                 let first_day = if first_ms > 0 { teams_core::client::local_day(first_ms) } else { i64::MIN };
-                let deleted = first.properties.as_deref()
-                    .filter(|props| props.contains("deletetime") || props.contains("deleteTime"))
-                    .and_then(|props| serde_json::from_str(props).ok())
-                    .is_some_and(|props| teams_core::client::deleted(&props));
                 let text = if deleted { "This message has been deleted".to_owned() }
                     else { activity.clone().unwrap_or_else(|| body_markdown(first, &by_id)) };
                 if text.is_empty() {
@@ -103,6 +105,10 @@ pub(crate) fn fixture_json(
                 }
                 let at = teams_core::client::arrival_ms(&first.arrival).map(|v| v as i64).unwrap_or(updated);
                 let mid = super::util::message_id_for(&chat.id, &first.id);
+                if importance == Importance::Urgent && !teams_core::client::group::same_person(&first.sender_id, self_id)
+                    && !first_mine && !teams_core::client::importance::acknowledged(&props, self_id) {
+                    pending_acks.push(mid.clone());
+                }
                 let new_day = previous.map(|(_, _, day)| day) != Some(first_day);
                 let stacked = !new_day && !first.sender_id.is_empty() && previous.is_some_and(|(sender, ms, _)| {
                     sender == first.sender_id.as_str() && ms > 0 && first_ms - ms <= 300_000
@@ -213,6 +219,7 @@ pub(crate) fn fixture_json(
                     "sender": first.sender_name,
                     "senderId": first.sender_id,
                     "messageId": first.id,
+                    "importance": importance,
                     "chatId": chat.id,
                     "parentMessageId": first.parent_message_id,
                     "sourceHtml": (!deleted && (first_mine || super::formatting::rich_message(&first.html))).then_some(&first.html),
@@ -314,6 +321,12 @@ pub(crate) fn fixture_json(
                 "chatType": chat.thread_type,
                 "preview": chat.preview,
                 "lastId": chat.last_id,
+                "lastTime": teams_core::client::arrival_ms(&chat.ts),
+                "lastSender": chat.last_sender,
+                "importance": chat.importance,
+                "unreadImportance": chat.unread_importance,
+                "latestImportance": latest_importance.map(|(value, at)| serde_json::json!({"value":value,"at":at})),
+                "pendingAcks": pending_acks,
                 "peopleIds": people_ids,
                 "messages": search_msgs,
                 "shared": shared_items,

@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
-use super::{arrival_ms, media_discovery, now_ms, write_synthetic_outbound};
-use crate::domain::Session;
+use super::{arrival_ms, deleted, importance::{acknowledged, timestamp}, media_discovery, now_ms, props_json, write_synthetic_outbound};
+use crate::domain::{Importance, Session};
 
 const HOST: &str = "go.trouter.teams.microsoft.com";
 const REGISTRAR: &str = "https://teams.microsoft.com/registrar/prod/v3/registrations";
@@ -25,6 +25,9 @@ pub enum Event {
     Settings,
     Thread(Option<String>),
     Incoming { chat: String, id: String },
+    Urgent { chat: String, id: String, at: Option<u64> },
+    ClearUrgent { chat: String, id: String },
+    ReadByMe { chat: String, through: u64 },
     Typing { chat: String, who: Option<String> },
     Read { chat: String, through: u64 },
 }
@@ -315,16 +318,39 @@ fn notification(event: &Value, account: &str) -> Option<Event> {
     let chat = percent_encoding::percent_decode_str(id).decode_utf8().ok()?.split(';').next()?.to_string();
     let sender = resource["from"].as_str().unwrap_or_default().rsplit('/').next().unwrap_or_default();
     let mine = |id: &str| id.strip_prefix("8:orgid:").unwrap_or(id).eq_ignore_ascii_case(account);
+    let props = &resource["properties"];
+    if chat == "48:notifications" {
+        let activity = props_json(&props["activity"])?;
+        if activity["activityType"] != "priority" || activity["sourceUserId"].as_str().is_some_and(mine)
+            || activity["targetUserId"].as_str().is_some_and(|id| !mine(id)) {
+            return None;
+        }
+        let chat = activity["sourceThreadId"].as_str()?.to_owned();
+        let id = activity["sourceMessageId"].as_str()?.to_owned();
+        if activity["isRead"] == true || deleted(props) { return Some(Event::ClearUrgent { chat, id }); }
+        let at = arrival_ms(&id).or_else(|| timestamp(&activity["activityTimestamp"]));
+        return Some(Event::Urgent { chat, id, at });
+    }
+    if let Some(id) = resource["id"].as_str() {
+        if deleted(props) || acknowledged(props, account) {
+            return Some(Event::ClearUrgent { chat, id: id.to_owned() });
+        }
+        if Importance::parse(&props["importance"]) == Importance::Urgent && !sender.is_empty() && !mine(sender)
+            && event["resourceType"] == "NewMessage" {
+            let at = timestamp(&resource["originalarrivaltime"]).or_else(|| arrival_ms(id));
+            return Some(Event::Urgent { chat, id: id.to_owned(), at });
+        }
+    }
     match resource["messagetype"].as_str().unwrap_or_default() {
         "Control/Typing" | "Control/ClearTyping" if mine(sender) => None,
         "Control/Typing" => Some(Event::Typing { chat, who: Some(resource["imdisplayname"].as_str()?.to_string()) }),
         "Control/ClearTyping" => Some(Event::Typing { chat, who: None }),
         "ThreadActivity/MemberConsumptionHorizonUpdate" => {
             let payload: Value = serde_json::from_str(resource["content"].as_str()?).ok()?;
-            if mine(payload["user"].as_str()?) { return None; }
+            let own = mine(payload["user"].as_str()?);
             let horizon = &payload["consumptionhorizon"];
             let through = horizon.as_str().and_then(|value| arrival_ms(value.split(';').next()?)).or_else(|| horizon.as_u64())?;
-            Some(Event::Read { chat, through })
+            if own { Some(Event::ReadByMe { chat, through }) } else { Some(Event::Read { chat, through }) }
         }
         "ThreadActivity/PinnedItemsUpdate" => Some(Event::Thread(Some(chat))),
         "Text" | "RichText/Html" if event["resourceType"] == "NewMessage" && !sender.is_empty() && !mine(sender) => {

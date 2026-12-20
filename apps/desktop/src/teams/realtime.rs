@@ -96,6 +96,19 @@ pub(super) fn poll(slot: &mut TeamsSlot, tx: &mut Tx) -> bool {
                 }
                 Some(chat)
             }
+            Event::Urgent { chat, id, at } => {
+                slot.importance.arrive(&chat, &id, at);
+                Some(chat)
+            }
+            Event::ClearUrgent { chat, id } => {
+                slot.importance.dismiss(&chat, &id);
+                Some(chat)
+            }
+            Event::ReadByMe { chat, through } => {
+                slot.importance.read(&chat, through);
+                slot.lanes.sidebar.force();
+                continue;
+            }
             Event::Refresh(chat) => chat,
         };
         if let Some(id) = &chat {

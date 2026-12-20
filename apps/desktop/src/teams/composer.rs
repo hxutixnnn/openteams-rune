@@ -488,6 +488,7 @@ fn edit_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
         id: teams_core::outbox::new_id(now),
         chat_id,
         kind: teams_core::outbox::OutboxKind::Edit,
+        importance: Default::default(),
         message_id: msg_id,
         formatted,
         preview,
@@ -569,10 +570,15 @@ fn send_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
         .filter(|(name, _)| text.contains(&format!("@{name}")))
         .map(|(name, mri)| teams_core::domain::Mention { name, mri })
         .collect();
-    if !queue_send(s, session_id, text, reply, mentions, uploads, formatted, preview) {
+    let importance = slot.importance.selection(session_id);
+    if importance == teams_core::domain::Importance::Urgent && !super::importance::urgent_allowed(s, session_id) {
+        return false;
+    }
+    if !queue_send(s, session_id, text, reply, mentions, uploads, formatted, preview, importance) {
         return false;
     }
     let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.importance.drafts.remove(session_id);
     if slot.reply_to.as_ref().is_some_and(|(sid, _)| sid == session_id) {
         slot.reply_to = None;
     }
@@ -593,6 +599,7 @@ pub(super) fn queue_send(
     uploads: Vec<teams_core::client::Uploaded>,
     formatted: Option<String>,
     preview: Option<teams_core::client::preview::Preview>,
+    importance: teams_core::domain::Importance,
 ) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
     if slot.formatting.inflight.is_some() { return false; }
@@ -606,6 +613,7 @@ pub(super) fn queue_send(
         id: teams_core::outbox::new_id(now),
         chat_id: chat_id.clone(),
         kind: teams_core::outbox::OutboxKind::Send,
+        importance,
         message_id: String::new(),
         formatted,
         preview,

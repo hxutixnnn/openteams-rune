@@ -121,6 +121,7 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
         slot.uploads.clear();
         slot.realtime = Default::default();
         slot.controls = Default::default();
+        slot.importance = Default::default();
         slot.lanes.settings.finish();
         slot.unread_version = slot.unread_version.wrapping_add(1);
         super::search::reset(slot);
@@ -269,6 +270,7 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
                     reactions_changed |= dest.get(id).is_some_and(|prev| prev["reactions"] != value["reactions"]
                         || prev["activity"] != value["activity"]
                         || prev["pinned"] != value["pinned"] || prev["pinActor"] != value["pinActor"]
+                        || prev["importance"] != value["importance"]
                         || prev["forwarded"] != value["forwarded"]
                         || prev["sourceHtml"] != value["sourceHtml"]
                         || prev["previewCard"] != value["previewCard"]
@@ -281,17 +283,22 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
                 }
                 if key == "chats" && selected.is_none() {
                     sidebar_changed |= dest.get(id).is_none_or(|prev| prev["preview"] != value["preview"]
+                        || prev["importance"] != value["importance"] || prev["unreadImportance"] != value["unreadImportance"]
                         || prev["lastId"] != value["lastId"] || prev["unreadCount"] != value["unreadCount"]);
                 }
                 if key == "messages" || dest.get(id).is_none() {
                     dest[id] = value.clone();
                 } else if selected.as_ref() == Some(id) {
-                    for field in ["messages", "incomingIds", "shared", "people", "peopleIds", "roster", "chatType"] {
+                    if dest[id]["latestImportance"] != value["latestImportance"] {
+                        dest[id]["latestImportance"] = value["latestImportance"].clone();
+                        sidebar_changed = true;
+                    }
+                    for field in ["messages", "incomingIds", "shared", "people", "peopleIds", "roster", "chatType", "pendingAcks"] {
                         dest[id][field] = value[field].clone();
                     }
                 } else if selected.is_none() && let Some(fields) = value.as_object() {
                     for (field, value) in fields {
-                        if !matches!(field.as_str(), "messages" | "incomingIds" | "shared") {
+                        if !matches!(field.as_str(), "messages" | "incomingIds" | "shared" | "latestImportance" | "pendingAcks") {
                             dest[id][field] = value.clone();
                         }
                     }
@@ -328,7 +335,8 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let preview_changed = super::previews::poll(s, _tx);
     let live_changed = super::realtime::poll(s.kernel.slots.get_mut(&TEAMS), _tx);
     let controls_changed = super::controls::poll(s, _tx);
-    let changed = poll_chat(s) || live_changed || controls_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
+    let importance_changed = super::importance::poll(s, _tx);
+    let changed = poll_chat(s) || live_changed || controls_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
         || search_changed || saved_changed || status_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
@@ -436,6 +444,9 @@ fn poll_chat(s: &mut App) -> bool {
                 s.kernel.slots.get_mut(&TEAMS).history = None;
             }
             let merged = merge_chat(s, &update.json, update.target.as_deref(), true);
+            if merged && update.lane == Some(LaneKind::Sidebar) {
+                super::importance::reconcile(s);
+            }
             if merged && update.lane == Some(LaneKind::Messages) && let Some(chat) = &update.target {
                 s.kernel.slots.get_mut(&TEAMS).search.loaded(chat);
             }
