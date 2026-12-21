@@ -26,6 +26,7 @@ mod sections;
 mod importance;
 pub(crate) mod gif;
 pub(crate) mod schedule;
+pub(crate) mod reminders;
 mod sidebar;
 mod composer;
 pub(crate) mod slash;
@@ -120,6 +121,7 @@ pub struct TeamsSlot {
     importance: importance::State,
     gif: gif::State,
     schedule: schedule::State,
+    reminders: reminders::State,
     drafts: HashMap<String, formatting::Draft>,
     formatting: formatting::State,
     slash: slash::State,

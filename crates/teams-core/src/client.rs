@@ -762,6 +762,7 @@ pub mod status;
 pub mod realtime;
 pub mod search;
 pub mod saved;
+pub mod reminders;
 pub mod translate;
 pub mod group;
 pub mod forward;

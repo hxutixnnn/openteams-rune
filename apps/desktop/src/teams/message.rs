@@ -120,6 +120,21 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
                 });
             }
         }
+        if meta["messageId"].as_str().is_some_and(|id| id.parse::<u64>().is_ok())
+            && !s.kernel.slots.get(&TEAMS).message_deleted(meta)
+        {
+            let existing = super::reminders::contains(s, meta);
+            let mut reminder = Menu::new("Remind me").above().min_width(180.0)
+                .item(Item::new("reminder-now", "Now"))
+                .item(Item::new("reminder-later_today", "Later today"))
+                .item(Item::new("reminder-tomorrow", "Tomorrow"))
+                .item(Item::new("reminder-next_week", "Next week"))
+                .item(Item::new("reminder-custom", "Custom"));
+            if existing {
+                reminder = reminder.separator().item(Item::new("reminder-remove", "Remove reminder"));
+            }
+            menu = menu.submenu("reminder", if existing { "Edit reminder" } else { "Remind me" }, reminder);
+        }
         if incoming.is_some() {
             menu = menu.item(if meta["translated"] == true {
                 Item::new("original", "Show original")
@@ -277,6 +292,9 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
         "undo" => {
             queue_message_write(s, &sid, mid_owned, teams_core::outbox::OutboxKind::Undo, tx);
         }
+        _ if action.starts_with("reminder-") => {
+            super::reminders::choose(s, tx, &sid, id, action);
+        }
         _ => {}
     }
 }
@@ -396,6 +414,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         .children(pinned_tag)
         .children(highlight_tag)
         .children(translated_tag)
+        .children(super::reminders::mark(s, p, id, meta))
         .children(edited_tag).children(receipt)
         .children((!is_deleted).then(|| opencode_ui::style::hover_reveal(actions)));
     let bubble = col().grow(1.0).key(if mine { "teams-outgoing" } else { "teams-incoming" }).min_w(0.0).shrink().gap(if compact { 2.0 } else { 5.0 }).px(if compact { 8.0 } else { 12.0 }).py(if stacked { 1.0 } else if compact { 4.0 } else { 9.0 })

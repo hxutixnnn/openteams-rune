@@ -103,6 +103,7 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
 
 fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     super::schedule::reset(s);
+    super::reminders::reset(s);
     super::gif::reset(s);
     super::saved::reset(s);
     super::translate::reset(s);
@@ -347,13 +348,14 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let status_changed = super::own_status::poll(s, _tx);
     let draft_changed = sync_draft(s);
     let schedule_changed = super::schedule::poll(s, _tx);
+    let reminders_changed = super::reminders::poll(s, _tx);
     let preview_changed = super::previews::poll(s, _tx);
     let live_changed = super::realtime::poll(s.kernel.slots.get_mut(&TEAMS), _tx);
     let controls_changed = super::controls::poll(s, _tx);
     let sections_changed = super::sections::poll(s, _tx);
     let importance_changed = super::importance::poll(s, _tx);
     let changed = poll_chat(s) || live_changed || controls_changed || sections_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
-        || search_changed || saved_changed || status_changed || gif_changed || schedule_changed || translate_changed || links_changed;
+        || search_changed || saved_changed || status_changed || gif_changed || schedule_changed || reminders_changed || translate_changed || links_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }
