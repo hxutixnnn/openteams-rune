@@ -28,6 +28,7 @@ pub(crate) mod schedule;
 mod sidebar;
 mod composer;
 pub(crate) mod slash;
+pub(crate) mod shortcuts;
 pub(crate) mod formatting;
 mod previews;
 mod new_chat;

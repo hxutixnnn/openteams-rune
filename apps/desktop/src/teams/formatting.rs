@@ -8,7 +8,7 @@ use crate::App;
 use crate::palette::Pal;
 
 mod toolbar;
-pub(crate) use toolbar::{button, panel, shortcut};
+pub(crate) use toolbar::{button, panel, rows, shortcut};
 
 #[derive(Clone, Default)]
 pub(super) struct Draft {

@@ -283,7 +283,26 @@ def main():
         assert not [call for call in modal_calls if call.get("type") == "reaction"], modal_calls
         print("PASS Cmd+Alt+R does not react behind a modal dialog")
 
-    print("ALL SHORTCUTS E2E CHECKS PASSED (8/8)")
+        t_list = run_case(
+            "09-teams-shortcut-list",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "type", "text": "/settings"},
+                {"t": 1.5, "type": "key", "name": "Enter"},
+                {"t": 2.4, "type": "tap", "key": "settings-nav-shortcuts", "wait_s": 10},
+                {"t": 3.2, "type": "mark", "name": "shortcut-list"},
+            ],
+            syn,
+            cache,
+        )
+        assert "settings-shortcuts-teams" in keys_of(t_list), sorted(key for key in keys_of(t_list) if "shortcut" in key)
+        listing = all_text(t_list)
+        for label in ("Go to compose box", "Expand compose box", "Reply to the last message", "React to the last message", "Bold", "Insert link"):
+            assert label in listing, label
+        assert "⌘R / Ctrl+R" in listing and "⌥⌘R / Ctrl+Alt+R" in listing
+        print("PASS Settings lists the Teams chords and formatting shortcuts")
+
+    print("ALL SHORTCUTS E2E CHECKS PASSED (9/9)")
 
 
 if __name__ == "__main__":

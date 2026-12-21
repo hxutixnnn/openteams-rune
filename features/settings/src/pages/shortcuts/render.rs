@@ -130,6 +130,10 @@ pub fn view<H: SettingsHost + 'static>(s: &H, p: &Pal) -> El {
         .child(filter_field::<H>(p, "settings-shortcuts-search", t!("settings.shortcuts.search.placeholder"), &st.filter, |st| &mut st.shortcuts.filter));
     let mut body = col().key("settings-shortcuts").w_full().gap(32.0);
     let mut any = false;
+    if let Some(section) = s.teams_shortcuts_section(p, &query) {
+        any = true;
+        body = body.child(section);
+    }
     if let Some(leader_card) = leader_section::<H>(s, p, &query) {
         any = true;
         body = body.child(leader_card);
