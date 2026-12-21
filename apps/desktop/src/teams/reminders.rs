@@ -198,6 +198,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         changed = true;
         slot.reaction_version = slot.reaction_version.wrapping_add(1);
     }
+    let mut toast = None;
     if slot.reminders.write.is_some() {
         tx.wake_after(Duration::from_millis(40));
         let result = {
@@ -209,7 +210,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             }
         };
         let write = slot.reminders.write.take().unwrap();
-        let message = match result {
+        match result {
             Ok(()) => {
                 if write.clear {
                     slot.reminders.items.remove(&write.key);
@@ -218,16 +219,12 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 }
                 save(slot);
                 slot.reaction_version = slot.reaction_version.wrapping_add(1);
-                Some(if write.clear { "Reminder removed" } else { "A reminder has been set." })
+                toast = Some((true, String::from(if write.clear { "Reminder removed" } else { "A reminder has been set." })));
             }
             Err(error) => {
                 slot.reaction_version = slot.reaction_version.wrapping_add(1);
-                crate::status_toast::fail(s, &error, "");
-                None
+                toast = Some((false, error));
             }
-        };
-        if let Some(message) = message {
-            crate::status_toast::succeed(s, message, "");
         }
         changed = true;
     }
@@ -256,9 +253,18 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_millis((item.due - time) as u64));
         }
     }
+    if !due.is_empty() {
+        save(slot);
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+    }
+    if let Some((success, message)) = toast {
+        if success {
+            crate::status_toast::succeed(s, &message, "");
+        } else {
+            crate::status_toast::fail(s, &message, "");
+        }
+    }
     if due.is_empty() { return changed; }
-    save(slot);
-    slot.reaction_version = slot.reaction_version.wrapping_add(1);
     for item in due {
         if synthetic_teams_dir().is_some() {
             if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
