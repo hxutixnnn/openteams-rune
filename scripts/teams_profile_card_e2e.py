@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
+import hashlib
 import json
 import os
 import pathlib
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 import teams_reply_e2e as harness
 import teams_own_status_e2e as status
-from teams_new_chat_e2e import ADA, SAM
+from teams_avatars_e2e import png_bytes
+from teams_new_chat_e2e import ADA, SAM, save
 from teams_search_e2e import all_text, keys_of
 
 OUT = pathlib.Path(os.environ.get("PROFILE_CARD_PROOF_OUT", "target/profile-card-proof"))
 URL = "https://substrate.office.com/searchservice/api/v2/query"
+PHOTO_KEY = f"photo:{ADA.removeprefix('8:orgid:')}"
 PRESENCE_URL = "https://teams.cloud.microsoft/api/ups/emea/v1/presence/getpresence/"
 ALLOWED_RECORDS = {
     ("chat_settings", None, None),
@@ -54,6 +58,10 @@ def response(sources):
 
 def prepare(syn, cache, case):
     status.prepare(syn, cache, "peer")
+    save(cache, "avatars.json", {PHOTO_KEY: {"fetched_at": int(time.time()), "failed": False}})
+    images = cache / "images"
+    images.mkdir(exist_ok=True)
+    (images / hashlib.sha256(PHOTO_KEY.encode()).hexdigest()).write_bytes(png_bytes())
     if case == "error":
         (syn / "search-People-0.json").write_text("{}")
         return
