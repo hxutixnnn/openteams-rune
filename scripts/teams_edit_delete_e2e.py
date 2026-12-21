@@ -84,6 +84,8 @@ def seed(dir_path, cache_path):
 
 
 def run_case(name, actions, syn, cache, outbound, extra_env=None):
+    seed(syn, cache)
+    (cache / "outbox.json").unlink(missing_ok=True)
     keyed = [action["t"] for action in actions if action.get("key")]
     lead = max(0.0, 0.9 - min(keyed)) if keyed else 0.0
     actions = [{**action, "t": action["t"] + lead} for action in actions]
@@ -207,6 +209,57 @@ def main():
         assert len(del_events) == 1 and del_events[0] == {"type": "delete", "chat": "chat-ed-1", "messageId": "m1"}, del_events
         (OUT / "outbound.json").write_text(json.dumps({"edit": edit_events, "delete": del_events}, indent=2))
         print("PASS deleting own message shows soft-deleted state and records outbound delete JSONL")
+
+        outbound_undo = tmp / "outbound-undo.jsonl"
+        undo_tree = run_case(
+            "undo-delete",
+            [
+                {"t": 0.30, "type": "tap", "key": f"teams-menu-{mid1}", "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-delete", "wait_s": 15},
+                {"t": 1.4, "type": "tap", "key": f"teams-undo-delete-{mid1}", "wait_s": 15},
+                {"t": 2.6, "type": "mark", "name": "undone"},
+            ],
+            syn,
+            cache,
+            outbound_undo,
+        )
+        uk = keys_of(undo_tree)
+        ut = all_text(undo_tree)
+        assert f"teams-deleted-{mid1}" not in uk, "undo left the deleted placeholder"
+        assert f"teams-undo-delete-{mid1}" not in uk, "undo button did not clear"
+        assert "Original draft" in ut, "undo did not restore the message body"
+        undo_events = [json.loads(l) for l in outbound_undo.read_text().splitlines() if l.strip()]
+        assert sum(event.get("type") == "delete" for event in undo_events) == 1, undo_events
+        restored = [event for event in undo_events if event.get("type") == "undelete"]
+        assert restored == [{
+            "type": "undelete", "chat": "chat-ed-1", "messageId": "m1", "method": "DELETE",
+            "url": "https://teams.cloud.microsoft/api/chatsvc/v1/users/ME/conversations/chat-ed-1/messages/m1/properties?name=deletetime",
+            "body": {"deletetime": None},
+        }], restored
+        rows = json.loads((cache / ("chat-" + hashlib.sha256(b"chat-ed-1").hexdigest() + ".json")).read_text())["payload"]
+        properties = json.loads(rows[0]["properties"] or "{}")
+        assert "deletetime" not in properties and "deleteTime" not in properties, properties
+        print("PASS undo restores the body and records the evidenced DELETE deletetime transport")
+
+        rejected_undo = run_case(
+            "undo-rejected",
+            [
+                {"t": 0.30, "type": "tap", "key": f"teams-menu-{mid1}", "wait_s": 15},
+                {"t": 0.5, "type": "tap", "key": "popup-item-delete", "wait_s": 15},
+                {"t": 1.4, "type": "tap", "key": f"teams-undo-delete-{mid1}", "wait_s": 15},
+                {"t": 2.8, "type": "mark", "name": "rejected-undo"},
+            ],
+            syn,
+            cache,
+            tmp / "outbound-rejected-undo.jsonl",
+            {"OPENTEAMS_RUNE_SYNTHETIC_UNDO_FAIL": "Teams HTTP 400"},
+        )
+        ruk = keys_of(rejected_undo)
+        rut = all_text(rejected_undo)
+        assert f"teams-deleted-{mid1}" in ruk, "a rejected undo must restore the deleted placeholder"
+        assert f"teams-undo-delete-{mid1}" in ruk, "a rejected undo must offer Undo again"
+        assert "This message has been deleted" in rut
+        print("PASS a rejected undo restores the deleted state")
 
         rejected = run_case(
             "edit-rejected",

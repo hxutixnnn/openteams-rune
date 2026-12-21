@@ -163,11 +163,56 @@ fn message_link(meta: &serde_json::Value) -> Option<String> {
     teams_core::client::links::TeamsLink::message_url(chat, message)
 }
 
+fn queue_message_write(s: &mut App, sid: &str, message_id: String, kind: teams_core::outbox::OutboxKind, ui: &mut Tx) {
+    let (session, cache, tx, chat_id) = {
+        let slot = s.kernel.slots.get(&TEAMS);
+        (slot.session.clone(), slot.cache.clone(), slot.tx.clone(), slot.chat_by_session.get(sid).cloned())
+    };
+    let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (session, cache, tx, chat_id) else { return };
+    let now = teams_core::client::now_ms();
+    let record = teams_core::outbox::OutboxRecord {
+        id: teams_core::outbox::new_id(now),
+        chat_id,
+        kind,
+        importance: Default::default(),
+        message_id: message_id.clone(),
+        formatted: None,
+        preview: None,
+        text: String::new(),
+        arrival: teams_core::client::iso_now(),
+        reply: None,
+        mentions: Vec::new(),
+        uploads: Vec::new(),
+        state: teams_core::outbox::OutboxState::Sending,
+        attempts: 0,
+        last_error: None,
+        created_at: now,
+        client_id: String::new(),
+    };
+    if teams_core::outbox::upsert(&cache, record.clone()).is_ok() {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        match kind {
+            teams_core::outbox::OutboxKind::Delete => { slot.deleted_ids.insert(message_id); }
+            teams_core::outbox::OutboxKind::Undo => {
+                slot.deleted_ids.remove(&message_id);
+                slot.restored_ids.insert(message_id);
+            }
+            _ => {}
+        }
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+        std::thread::spawn(move || deliver_outbox(session, cache, tx, record));
+        ui.instant();
+    }
+}
+
 fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx: &mut Tx) {
     let Some(sid) = active_session_id(s).map(str::to_owned) else { return };
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
     let msg_id = meta["messageId"].as_str().unwrap_or_default();
     let mid_owned = msg_id.to_owned();
+    if s.kernel.slots.get(&TEAMS).restored_ids.contains(&mid_owned) {
+        return;
+    }
     match action {
         "forward" => super::new_chat::open_forward(s, tx, &sid, id),
         "translate" | "original" => super::translate::change(s, tx, &sid, id),
@@ -211,17 +256,12 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
             super::formatting::start_edit(s, tx, &sid, id);
         }
         "delete" => {
-            let (session, cache, tx, chat_id) = {
+            let (cache, chat_id) = {
                 let slot = s.kernel.slots.get_mut(&TEAMS);
                 if slot.editing.as_ref().is_some_and(|(_, m, _, _)| m == &mid_owned) {
                     slot.editing = None;
                 }
-                (
-                    slot.session.clone(),
-                    slot.cache.clone(),
-                    slot.tx.clone(),
-                    slot.chat_by_session.get(&sid).cloned(),
-                )
+                (slot.cache.clone(), slot.chat_by_session.get(&sid).cloned())
             };
             if let Some(record_id) = msg_id.strip_prefix("outbox") {
                 if let Some(cache) = &cache {
@@ -232,34 +272,10 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
                 }
                 return;
             }
-            if let (Some(session), Some(cache), Some(tx), Some(chat_id)) = (session, cache, tx, chat_id) {
-                let now = teams_core::client::now_ms();
-                let record = teams_core::outbox::OutboxRecord {
-                    id: teams_core::outbox::new_id(now),
-                    chat_id,
-                    kind: teams_core::outbox::OutboxKind::Delete,
-                    importance: Default::default(),
-                    message_id: mid_owned.clone(),
-                    formatted: None,
-                    preview: None,
-                    text: String::new(),
-                    arrival: teams_core::client::iso_now(),
-                    reply: None,
-                    mentions: Vec::new(),
-                    uploads: Vec::new(),
-                    state: teams_core::outbox::OutboxState::Sending,
-                    attempts: 0,
-                    last_error: None,
-                    created_at: now,
-                    client_id: String::new(),
-                };
-                if teams_core::outbox::upsert(&cache, record.clone()).is_ok() {
-                    let slot = s.kernel.slots.get_mut(&TEAMS);
-                    slot.deleted_ids.insert(mid_owned.clone());
-                    slot.reaction_version = slot.reaction_version.wrapping_add(1);
-                    std::thread::spawn(move || deliver_outbox(session, cache, tx, record));
-                }
-            }
+            queue_message_write(s, &sid, mid_owned, teams_core::outbox::OutboxKind::Delete, tx);
+        }
+        "undo" => {
+            queue_message_write(s, &sid, mid_owned, teams_core::outbox::OutboxKind::Undo, tx);
         }
         _ => {}
     }
@@ -289,10 +305,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let msg_id_str = meta["messageId"].as_str().filter(|m| !m.is_empty());
     let (is_deleted, edited_body) = {
         let slot = s.kernel.slots.get(&TEAMS);
-        (
-            meta["deleted"] == true || msg_id_str.is_some_and(|m| slot.deleted_ids.contains(m)),
-            slot.edited_text.get(id).cloned(),
-        )
+        (slot.message_deleted(meta), slot.edited_text.get(id).cloned())
     };
     let reactions_row = if is_deleted { None } else { reaction_strip(s, p, id, meta) };
     let cards_row = if is_deleted { None } else { attachment_and_link_cards(s, p, id, meta) };
@@ -342,8 +355,20 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         let tag = text(label).key(format!("teams-receipt-{id}")).font(CAPTION).color(color);
         if reveal { opencode_ui::style::hover_reveal(tag) } else { tag }
     });
+    let undo = (is_deleted && mine && msg_id_str.is_some_and(|mid| !s.kernel.slots.get(&TEAMS).deleted_ids.contains(mid))).then(|| {
+        let id = id.to_owned();
+        row().key(format!("teams-undo-delete-{id}")).role("button").label("Undo").px(6.0).py(1.0).radius(4.0)
+            .fill(p.layer1).hover(p.hover)
+            .on_press(move |s: &mut App, tx: &mut Tx| run_message_action(s, &id, "undo", String::new(), tx))
+            .child(text("Undo").font(CAPTION).color(p.info))
+    });
     let body = if is_deleted {
-        text("This message has been deleted").key(format!("teams-deleted-{id}")).font(CAPTION).color(p.muted)
+        let placeholder = text("This message has been deleted").key(format!("teams-deleted-{id}")).font(CAPTION).color(p.muted);
+        if let Some(undo) = undo {
+            row().center_y().gap(8.0).child(placeholder).child(undo)
+        } else {
+            placeholder
+        }
     } else if let Some(rich) = super::formatting::render(s, p, id, meta, edited_body.is_some()) {
         rich
     } else if let Some(value) = edited_body {

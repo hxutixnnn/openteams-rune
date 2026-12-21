@@ -426,6 +426,19 @@ fn poll_chat(s: &mut App) -> bool {
             if update.generation.is_none_or(|g| g == generation) && let Some((sid, lines)) = &update.shared {
                 slot.shared_lines.insert(sid.clone(), lines.clone());
             }
+            if let Some((message_id, kind)) = &update.confirmed {
+                match kind {
+                    teams_core::outbox::OutboxKind::Delete => {
+                        slot.deleted_ids.remove(message_id);
+                    }
+                    teams_core::outbox::OutboxKind::Undo => {
+                        slot.restored_ids.remove(message_id);
+                        slot.deleted_ids.remove(message_id);
+                    }
+                    _ => {}
+                }
+                slot.reaction_version = slot.reaction_version.wrapping_add(1);
+            }
             if let Some((message_id, kind)) = &update.revert {
                 match kind {
                     teams_core::outbox::OutboxKind::Edit => {
@@ -438,6 +451,9 @@ fn poll_chat(s: &mut App) -> bool {
                     }
                     teams_core::outbox::OutboxKind::Delete => {
                         slot.deleted_ids.remove(message_id);
+                    }
+                    teams_core::outbox::OutboxKind::Undo => {
+                        slot.restored_ids.remove(message_id);
                     }
                     teams_core::outbox::OutboxKind::Send => {}
                 }

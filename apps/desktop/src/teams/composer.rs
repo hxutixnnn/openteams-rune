@@ -166,8 +166,7 @@ fn edit_last_own_message(s: &mut App, tx: &mut Tx) -> bool {
                     _ => return None,
                 };
                 let meta = &s.fixture_run.fixture["teams"]["messages"][id];
-                let mid = meta["messageId"].as_str().filter(|m| !m.is_empty())?;
-                if slot.deleted_ids.contains(mid) {
+                if slot.message_deleted(meta) {
                     return None;
                 }
                 Some(id.to_owned())
@@ -197,7 +196,7 @@ fn reply_latest_incoming(s: &mut App, tx: &mut Tx) -> bool {
                 };
                 let meta = &s.fixture_run.fixture["teams"]["messages"][id];
                 let mid = meta["messageId"].as_str().filter(|m| !m.is_empty())?;
-                if slot.deleted_ids.contains(mid) {
+                if slot.message_deleted(meta) {
                     return None;
                 }
                 Some(teams_core::client::ReplyQuote {

@@ -102,6 +102,10 @@ fn synthetic_outbound_failure(attempt: u32) -> Option<String> {
     Some(error)
 }
 
+fn synthetic_undo_failure() -> Option<String> {
+    std::env::var("OPENTEAMS_RUNE_SYNTHETIC_UNDO_FAIL").ok().filter(|error| !error.is_empty())
+}
+
 fn retry_delay_ms(attempts: u32) -> Option<i64> {
     if synthetic_teams_dir().is_some()
         && let Some(ms) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOX_BACKOFF_MS")
@@ -135,6 +139,27 @@ fn reload_messages(session: &Session, cache: &Cache, chat_id: &str) {
     }
 }
 
+fn set_deleted(cache: &Cache, chat_id: &str, message_id: &str, deleted: bool) {
+    let mut messages = cache.load_messages(chat_id);
+    let mut changed = false;
+    for message in messages.iter_mut().filter(|message| message.id == message_id) {
+        let mut properties = message.properties.as_deref()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        if deleted {
+            properties["deletetime"] = serde_json::json!(teams_core::client::now_ms());
+        } else if let Some(map) = properties.as_object_mut() {
+            map.remove("deletetime");
+            map.remove("deleteTime");
+        }
+        message.properties = Some(properties.to_string());
+        changed = true;
+    }
+    if changed {
+        let _ = cache.save_messages(chat_id, &messages);
+    }
+}
+
 fn finish_outbox(
     session: &Session,
     cache: &Cache,
@@ -149,9 +174,17 @@ fn finish_outbox(
             reload_messages(session, cache, &record.chat_id);
         }
     }
+    if !failed {
+        match record.kind {
+            teams_core::outbox::OutboxKind::Delete => set_deleted(cache, &record.chat_id, &record.message_id, true),
+            teams_core::outbox::OutboxKind::Undo => set_deleted(cache, &record.chat_id, &record.message_id, false),
+            _ => {}
+        }
+    }
     let revert = failed.then(|| (record.message_id.clone(), record.kind));
+    let confirmed = (!failed).then(|| (record.message_id.clone(), record.kind));
     let json = fixture_from_cache(cache, Some(session), Some(&record.chat_id)).map(|(json, _)| json).unwrap_or_default();
-    let _ = tx.send(TeamsUpdate { target: Some(record.chat_id.clone()), json, revert,
+    let _ = tx.send(TeamsUpdate { target: Some(record.chat_id.clone()), json, revert, confirmed,
         completed_write: Some(record.id.clone()), ..Default::default() });
 }
 
@@ -175,9 +208,12 @@ pub(crate) fn deliver_outbox(
             finish_outbox(&session, &cache, &tx, &record, false);
             return;
         }
-        let outcome = match synthetic_outbound_failure(attempts) {
+        let outcome = match synthetic_undo_failure().filter(|_| record.kind == teams_core::outbox::OutboxKind::Undo) {
             Some(error) => Err(error),
-            None => teams_core::outbox::deliver(&session, &cache, &mut record, synthetic_teams_dir().as_deref()),
+            None => match synthetic_outbound_failure(attempts) {
+                Some(error) => Err(error),
+                None => teams_core::outbox::deliver(&session, &cache, &mut record, synthetic_teams_dir().as_deref()),
+            },
         };
         match outcome {
             Ok(()) => {

@@ -185,8 +185,7 @@ pub(super) fn pinned_message(s: &App, sid: &str) -> Option<(Hit, String)> {
             (meta["pinned"] == true).then(|| meta["messageId"].as_str().map(str::to_owned)).flatten()
         }).collect()
     };
-    let valid = |id: &&String| !slot.deleted_ids.contains(*id)
-        && s.fixture_run.fixture["teams"]["messages"][message_id_for(chat, id)]["deleted"] != true;
+    let valid = |id: &&String| !slot.message_deleted(&s.fixture_run.fixture["teams"]["messages"][message_id_for(chat, id)]);
     let mut visible = ids.iter().filter(valid);
     let id = visible.next()?;
     let count = visible.count() + 1;

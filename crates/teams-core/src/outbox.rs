@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::cache::Cache;
 use crate::client::{
     ReplyQuote, Uploaded, append_uploads, delete_message, edit_message, escape_html, file_cards, iso_now,
-    parse_attachments, send_message_with_client_id, share_files,
+    parse_attachments, send_message_with_client_id, share_files, undo_delete,
 };
 use crate::domain::{Importance, Mention, Message, Session};
 
@@ -32,6 +32,7 @@ pub enum OutboxKind {
     Send,
     Edit,
     Delete,
+    Undo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +244,7 @@ pub fn deliver(session: &Session, cache: &Cache, record: &mut OutboxRecord, synt
             edit_message(session, &record.chat_id, &message, &record.text, record.formatted.as_deref(), record.preview.as_ref())
         }
         OutboxKind::Delete => delete_message(session, &record.chat_id, &record.message_id),
+        OutboxKind::Undo => undo_delete(session, &record.chat_id, &record.message_id),
     }
 }
 

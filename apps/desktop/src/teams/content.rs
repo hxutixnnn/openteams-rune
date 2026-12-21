@@ -263,7 +263,7 @@ pub(crate) fn react_latest(s: &mut App) -> bool {
                 };
                 let meta = &s.fixture_run.fixture["teams"]["messages"][id];
                 let mid = meta["messageId"].as_str().filter(|mid| !mid.is_empty())?;
-                if slot.deleted_ids.contains(mid) || meta["deleted"] == true {
+                if slot.message_deleted(meta) {
                     return None;
                 }
                 Some((mid.to_string(), own_reaction(meta, "like")))

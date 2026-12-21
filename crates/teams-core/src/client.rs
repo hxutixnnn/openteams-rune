@@ -463,7 +463,10 @@ fn messaging_perform(
         ("PUT", Some(b)) => hdrs(agent.put(&url), token, &corr)
             .header("Content-Type", "application/json")
             .send_json(b),
-        ("DELETE", _) => hdrs(agent.delete(&url), token, &corr).call(),
+        ("DELETE", Some(b)) => hdrs(agent.delete(&url).force_send_body(), token, &corr)
+            .header("Content-Type", "application/json")
+            .send_json(b),
+        ("DELETE", None) => hdrs(agent.delete(&url), token, &corr).call(),
         ("POST", None) => hdrs(agent.post(&url), token, &corr).send_empty(),
         ("PUT", None) => hdrs(agent.put(&url), token, &corr).send_empty(),
         _ => hdrs(agent.get(&url), token, &corr).call(),
@@ -746,22 +749,8 @@ pub fn edit_message(session: &Session, chat_id: &str, message: &Message, text: &
     Ok(())
 }
 
-pub fn delete_message(session: &Session, chat_id: &str, message_id: &str) -> Result<(), String> {
-    if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-        let line = serde_json::json!({"type": "delete", "chat": chat_id, "messageId": message_id});
-        write_synthetic_outbound(&path, &line);
-        return Ok(());
-    }
-    messaging_perform(
-        session,
-        chat_id,
-        &format!("/messages/{}", esc(message_id)),
-        "DELETE",
-        Some("behavior=softDelete"),
-        None,
-    )?;
-    Ok(())
-}
+mod message_actions;
+pub use message_actions::*;
 
 mod parse;
 pub use parse::*;

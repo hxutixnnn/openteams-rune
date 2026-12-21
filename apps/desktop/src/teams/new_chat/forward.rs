@@ -29,8 +29,8 @@ pub(super) struct Outcome {
 
 pub(in crate::teams) fn can_forward(s: &App, meta: &serde_json::Value) -> bool {
     let slot = s.kernel.slots.get(&TEAMS);
-    slot.session.is_some() && meta["deleted"] != true && meta["messageId"].as_str().is_some_and(|id| {
-        !id.is_empty() && !id.starts_with("outbox") && !id.starts_with("sent") && !slot.deleted_ids.contains(id)
+    slot.session.is_some() && !slot.message_deleted(meta) && meta["messageId"].as_str().is_some_and(|id| {
+        !id.is_empty() && !id.starts_with("outbox") && !id.starts_with("sent")
     })
 }
 

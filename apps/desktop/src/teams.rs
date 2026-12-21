@@ -102,6 +102,7 @@ pub struct TeamsSlot {
     pub editing: Option<(String, String, String, String)>,
     pub edited_text: HashMap<String, String>,
     pub deleted_ids: std::collections::HashSet<String>,
+    pub restored_ids: std::collections::HashSet<String>,
     pub mention_index: usize,
     pub mention_dismissed: Option<usize>,
     pub search_query: rune::TextEdit,
@@ -134,6 +135,13 @@ pub struct TeamsSlot {
     uploads: HashMap<String, Vec<uploads::Upload>>,
 }
 
+impl TeamsSlot {
+    pub fn message_deleted(&self, meta: &serde_json::Value) -> bool {
+        let id = meta["messageId"].as_str().unwrap_or_default();
+        (meta["deleted"] == true || self.deleted_ids.contains(id)) && !self.restored_ids.contains(id)
+    }
+}
+
 pub struct ImageFetchState {
     pub session: Option<Session>,
     pub cache: Option<Cache>,
@@ -160,6 +168,7 @@ pub struct TeamsUpdate {
     pub lane: Option<LaneKind>,
     pub catalog: bool,
     pub revert: Option<(String, teams_core::outbox::OutboxKind)>,
+    pub confirmed: Option<(String, teams_core::outbox::OutboxKind)>,
     pub completed_write: Option<String>,
 }
 
