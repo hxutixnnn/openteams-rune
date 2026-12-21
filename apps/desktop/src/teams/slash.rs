@@ -1,4 +1,5 @@
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
+use session_view::composer::ComposerHost as _;
 
 use super::{CAPTION, TEAMS, composer::active_session_id};
 use crate::App;
