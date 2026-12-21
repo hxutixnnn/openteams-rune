@@ -73,11 +73,14 @@ fn now() -> i64 {
 }
 
 pub(super) fn contains(s: &App, meta: &serde_json::Value) -> bool {
+    if !cfg!(unix) { return false; }
     let (Some(chat), Some(id)) = (meta["chatId"].as_str(), meta["messageId"].as_str()) else { return false };
-    s.kernel.slots.get(&TEAMS).reminders.items.contains_key(&message_id_for(chat, id))
+    let slot = s.kernel.slots.get(&TEAMS);
+    !slot.message_deleted(meta) && slot.reminders.items.contains_key(&message_id_for(chat, id))
 }
 
 pub(super) fn mark(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Option<El> {
+    if !cfg!(unix) || s.kernel.slots.get(&TEAMS).message_deleted(meta) { return None; }
     let chat = meta["chatId"].as_str()?;
     let mid = meta["messageId"].as_str()?;
     let item = s.kernel.slots.get(&TEAMS).reminders.items.get(&message_id_for(chat, mid))?;
@@ -86,6 +89,7 @@ pub(super) fn mark(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Opti
 }
 
 pub(super) fn choose(s: &mut App, tx: &mut Tx, sid: &str, mid: &str, action: &str) {
+    if !cfg!(unix) { return; }
     let prepared = {
         let slot = s.kernel.slots.get(&TEAMS);
         let meta = &s.fixture_run.fixture["teams"]["messages"][mid];
@@ -183,6 +187,7 @@ fn confirm(s: &mut App, tx: &mut Tx) {
 }
 
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
+    if !cfg!(unix) { return false; }
     let slot = s.kernel.slots.get_mut(&TEAMS);
     if slot.session.is_none() { return false; }
     let mut changed = false;
@@ -224,7 +229,21 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         if let Some(message) = message {
             crate::status_toast::succeed(s, message, "");
         }
-        return true;
+        changed = true;
+    }
+    let deleted: Vec<String> = {
+        let messages = &s.fixture_run.fixture["teams"]["messages"];
+        slot.reminders.items.keys().filter(|key| {
+            messages.get(*key).is_some_and(|meta| slot.message_deleted(meta))
+        }).cloned().collect()
+    };
+    if !deleted.is_empty() {
+        for key in deleted {
+            slot.reminders.items.remove(&key);
+        }
+        save(slot);
+        changed = true;
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
     }
     let time = now();
     let mut due = Vec::new();

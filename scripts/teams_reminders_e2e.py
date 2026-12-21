@@ -5,7 +5,9 @@ import pathlib
 import re
 import sys
 import tempfile
+import threading
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 sys.dont_write_bytecode = True
 os.environ["TZ"] = "UTC"
@@ -22,29 +24,36 @@ MENU = "teams-menu-" + base.key(base.CHAT)
 MARK = "teams-reminder-" + base.key(base.CHAT)
 
 
-def prepare(root, reply, status, existing):
+def prepare(root, reply, status, existing, own=False, due=NEXT_WEEK, start=START):
     syn, cache = root / "syn", root / "cache"
     base.prepare(syn, cache, "reply" if reply else "menu")
     (syn / "reminder-write.json").write_text(json.dumps({"status": status}))
-    (syn / "reminder-clock.json").write_text(str(START))
+    (syn / "reminder-clock.json").write_text(str(start))
+    if own:
+        for path in (syn / "messages" / f"{base.CHAT}.json", cache / f"chat-{base.digest(base.CHAT)}.json"):
+            data = json.loads(path.read_text())
+            messages = data["payload"] if isinstance(data, dict) else data
+            messages[0].update(sender_name="Synthetic User", sender_id="8:orgid:synthetic-account")
+            path.write_text(json.dumps(data))
     if existing:
         reminder = {"chat": base.CHAT, "id": base.ID, "root": base.ROOT if reply else base.ID,
-                    "due": NEXT_WEEK, "preview": base.TEXT, "fired": False}
+                    "due": due, "preview": base.TEXT, "fired": False}
         envelope = {"version": 1, "accountID": "synthetic-account", "tenantID": "synthetic-tenant",
                     "payload": [reminder]}
         (cache / "reminders.json").write_text(json.dumps(envelope))
     return syn, cache
 
 
-def run(name, choice=None, reply=False, status=200, existing=False, custom=None, open_menu=True):
+def run(name, choice=None, reply=False, status=200, existing=False, custom=None, open_menu=True,
+        own=False, due=NEXT_WEEK, start=START, delete=False, tz="UTC", advance=False):
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td)
-        syn, cache = prepare(root, reply, status, existing)
+        syn, cache = prepare(root, reply, status, existing, own, due, start)
         steps = Steps()
         if open_menu:
             steps.tap(MENU)
-            steps.tap("popup-item-reminder")
-        if choice:
+            steps.tap("popup-item-delete" if delete else "popup-item-reminder")
+        if choice and not delete:
             steps.tap("popup-item-reminder-" + choice, 0.75)
         if custom is not None:
             steps.click("reminder-time")
@@ -54,7 +63,16 @@ def run(name, choice=None, reply=False, status=200, existing=False, custom=None,
         steps.t += 1.35
         steps.add("mark", name=name)
         outbound = root / "outbound.jsonl"
+        os.environ["TZ"] = tz
+        timer = None
+        if advance:
+            def advance_clock():
+                (syn / "reminder-clock.json").write_text(str(start + 3000))
+            timer = threading.Timer(2.0, advance_clock)
+            timer.start()
         tree = base.harness.run_case(name, steps.actions, syn, cache, outbound)
+        if timer is not None:
+            timer.join()
         records = [json.loads(line) for line in outbound.read_text().splitlines() if line.strip()]
         records = [record for record in records if record.get("type") in ("reminder_write", "reminder_due")]
         stored = None
@@ -98,6 +116,14 @@ def main():
         assert "A reminder has been set." in base.all_text(tree)
         assert stored[0]["due"] == expected and stored[0]["fired"] is False, stored
         print(f"PASS {choice} writes the exact local preset timestamp", flush=True)
+
+    ny = ZoneInfo("America/New_York")
+    ny_start = int(dt.datetime(2026, 12, 16, 9, 20, tzinfo=ny).timestamp() * 1000)
+    ny_later = int(dt.datetime(2026, 12, 16, 10, 30, tzinfo=ny).timestamp() * 1000)
+    tree, records, stored = run("non-utc", "later_today", start=ny_start, tz="America/New_York")
+    check_write(one(records, "reminder_write"), base.ID, {"r": ny_later, "mid": int(base.ID)})
+    assert stored[0]["due"] == ny_later, stored
+    print("PASS a non-UTC preset uses local Unix time rather than UTC arithmetic", flush=True)
 
     tree, records, stored = run("reply-root", "tomorrow", reply=True)
     check_write(one(records, "reminder_write"), base.ROOT, {"r": TOMORROW, "mid": int(base.ID)})
@@ -154,6 +180,13 @@ def main():
     assert stored[0]["fired"] is True, stored
     assert "Reminder due" in base.all_text(tree)
     print("PASS Now writes and fires exactly one due alert", flush=True)
+
+    tree, records, stored = run("delete-clears", existing=True, own=True, due=START + 3000,
+                                start=START, delete=True, advance=True)
+    assert not [record for record in records if record.get("type") == "reminder_due"], records
+    assert stored == [], stored
+    assert MARK not in base.keys_of(tree), base.keys_of(tree)
+    print("PASS deleting a message clears its saved reminder before the due clock advances", flush=True)
 
 
 if __name__ == "__main__":

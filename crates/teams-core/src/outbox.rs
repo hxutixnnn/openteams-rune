@@ -310,10 +310,9 @@ fn paragraphs(text: &str) -> String {
 }
 
 fn is_deleted(message: &Message) -> bool {
-    message
-        .properties
-        .as_deref()
-        .is_some_and(|properties| properties.contains("deletetime"))
+    message.properties.as_deref()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+        .is_some_and(|properties| crate::client::deleted(&properties))
 }
 
 fn http_status(lowered: &str) -> Option<u16> {

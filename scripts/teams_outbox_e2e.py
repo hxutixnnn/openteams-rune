@@ -378,7 +378,43 @@ def main():
         assert outbox_records(cache) == [], f"Reconciled record must leave the outbox: {outbox_records(cache)}"
         print("PASS a lost ACK reconciles by client ID without a duplicate send")
 
-    print("ALL OUTBOX E2E CHECKS PASSED (9/9)")
+        null_id = "9999999999999999999"
+        acked_null = dict(acked, id="m-null-acked", client_message_id=null_id,
+                          properties=json.dumps({"deletetime": None}))
+        syn_messages = json.loads((syn / "messages" / f"{CHAT}.json").read_text())
+        syn_messages.append(acked_null)
+        (syn / "messages" / f"{CHAT}.json").write_text(json.dumps(syn_messages))
+        cache_messages = json.loads((cache / cache_name).read_text())["payload"]
+        cache_messages.append(acked_null)
+        (cache / cache_name).write_text(json.dumps(envelope(cache_messages)))
+        (cache / "outbox.json").write_text(json.dumps(envelope([{
+            "id": "7777777777777777778",
+            "chat_id": CHAT,
+            "kind": "send",
+            "message_id": "",
+            "text": "Already delivered once",
+            "arrival": "2026-12-13T09:30:00Z",
+            "reply": None,
+            "mentions": [],
+            "state": "sending",
+            "attempts": 1,
+            "last_error": "recv failure",
+            "created_at": 0,
+            "client_id": null_id,
+        }])))
+        outbound_null = tmp / "outbound-null.jsonl"
+        reconciled_null = run_case(
+            "10-lost-ack-null-deletetime",
+            [{"t": 2.5, "type": "mark", "name": "reconciled-null"}],
+            syn,
+            cache,
+            outbound_null,
+        )
+        assert sends(outbound_null) == [], f"Null deletetime must not hide the ACKed message: {sends(outbound_null)}"
+        assert outbox_records(cache) == [], f"Null-deletetime record must leave the outbox: {outbox_records(cache)}"
+        print("PASS a lost ACK with null deletetime still reconciles without a duplicate send")
+
+    print("ALL OUTBOX E2E CHECKS PASSED (10/10)")
 
 
 if __name__ == "__main__":

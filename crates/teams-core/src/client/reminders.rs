@@ -4,7 +4,9 @@ use std::time::Duration;
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use serde_json::json;
 
-use super::{esc, new_chat::synthetic_response, status::parse_input, time::local_day, write_synthetic_outbound};
+use super::{esc, new_chat::synthetic_response, write_synthetic_outbound};
+#[cfg(unix)]
+use super::{status::parse_input, time::local_day};
 use crate::domain::Session;
 use crate::lanes::messaging_base;
 
@@ -49,6 +51,7 @@ pub fn set(session: &Session, chat: &str, root: &str, message_id: &str, due: Opt
     if status == Some(200) { Ok(()) } else { Err(error.into()) }
 }
 
+#[cfg(unix)]
 pub fn custom_time(input: &str, now: i64) -> Result<i64, &'static str> {
     let at = parse_input(input).ok_or("Use a valid local date and time (YYYY-MM-DD HH:MM).")?;
     if at <= now { return Err("Choose a future time."); }
@@ -56,6 +59,12 @@ pub fn custom_time(input: &str, now: i64) -> Result<i64, &'static str> {
     Ok(at)
 }
 
+#[cfg(not(unix))]
+pub fn custom_time(_input: &str, _now: i64) -> Result<i64, &'static str> {
+    Err("Reminders are not supported on this platform.")
+}
+
+#[cfg(unix)]
 pub fn preset(name: &str, now: i64) -> Option<i64> {
     match name {
         "now" => Some(now),
@@ -64,6 +73,11 @@ pub fn preset(name: &str, now: i64) -> Option<i64> {
         "next_week" => Some(next_week(now)),
         _ => None,
     }
+}
+
+#[cfg(not(unix))]
+pub fn preset(_name: &str, _now: i64) -> Option<i64> {
+    None
 }
 
 #[cfg(unix)]
@@ -117,32 +131,6 @@ fn next_week(now: i64) -> i64 {
     monday.tm_min = 0;
     monday.tm_sec = 0;
     make(monday)
-}
-
-#[cfg(not(unix))]
-fn later_today(now: i64) -> i64 {
-    let later = now.saturating_add(3_600_000);
-    let minute = later.div_euclid(60_000).rem_euclid(60);
-    let rounded = if minute < 15 {
-        later.div_euclid(3_600_000) * 3_600_000
-    } else if minute < 45 {
-        later.div_euclid(3_600_000) * 3_600_000 + 1_800_000
-    } else {
-        (later.div_euclid(3_600_000) + 1) * 3_600_000
-    };
-    rounded
-}
-
-#[cfg(not(unix))]
-fn tomorrow(now: i64) -> i64 {
-    (local_day(now as u64) + 1) * 86_400_000 + 9 * 3_600_000
-}
-
-#[cfg(not(unix))]
-fn next_week(now: i64) -> i64 {
-    let day = local_day(now as u64) + 7;
-    let monday = day - (day + 3).rem_euclid(7);
-    monday * 86_400_000 + 9 * 3_600_000
 }
 
 pub fn record_due(path: &std::ffi::OsStr, chat: &str, id: &str, at: i64) {

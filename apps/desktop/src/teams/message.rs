@@ -120,7 +120,7 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
                 });
             }
         }
-        if meta["messageId"].as_str().is_some_and(|id| id.parse::<u64>().is_ok())
+        if cfg!(unix) && meta["messageId"].as_str().is_some_and(|id| id.parse::<u64>().is_ok())
             && !s.kernel.slots.get(&TEAMS).message_deleted(meta)
         {
             let existing = super::reminders::contains(s, meta);
@@ -225,7 +225,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
     let msg_id = meta["messageId"].as_str().unwrap_or_default();
     let mid_owned = msg_id.to_owned();
-    if s.kernel.slots.get(&TEAMS).restored_ids.contains(&mid_owned) {
+    if matches!(action, "delete" | "undo" | "edit") && s.kernel.slots.get(&TEAMS).restored_ids.contains(&mid_owned) {
         return;
     }
     match action {
