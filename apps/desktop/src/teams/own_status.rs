@@ -110,6 +110,10 @@ pub(super) fn reset(s: &mut App) {
     if old.draft.is_some() { s.on_overlay_closed(STATUS_OVERLAY_ID); }
 }
 
+pub(super) fn set_availability(s: &mut App, tx: &mut Tx, availability: &str) {
+    start(s, tx, Request::Set { availability: availability.to_string(), until: None });
+}
+
 fn start(s: &mut App, tx: &mut Tx, action: Request) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let Some(session) = slot.session.clone() else { return };

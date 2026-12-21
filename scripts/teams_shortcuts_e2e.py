@@ -85,7 +85,7 @@ def seed(dir_path, cache_path):
     (cache_path / "folders.json").write_text(json.dumps(envelope([])))
 
 
-def run_case(name, actions, syn, cache):
+def run_case(name, actions, syn, cache, outbound=None):
     keyed = [action["t"] for action in actions if action.get("key")]
     lead = max(0.0, 0.9 - min(keyed)) if keyed else 0.0
     actions = [{**action, "t": action["t"] + lead} for action in actions]
@@ -103,6 +103,8 @@ def run_case(name, actions, syn, cache):
         env["OPENTEAMS_RUNE_CACHE_DIR"] = str(cache)
         env["OPENTEAMS_RUNE_SYNTHETIC_TEAMS"] = str(syn)
         env["OPENTEAMS_RUNE_SYNTHETIC_LATENCY_MS"] = "50"
+        if outbound is not None:
+            env["OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND"] = str(outbound)
         snap = OUT / f"{name}.png"
         tree = OUT / f"{name}.tree.json"
         res = subprocess.run(
@@ -195,7 +197,42 @@ def main():
         assert "Replying to Sam Sample" in all_text(t_reply), "Expected Replying to Sam Sample banner"
         print("PASS Alt+R opens reply banner for latest incoming message")
 
-    print("ALL SHORTCUTS E2E CHECKS PASSED (4/4)")
+        t_focus = run_case(
+            "05-cmd-r-focuses-composer",
+            [
+                {"t": 0.5, "type": "click", "key": "teams-sidebar-filter-input", "wait_s": 10},
+                {"t": 0.9, "type": "key", "name": "r", "cmd": True},
+                {"t": 1.3, "type": "type", "text": "From shortcut"},
+                {"t": 1.8, "type": "mark", "name": "focused"},
+            ],
+            syn,
+            cache,
+        )
+        prompt = next(element for element in t_focus["elements"] if element.get("key") == "prompt")
+        assert prompt.get("focused") is True, prompt
+        assert "From shortcut" in (prompt.get("text") or ""), prompt
+        print("PASS Cmd+R moves focus from the sidebar filter to the composer")
+
+        react_outbound = tmp / "react-outbound.jsonl"
+        t_react = run_case(
+            "06-cmd-alt-r-reacts-to-latest",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "key", "name": "r", "cmd": True, "alt": True},
+                {"t": 1.8, "type": "mark", "name": "reacted"},
+            ],
+            syn,
+            cache,
+            react_outbound,
+        )
+        reactions = [json.loads(line) for line in react_outbound.read_text().splitlines() if line.strip()]
+        reactions = [event for event in reactions if event.get("type") == "reaction"]
+        assert reactions == [{"type": "reaction", "action": "add", "chat": "chat-shortcuts-1", "messageId": "m2", "key": "like"}], reactions
+        mid = "msg_teams" + hashlib.sha256(b"chat-shortcuts-1\nm2").hexdigest()[:24]
+        assert f"teams-pill-{mid}-like" in keys_of(t_react), sorted(key for key in keys_of(t_react) if "reaction" in key or "pill" in key)
+        print("PASS Cmd+Alt+R adds a like reaction to the latest message")
+
+    print("ALL SHORTCUTS E2E CHECKS PASSED (6/6)")
 
 
 if __name__ == "__main__":

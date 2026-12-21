@@ -147,6 +147,31 @@ def draft():
     print("PASS selection, expanded compose shortcut and draft isolation", flush=True)
 
 
+def expanded_steps():
+    steps = Steps()
+    steps.click()
+    steps.key("shift+x")
+    steps.type("First")
+    steps.add("key", name="Enter")
+    steps.type("Second")
+    return steps
+
+
+def expanded():
+    writes, tree = run("expanded-height", expanded_steps())
+    assert not writes, writes
+    composer = next(element for element in tree["elements"] if element.get("key") == "composer")
+    assert composer["rect"][3] >= 300, composer
+    prompt = next(element for element in tree["elements"] if element.get("key") == "prompt")
+    assert "First\nSecond" in (prompt.get("text") or ""), prompt
+    steps = expanded_steps()
+    steps.send()
+    writes, tree = run("expanded-send", steps)
+    assert len(writes) == 1, writes
+    assert writes[0]["text"] == "First\nSecond", writes[0]
+    print("PASS expanded compose holds height and sends a multiline draft", flush=True)
+
+
 def paragraph():
     steps = Steps()
     steps.click()
@@ -213,6 +238,7 @@ if __name__ == "__main__":
         for group in [CASES[:5], CASES[5:8], CASES[8:12], CASES[12:]]:
             formats(mode, group)
     draft()
+    expanded()
     paragraph()
     editing()
     edit_switch()

@@ -608,6 +608,10 @@ impl ComposerHost for App {
         crate::dictation::status(self, p)
     }
     fn composer_held_height(&self) -> Option<f32> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::enabled() && crate::teams::formatting::expanded(self) {
+            return Some(320.0);
+        }
         self.kernel.slots.get(&crate::suggestions::SUGGEST).state.held_height()
     }
     fn composer_on_change(&mut self, tx: &mut Tx) {
@@ -628,6 +632,13 @@ impl ComposerHost for App {
             return;
         }
         crate::quote::typed(self, tx);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::teams::slash::sync(self);
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::slash::active(self) {
+            self.suggest(crate::suggestions::machine::Event::Close, tx);
+            return;
+        }
         self.suggest_input(tx);
     }
     fn composer_set_hovered(&mut self, hovered: bool) {

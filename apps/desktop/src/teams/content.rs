@@ -244,6 +244,36 @@ fn toggle_reaction(s: &mut App, msg_id: &str, key: &str, mine: bool) {
     });
 }
 
+pub(crate) fn react_latest(s: &mut App) -> bool {
+    let active_sid = match &*s.route {
+        crate::Route::Session { id, .. } => id.clone(),
+        _ => return false,
+    };
+    let found = {
+        let slot = s.kernel.slots.get(&TEAMS);
+        s.transcripts
+            .get(&active_sid)
+            .into_iter()
+            .flat_map(|transcript| transcript.messages.iter().rev())
+            .find_map(|item| {
+                let id = match item {
+                    opencode_kit::model::Message::User { id, .. } => id.as_str(),
+                    opencode_kit::model::Message::Assistant(message) => message.id.as_str(),
+                    _ => return None,
+                };
+                let meta = &s.fixture_run.fixture["teams"]["messages"][id];
+                let mid = meta["messageId"].as_str().filter(|mid| !mid.is_empty())?;
+                if slot.deleted_ids.contains(mid) || meta["deleted"] == true {
+                    return None;
+                }
+                Some((mid.to_string(), own_reaction(meta, "like")))
+            })
+    };
+    let Some((mid, mine)) = found else { return false };
+    toggle_reaction(s, &mid, "like", mine);
+    true
+}
+
 pub(crate) fn reaction_strip(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Option<El> {
     let msg_id = meta["messageId"].as_str().filter(|m| !m.is_empty())?;
     let local = &s.kernel.slots.get(&TEAMS).local_reactions;

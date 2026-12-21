@@ -135,7 +135,7 @@ fn shortcut_char(ev: &rune::KeyEvent) -> Option<char> {
     }
 }
 
-fn open_search_shortcut(s: &mut App, tx: &mut Tx) -> bool {
+pub(super) fn open_search_shortcut(s: &mut App, tx: &mut Tx) -> bool {
     if active_session_id(s).is_none() {
         return false;
     }
@@ -264,6 +264,12 @@ pub fn shortcut_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if primary && !ev.mods.alt && !ev.mods.shift && ch == Some('f') {
         return open_search_shortcut(s, tx);
     }
+    if primary && !ev.mods.alt && !ev.mods.shift && ch == Some('r') {
+        return s.focus_composer(tx);
+    }
+    if primary && ev.mods.alt && !ev.mods.shift && ch == Some('r') {
+        return super::content::react_latest(s);
+    }
     let reply_chord = (primary && ev.mods.shift && !ev.mods.alt && ch == Some('r'))
         || (ev.mods.alt && !ev.mods.cmd && !ev.mods.ctrl && ch == Some('r'));
     if reply_chord {
@@ -278,6 +284,9 @@ pub fn shortcut_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 pub fn composer_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if !enabled() {
         return false;
+    }
+    if super::slash::key(s, ev, tx) {
+        return true;
     }
     if ev.key == rune::Key::Up
         && !ev.mods.cmd
@@ -374,6 +383,9 @@ fn mention_popover(s: &App, p: &Pal) -> Option<El> {
 }
 
 pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
+    if let Some(popover) = super::slash::popover(s, p) {
+        return Some(popover);
+    }
     if let Some(popover) = mention_popover(s, p) {
         return Some(popover);
     }
@@ -523,6 +535,7 @@ fn edit_fixture(s: &mut App, session_id: &str, text: &str, formatted: Option<Str
 }
 
 pub(crate) fn submit_composer(s: &mut App, tx: &mut Tx) -> bool {
+    if super::slash::submit(s, tx) { return true; }
     if s.kernel.slots.get(&TEAMS).schedule.open() { return true; }
     submit(s, tx, None)
 }

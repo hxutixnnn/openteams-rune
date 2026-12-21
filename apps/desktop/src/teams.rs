@@ -27,6 +27,7 @@ pub(crate) mod gif;
 pub(crate) mod schedule;
 mod sidebar;
 mod composer;
+pub(crate) mod slash;
 pub(crate) mod formatting;
 mod previews;
 mod new_chat;
@@ -116,6 +117,7 @@ pub struct TeamsSlot {
     schedule: schedule::State,
     drafts: HashMap<String, formatting::Draft>,
     formatting: formatting::State,
+    slash: slash::State,
     previews: previews::State,
     pub active_draft_session: Option<String>,
     pub typing_cleared: std::collections::HashSet<String>,

@@ -215,7 +215,7 @@ pub(crate) fn shortcut(s: &mut App, ev: &KeyEvent, ch: Option<char>, tx: &mut Tx
 }
 
 pub(crate) fn button(p: &Pal) -> El {
-    row().key("teams-format").role("button").label("Format").help("Format (⇧⌘X)")
+    row().key("teams-format").role("button").label("Expand compose box").help("Expand compose box (⇧⌘X)")
         .radius(6.0).hover(p.hover).center().h(28.0).px(7.0)
         .child(text("Aa").font(BODY_MED).color(p.text)).on_press(expand)
 }

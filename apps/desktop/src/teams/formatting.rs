@@ -27,6 +27,10 @@ pub(super) struct State {
     expanded: bool,
 }
 
+pub(crate) fn expanded(s: &App) -> bool {
+    s.kernel.slots.get(&TEAMS).formatting.expanded
+}
+
 pub(super) fn reset(s: &mut App) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     slot.drafts.clear();
