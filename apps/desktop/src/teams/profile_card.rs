@@ -44,13 +44,14 @@ fn open(s: &mut App, tx: &mut Tx, person: Person) {
     if state.task.is_some() { return; }
     let (send, recv) = channel();
     let dir = synthetic_teams_dir();
+    let was_open = state.open;
     state.open = true;
     state.person = Some(person.clone());
     state.card = None;
     state.error = None;
     state.searched = false;
     state.task = Some(recv);
-    s.on_overlay_opened(PROFILE_CARD_OVERLAY_ID, tx.focused().map(str::to_owned));
+    if !was_open { s.on_overlay_opened(PROFILE_CARD_OVERLAY_ID, tx.focused().map(str::to_owned)); }
     std::thread::spawn(move || {
         let result = Query::new(person.name.trim(), &Filters::default(), &session.account_id)
             .and_then(|query| search::search(&session, &query, Scope::People, dir.as_deref()))
@@ -71,8 +72,9 @@ pub(super) fn avatar_button(s: &App, p: &Pal, person: Option<&str>, name: &str, 
     let element = avatar(s, p, key.as_deref(), name, size);
     if name.trim().is_empty() { return element; }
     let Some(id) = person.filter(|id| oid_of(id).is_some()) else { return element };
+    if s.kernel.slots.get(&TEAMS).session.is_none() { return element; }
     let person = Person { id: id.to_owned(), name: name.to_owned() };
-    element.role("button").label(format!("View {name}'s profile"))
+    element.role("button").help(format!("View {name}'s profile"))
         .on_press(move |s: &mut App, tx: &mut Tx| open(s, tx, person.clone()))
 }
 
@@ -95,7 +97,6 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 Ok(card) => state.card = card,
                 Err(error) => state.error = Some(error),
             }
-            slot.reaction_version = slot.reaction_version.wrapping_add(1);
             true
         }
     }

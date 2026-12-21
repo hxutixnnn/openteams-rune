@@ -41,6 +41,7 @@ pub fn sign_out(s: &mut App) {
     super::gif::reset(s);
     super::saved::reset(s);
     super::own_status::reset(s);
+    super::profile_card::reset(s);
     super::formatting::reset(s);
     teams_core::signin::silent_stop();
     let _ = teams_core::keychain::delete_session();

@@ -13,7 +13,15 @@ from teams_search_e2e import all_text, keys_of
 
 OUT = pathlib.Path(os.environ.get("PROFILE_CARD_PROOF_OUT", "target/profile-card-proof"))
 URL = "https://substrate.office.com/searchservice/api/v2/query"
-CASES = ("message", "inspector", "partial", "missing", "error", "close")
+PRESENCE_URL = "https://teams.cloud.microsoft/api/ups/emea/v1.0/presence/getpresence/"
+ALLOWED_RECORDS = {
+    ("chat_settings", None, None),
+    ("reaction_window", None, None),
+    ("media_discovery", "POST", "https://teams.microsoft.com/api/authsvc/v1.0/authz"),
+    ("own_status", "POST", PRESENCE_URL),
+    ("server_search", "POST", URL),
+}
+CASES = ("message", "inspector", "normalized", "partial", "missing", "error", "invalid", "close-open", "close")
 
 
 def correct():
@@ -55,13 +63,20 @@ def prepare(syn, cache, case):
         sources = [wrong()]
     elif case == "partial":
         sources = [dict(correct(), JobTitle={"text": "Wrong shape"}, Phones=["+48 100 200 300"])]
+    elif case == "normalized":
+        sources = [dict(correct(), MRI=f"  {ADA.removeprefix('8:orgid:').upper()}  ")]
     else:
         sources = [correct()]
     (syn / "search-People-0.json").write_text(json.dumps(response(sources)))
 
 
 def actions(case):
-    key = "teams-person-avatar-Ada Example" if case == "inspector" else "teams-avatar"
+    if case == "inspector":
+        key = "teams-person-avatar-Ada Example"
+    elif case == "invalid":
+        key = "teams-person-avatar-Synthetic User"
+    else:
+        key = "teams-avatar"
     events = [{"t": 1.0, "type": "click", "key": key, "wait_s": 10}]
     if case == "close":
         events.append({"t": 2.2, "type": "click", "key": "teams-profile-card-close", "wait_s": 10})
@@ -69,9 +84,14 @@ def actions(case):
     return events
 
 
-def check_request(records):
+def check_request(records, expected):
+    for record in records:
+        signature = (record.get("type"), record.get("method"), record.get("url"))
+        assert signature in ALLOWED_RECORDS, record
     calls = [record for record in records if record.get("type") == "server_search"]
-    assert len(calls) == 1, calls
+    assert len(calls) == expected, calls
+    if not calls:
+        return
     call = calls[0]
     assert call["method"] == "POST" and call["url"] == URL, call
     entity, = call["body"]["entityRequests"]
@@ -90,17 +110,26 @@ def run(case):
         outbound.write_text("")
         tree = harness.run_case(case, actions(case), syn, cache, outbound)
         records = [json.loads(line) for line in outbound.read_text().splitlines() if line.strip()]
-        check_request(records)
+        check_request(records, 0 if case == "invalid" else 1)
         keys, text = keys_of(tree), all_text(tree)
         by_key = {element.get("key"): element.get("text") for element in tree["elements"] if element.get("key")}
+        if case == "invalid":
+            assert "teams-profile-card" not in keys, keys
+            assert "teams-status-dialog" not in keys, keys
+            print(f"PASS {case}: invalid avatar is inert and read-only", flush=True)
+            return
         if case == "close":
             assert "teams-profile-card" not in keys, keys
             assert "teams-status-dialog" not in keys, keys
-        else:
-            assert "teams-profile-card" in keys, keys
-            assert by_key.get("teams-profile-card-name") == "Ada Example", by_key
-            assert by_key.get("teams-profile-card-presence") == "Do not disturb", by_key
-            assert "teams-status-dialog" not in keys, keys
+            print(f"PASS {case}: read-only profile card", flush=True)
+            return
+        assert "teams-profile-card" in keys, keys
+        assert by_key.get("teams-profile-card-name") == "Ada Example", by_key
+        assert by_key.get("teams-profile-card-presence") == "Do not disturb", by_key
+        assert "teams-status-dialog" not in keys, keys
+        card_buttons = [element.get("key") for element in tree["elements"]
+                        if str(element.get("key", "")).startswith("teams-profile-card-") and element.get("role") == "button"]
+        assert card_buttons == ["teams-profile-card-close"], card_buttons
         if case == "message":
             expected = {
                 "teams-profile-card-title": "Design Lead",
@@ -115,7 +144,10 @@ def run(case):
             for key, value in expected.items():
                 assert by_key.get(key) == value, (key, by_key.get(key), value)
             assert "Wrong Person" not in text and "wrong@example.test" not in text, text
-        elif case == "inspector":
+            avatar = next(element for element in tree["elements"] if element.get("key") == "teams-avatar")
+            assert avatar.get("label") == "Profile photo", avatar
+            assert avatar.get("help") == "View Ada Example's profile", avatar
+        elif case in ("inspector", "normalized", "close-open"):
             assert by_key.get("teams-profile-card-title") == "Design Lead", by_key
         elif case == "partial":
             assert by_key.get("teams-profile-card-email") == "ada@example.test", by_key
@@ -134,4 +166,4 @@ if __name__ == "__main__":
     harness.OUT = OUT
     for case in CASES:
         run(case)
-    print("ALL PROFILE CARD E2E CHECKS PASSED (6/6)")
+    print("ALL PROFILE CARD E2E CHECKS PASSED (9/9)")
