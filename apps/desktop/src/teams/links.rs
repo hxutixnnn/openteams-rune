@@ -101,9 +101,8 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         }
         Stage::Message { hit, rx, due } => match rx.try_recv() {
             Ok(Ok(message)) => {
-                match super::search::reveal(s, tx, &hit, message) {
-                    Ok(()) => open(s, &hit.chat, tx),
-                    Err(error) => crate::status_toast::fail(s, &error, ""),
+                if let Err(error) = super::search::reveal(s, tx, &hit, message) {
+                    crate::status_toast::fail(s, &error, "");
                 }
                 tx.instant();
                 true

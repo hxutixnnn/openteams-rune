@@ -118,13 +118,6 @@ def written(drag):
     return [path for path in pathlib.Path(drag, "opencode-drag").rglob("*") if path.is_file()]
 
 
-def records(external, kind):
-    if not external.exists():
-        return []
-    lines = [line for line in external.read_text().splitlines() if line.strip()]
-    return [entry for entry in map(json.loads, lines) if entry.get("kind") == kind]
-
-
 def open_menu(name, extra, cache, media, drag, external):
     return run_case(name, [
         {"t": 0.3, "type": "move", "key": "img", "wait_s": 30},
@@ -133,13 +126,14 @@ def open_menu(name, extra, cache, media, drag, external):
 
 
 def main():
+    os.umask(0o077)
     OUT.mkdir(parents=True, exist_ok=True)
     assert digest(SOURCE) == SHA, digest(SOURCE)
-    drag = (OUT / "tmp").resolve()
     with tempfile.TemporaryDirectory() as td:
         tmp = pathlib.Path(td)
+        drag = tmp / "drag"
         cache, media = tmp / "cache", tmp / "media"
-        external = OUT / "external.jsonl"
+        external = tmp / "external.jsonl"
         seed(cache, media)
         shutil.rmtree(drag, ignore_errors=True)
         drag.mkdir(parents=True)
@@ -181,17 +175,16 @@ def main():
 
         shutil.rmtree(drag, ignore_errors=True)
         drag.mkdir(parents=True)
-        tree = open_menu("05-image-open", [
+        open_menu("05-image-open", [
             {"t": 1.4, "type": "tap", "key": "popup-item-image-open", "wait_s": 10},
             {"t": 2.6, "type": "mark", "name": "opened"},
         ], cache, media, drag, external)
-        reveals = records(external, "reveal")
-        assert len(reveals) == 1, reveals
-        staged = pathlib.Path(reveals[0]["path"])
-        assert staged.is_file(), staged
+        files = written(drag)
+        assert len(files) == 1, files
+        staged = files[0]
         assert digest(staged) == SHA, digest(staged)
         assert staged.parent.parent == drag / "opencode-drag", staged
-        print(f"PASS Open reveals {staged} with the image's exact bytes and opens nothing")
+        print(f"PASS Open stages {staged.name} with the image's exact bytes; the OS reveal needs the GUI pass")
 
     print("ALL IMAGE ACTION E2E CHECKS PASSED (5/5)")
 

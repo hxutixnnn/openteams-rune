@@ -87,16 +87,17 @@ def seed(syn, cache):
     startup_msgs = [message(START, "1765500000001", "<p>Startup note</p>", "2026-12-13T09:00:00Z")]
     catalog_msgs = [message(CATALOG, "1765500000002", "<p>Catalog note</p>", "2026-12-13T09:01:00Z")]
     known_msgs = [message(KNOWN, "1765500000003", "<p>Offline note</p>", "2026-12-13T09:02:00Z")]
-    (syn / "chats.json").write_text(json.dumps([startup, catalog]))
+    (syn / "chats.json").write_text(json.dumps([startup, catalog, known]))
     (syn / "folders.json").write_text(json.dumps([]))
     (syn / "messages" / f"{START}.json").write_text(json.dumps(startup_msgs))
     (syn / "messages" / f"{CATALOG}.json").write_text(json.dumps(catalog_msgs))
+    (syn / "messages" / f"{KNOWN}.json").write_text(json.dumps(known_msgs))
     (syn / "search-target.json").write_text(json.dumps({"message": {
         "id": MID,
         "content": "<p>Linked message body</p>",
         "imDisplayName": "Sam Sample",
         "from": SAM,
-        "originalArrivalTime": "2026-12-13T09:05:00Z",
+        "originalArrivalTime": "2026-12-13T08:05:00Z",
         "messageType": "RichText/Html",
         "properties": {},
     }}))
@@ -246,10 +247,10 @@ def main():
         assert "Offline note" in all_text(tree)
         assert loads(wire) == [], loads(wire)
         assert "ignored a link it doesn't open" not in err, err[-400:]
-        print(f"PASS {link} opens the known session without a Teams request")
+        print(f"PASS {link} opens the known session and shows its history")
 
         link = chat_link(CATALOG)
-        tree, err = run_case("03-chat-catalog-refresh", [
+        tree, err = run_case("03-chat-catalog", [
             {"t": 0.3, "open_url": link},
             {"t": 2.5, "type": "mark", "name": "opened"},
         ], syn, cache, wire)
@@ -258,7 +259,7 @@ def main():
         assert "Catalog note" in all_text(tree), all_text(tree)[:400]
         assert loads(wire) == [], loads(wire)
         assert "ignored a link it doesn't open" not in err, err[-400:]
-        print(f"PASS {link} refreshes the catalog and opens the chat it names")
+        print(f"PASS {link} opens the catalog chat and shows its history")
 
         target = message_link(CATALOG, MID)
         tree, _ = run_case("04-message-https", [
