@@ -64,7 +64,7 @@ class Steps:
         self.tap("submit", 0.84)
 
 
-def run(name, steps, original=None):
+def run(name, steps, original=None, sender_name=None):
     with tempfile.TemporaryDirectory() as tmp:
         syn, cache = pathlib.Path(tmp) / "server", pathlib.Path(tmp) / "cache"
         cache.mkdir()
@@ -72,7 +72,7 @@ def run(name, steps, original=None):
         if original:
             server = syn / "messages" / f"{A}.json"
             message, = json.loads(server.read_text())
-            message.update(sender_id="8:orgid:synthetic-account", sender_name="Synthetic User", html=original)
+            message.update(sender_id="8:orgid:synthetic-account", sender_name=sender_name or "Synthetic User", html=original)
             server.write_text(json.dumps([message]))
             local = cache / f"chat-{digest(A)}.json"
             local.write_text(json.dumps({**json.loads(local.read_text()), "payload": [message]}))
@@ -235,23 +235,35 @@ def fallback_code_languages():
     code = "let n = 4;"
     original = (
         "<p>Fallback</p><img>"
-        f'<pre class="language-rust skipProofing" spellcheck="false"><code>{code}</code></pre>'
+        '<pre class="language-python"></pre>'
+        f'<PRE class="language-rust skipProofing" spellcheck="false"><code>{code}</code></PRE>'
         f"<pre><code>{code}</code></pre>"
         f'<pre class="language-not-a-language"><code>{code}</code></pre>'
+        f'<pre class="language-"><code>{code}</code></pre>'
     )
-    writes, tree = run("fallback-code-languages", Steps(), original)
+    mid = "msg_teams" + digest(A + "\nm1")[:24]
+    steps = Steps()
+    steps.tap("teams-menu-" + mid)
+    steps.tap("popup-item-forward")
+    writes, tree = run("fallback-code-languages", steps, original, sender_name="Sam Sample")
     assert not writes, writes
     elements = tree["elements"]
     frames = [e for e in elements if e.get("role") == "code"]
-    assert len(frames) == 3, [e.get("path") for e in frames]
+    assert len(frames) == 4, [e.get("path") for e in frames]
     colors = []
     for frame in frames:
         prefix = frame["path"] + "/"
-        rendered = next(e for e in elements if e.get("path", "").startswith(prefix) and e.get("text") == code)
+        rendered = next((e for e in elements if e.get("path", "").startswith(prefix) and e.get("text") == code), None)
+        assert rendered is not None, frame["path"]
         colors.append(rendered.get("color"))
+    forward = next(e for e in elements if e.get("key") == "teams-forward-original")
+    prefix = forward["path"] + "/"
+    snippet = next(e["text"] for e in elements if e.get("path", "").startswith(prefix) and "Fallback" in (e.get("text") or ""))
+    expected = "Fallback ```rust let n = 4; ``` ``` let n = 4; ``` ``` let n = 4; ``` ``` let n = 4; ```"
+    assert snippet == expected, snippet
     assert colors[0] != colors[1], colors
-    assert colors[2] == colors[1], colors
-    print("PASS markdown fallback preserves a known code language and leaves untagged or unknown fences bare", flush=True)
+    assert all(color == colors[1] for color in colors[1:]), colors
+    print("PASS markdown fallback keeps exact recognized fence text and leaves empty, untagged and unknown fences bare", flush=True)
 
 
 if __name__ == "__main__":

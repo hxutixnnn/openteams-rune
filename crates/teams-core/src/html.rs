@@ -6,7 +6,7 @@
 pub enum Block {
     Para(String),
     Quote(String),
-    Code(String),
+    Code(String, Option<String>),
     Item(String),
     Image(String),
 }
@@ -96,6 +96,26 @@ fn attr(tag: &str, name: &str) -> Option<String> {
     let rest = rest.trim_start_matches(['"', '\'']);
     let end = rest.find(['"', '\'', '>', ' ']).unwrap_or(rest.len());
     Some(decode_entities(&rest[..end]))
+}
+
+fn code_language(tag: &str) -> Option<String> {
+    let lower = tag.to_lowercase();
+    let at = lower.match_indices("class=").find(|(at, _)| {
+        *at == 0 || lower.as_bytes()[at - 1].is_ascii_whitespace()
+    })?.0;
+    let rest = tag.get(at + 6..)?.trim_start();
+    let (quote, value) = match rest.as_bytes().first() {
+        Some(b'"') => (Some('"'), &rest[1..]),
+        Some(b'\'') => (Some('\''), &rest[1..]),
+        _ => (None, rest),
+    };
+    let end = quote.map_or_else(
+        || value.find([' ', '>']).unwrap_or(value.len()),
+        |quote| value.find(quote).unwrap_or(value.len()),
+    );
+    value[..end].split_whitespace().find_map(|class| {
+        class.strip_prefix("language-").filter(|language| !language.is_empty())
+    }).map(str::to_owned)
 }
 
 /// Links in document order, for the Shared inspector tab.
@@ -351,7 +371,8 @@ pub fn blocks(html: &str) -> Vec<Block> {
     let mut link_href: Option<String> = None;
     let mut link_open = false;
     let mut mention_span = false;
-    let flush = |mode: Mode, cur: &mut String, out: &mut Vec<Block>| {
+    let mut pre_language: Option<String> = None;
+    let flush = |mode: Mode, cur: &mut String, out: &mut Vec<Block>, language: &Option<String>| {
         let text = decode_text(cur, mode != Mode::Code).trim().to_string();
         cur.clear();
         if text.is_empty() {
@@ -360,7 +381,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
         out.push(match mode {
             Mode::Para => Block::Para(text),
             Mode::Quote => Block::Quote(text),
-            Mode::Code => Block::Code(text),
+            Mode::Code => Block::Code(text, language.clone()),
             Mode::Item => Block::Item(text),
         });
     };
@@ -386,13 +407,15 @@ pub fn blocks(html: &str) -> Vec<Block> {
         match name {
             "blockquote" => {
                 close_link(&mut cur, &mut link_href, &mut link_open);
-                flush(mode, &mut cur, &mut out);
+                flush(mode, &mut cur, &mut out, &pre_language);
                 mode = if lower.starts_with('/') { Mode::Para } else { Mode::Quote };
             }
             "pre" => {
+                let opening = !lower.starts_with('/');
                 close_link(&mut cur, &mut link_href, &mut link_open);
-                flush(mode, &mut cur, &mut out);
-                mode = if lower.starts_with('/') { Mode::Para } else { Mode::Code };
+                flush(mode, &mut cur, &mut out, &pre_language);
+                mode = if opening { Mode::Code } else { Mode::Para };
+                pre_language = if opening { code_language(&tag) } else { None };
             }
             "code" => {
                 if mode != Mode::Code {
@@ -401,7 +424,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
             }
             "li" => {
                 close_link(&mut cur, &mut link_href, &mut link_open);
-                flush(mode, &mut cur, &mut out);
+                flush(mode, &mut cur, &mut out, &pre_language);
                 if !lower.starts_with('/') {
                     mode = Mode::Item;
                     if let Some(count) = ol_counters.last_mut() {
@@ -412,7 +435,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
             }
             "ol" => {
                 close_link(&mut cur, &mut link_href, &mut link_open);
-                flush(mode, &mut cur, &mut out);
+                flush(mode, &mut cur, &mut out, &pre_language);
                 if lower.starts_with('/') {
                     ol_counters.pop();
                 } else {
@@ -420,7 +443,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
                 }
             }
             "table" if !lower.starts_with('/') && table.is_none() => {
-                flush(mode, &mut cur, &mut out);
+                flush(mode, &mut cur, &mut out, &pre_language);
                 table = Some(Vec::new());
             }
             "table" if lower.starts_with('/') && table.is_some() => {
@@ -460,7 +483,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
             }
             "p" | "div" | "tr" => {
                 close_link(&mut cur, &mut link_href, &mut link_open);
-                flush(mode, &mut cur, &mut out);
+                flush(mode, &mut cur, &mut out, &pre_language);
             }
             "br" => cur.push('\n'),
             "img" => {
@@ -470,7 +493,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
                 } else if let Some(face) = emoji_alt(&tag) {
                     cur.push_str(&face);
                 } else {
-                    flush(mode, &mut cur, &mut out);
+                    flush(mode, &mut cur, &mut out, &pre_language);
                     if let Some(src) = attr(&tag, "src") {
                         out.push(Block::Image(src));
                     }
@@ -525,7 +548,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
             }
             _ if name.len() == 2 && name.starts_with('h') && name.as_bytes().get(1).is_some_and(|b| (b'1'..=b'6').contains(b)) => {
                 close_link(&mut cur, &mut link_href, &mut link_open);
-                flush(mode, &mut cur, &mut out);
+                flush(mode, &mut cur, &mut out, &pre_language);
                 if !lower.starts_with('/') {
                     let level = name.as_bytes()[1] - b'0';
                     cur.push_str(&"#".repeat(level as usize));
@@ -536,6 +559,6 @@ pub fn blocks(html: &str) -> Vec<Block> {
         }
     }
     close_link(&mut cur, &mut link_href, &mut link_open);
-    flush(mode, &mut cur, &mut out);
+    flush(mode, &mut cur, &mut out, &pre_language);
     out
 }

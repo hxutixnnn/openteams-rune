@@ -55,16 +55,16 @@ pub(super) fn restore(s: &mut App) {
     s.composer.focused = focused;
 }
 
-pub(crate) fn code_languages(html: &str) -> Vec<Option<String>> {
+fn languages(html: &str) -> Vec<String> {
     html.split("<pre").skip(1).map(|tag| {
         tag.split('>').next().and_then(|attrs| attrs.split_once("language-"))
             .map(|(_, lang)| lang.split([' ', '"', '\'']).next().unwrap_or(""))
-            .and_then(toolbar::language).map(str::to_owned)
+            .and_then(toolbar::language).unwrap_or("plaintext").to_owned()
     }).collect()
 }
 
-fn languages(html: &str) -> Vec<String> {
-    code_languages(html).into_iter().map(|lang| lang.unwrap_or_else(|| "plaintext".to_owned())).collect()
+pub(crate) fn normalize_code_language(language: &str) -> Option<String> {
+    if language.trim().is_empty() { None } else { toolbar::language(language).map(str::to_owned) }
 }
 
 pub(super) fn start_edit(s: &mut App, tx: &mut Tx, sid: &str, id: &str) {
