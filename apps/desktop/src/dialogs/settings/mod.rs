@@ -268,6 +268,14 @@ impl SettingsHost for App {
         Some(crate::glitch::settings_section(self, p))
     }
 
+    fn teams_shortcuts_section(&self, p: &Pal, query: &str) -> Option<El> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::teams::enabled() {
+            return crate::teams::shortcuts::settings_section(self, p, query);
+        }
+        None
+    }
+
     fn about_info(&self) -> AboutInfo {
         AboutInfo {
             version: crate::updater::display_version(self),

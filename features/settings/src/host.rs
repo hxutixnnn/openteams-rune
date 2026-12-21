@@ -206,6 +206,9 @@ pub trait SettingsHost: opencode_kernel::AppEnv + opencode_kernel::AppFeedback +
     fn developer_section(&self, _p: &Pal) -> Option<El> {
         None
     }
+    fn teams_shortcuts_section(&self, _p: &Pal, _query: &str) -> Option<El> {
+        None
+    }
 
     // ── About & copy feedback ─────────────────────────────────────────────────────────────────
 

@@ -214,6 +214,10 @@ pub(crate) fn shortcut(s: &mut App, ev: &KeyEvent, ch: Option<char>, tx: &mut Tx
     true
 }
 
+pub(crate) fn rows() -> Vec<(&'static str, &'static str)> {
+    COMMANDS.iter().map(|(_, _, _, label, keys)| (*label, *keys)).collect()
+}
+
 pub(crate) fn button(p: &Pal) -> El {
     row().key("teams-format").role("button").label("Expand compose box").help("Expand compose box (⇧⌘X)")
         .radius(6.0).hover(p.hover).center().h(28.0).px(7.0)

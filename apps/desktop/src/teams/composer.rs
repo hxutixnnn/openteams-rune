@@ -260,20 +260,12 @@ pub fn shortcut_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if super::formatting::shortcut(s, ev, ch, tx) {
         return true;
     }
-    let primary = matches!(ev.key, rune::Key::Command(_)) || ev.mods.cmd || ev.mods.ctrl;
-    if primary && !ev.mods.alt && !ev.mods.shift && ch == Some('f') {
-        return open_search_shortcut(s, tx);
-    }
-    if primary && !ev.mods.alt && !ev.mods.shift && ch == Some('r') {
-        return s.focus_composer(tx);
-    }
-    if primary && ev.mods.alt && !ev.mods.shift && ch == Some('r') {
-        return super::content::react_latest(s);
-    }
-    let reply_chord = (primary && ev.mods.shift && !ev.mods.alt && ch == Some('r'))
-        || (ev.mods.alt && !ev.mods.cmd && !ev.mods.ctrl && ch == Some('r'));
-    if reply_chord {
-        return reply_latest_incoming(s, tx);
+    match super::shortcuts::action(ev, ch) {
+        Some(super::shortcuts::Action::Search) => return open_search_shortcut(s, tx),
+        Some(super::shortcuts::Action::FocusCompose) => return s.focus_composer(tx),
+        Some(super::shortcuts::Action::ReactLatest) => return super::content::react_latest(s),
+        Some(super::shortcuts::Action::ReplyLatest) => return reply_latest_incoming(s, tx),
+        None => {}
     }
     if ev.key == rune::Key::Escape && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.shift {
         return cancel_active_state(s, tx);
