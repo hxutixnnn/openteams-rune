@@ -154,9 +154,7 @@ impl HttpTeamsRead {
             importance: importance::latest(v),
             unread_importance: importance::unread_mark(v),
             last_urgent_acknowledged: importance::acknowledged(&v["lastMessage"]["properties"], &self.session.account_id),
-            presence: String::new(),
-            typing: None,
-            read_horizon: String::new(),
+            ..Default::default()
         })
     }
 

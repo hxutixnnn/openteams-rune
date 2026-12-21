@@ -59,10 +59,18 @@ def prepare(root, folders):
     return syn, cache
 
 
-def run(name, folders, actions, op=None, response=None, status=200):
+def run(name, folders, actions, op=None, response=None, status=200, archived=()):
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td)
         syn, cache = prepare(root, folders)
+        if archived:
+            chats = json.loads((syn / "chats.json").read_text())
+            for chat in chats:
+                chat["archived"] = chat["id"] in archived
+            (syn / "chats.json").write_text(json.dumps(chats))
+            envelope = json.loads((cache / "chats.json").read_text())
+            envelope["payload"] = chats
+            (cache / "chats.json").write_text(json.dumps(envelope))
         if op:
             result(syn, "before-" + op, raw(folders))
             result(syn, op, response, status)
@@ -219,13 +227,10 @@ def main():
     print("PASS delete uses the folder item DELETE and removes the confirmed section", flush=True)
 
     tree, _, _ = run(
-        "07-archive-keeps-sections",
+        "07-archived-keeps-sections",
         folders,
-        [
-            click(0.5, "ib-" + sid(BETA), secondary=True),
-            click(0.9, "popup-item-archive"),
-            {"t": 2.5, "type": "mark", "name": "archived"},
-        ],
+        [{"t": 0.8, "type": "mark", "name": "archived"}],
+        archived={BETA},
     )
     available = keys(tree)
     assert "inbox-archived-header" in available, sorted(key for key in available if "archiv" in key)

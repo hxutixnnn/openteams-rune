@@ -60,7 +60,7 @@ pub(crate) fn fixture_json(
             "model": {"id": "teams-chat", "providerID": "teams", "variant": ""},
             "cost": 0,
             "tokens": {"input": 0, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
-            "time": {"created": created, "updated": updated, "idle": updated, "viewed": if chat.unread { created } else { updated }},
+            "time": {"created": created, "updated": updated, "idle": updated, "viewed": if chat.unread { created } else { updated }, "archived": chat.archived.then_some(now)},
             "title": chat.title,
             "location": {"directory": format!("/teams/{}", slug(&pname))}
         }));

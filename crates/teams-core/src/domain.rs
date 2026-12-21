@@ -68,6 +68,8 @@ pub struct Chat {
     pub typing: Option<String>,
     #[serde(default)]
     pub read_horizon: String,
+    #[serde(default)]
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
