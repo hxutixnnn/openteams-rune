@@ -185,10 +185,13 @@ fn confirm(s: &mut App, tx: &mut Tx) {
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     if slot.session.is_none() { return false; }
+    let mut changed = false;
     if !slot.reminders.loaded {
         let items = slot.cache.as_ref().and_then(|cache| cache.load_json::<Vec<Reminder>>(STORE)).unwrap_or_default();
         slot.reminders.items = items.into_iter().map(|item| (key(&item), item)).collect();
         slot.reminders.loaded = true;
+        changed = true;
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
     }
     if slot.reminders.write.is_some() {
         tx.wake_after(Duration::from_millis(40));
@@ -234,7 +237,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             tx.wake_after(Duration::from_millis((item.due - time) as u64));
         }
     }
-    if due.is_empty() { return false; }
+    if due.is_empty() { return changed; }
     save(slot);
     slot.reaction_version = slot.reaction_version.wrapping_add(1);
     for item in due {

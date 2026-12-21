@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{esc, new_chat::synthetic_response, status::parse_input, time::local_day, write_synthetic_outbound};
 use crate::domain::Session;

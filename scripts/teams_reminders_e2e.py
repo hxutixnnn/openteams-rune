@@ -115,8 +115,14 @@ def main():
     assert "future time" in base.all_text(tree)
     print("PASS a past custom time stays in the dialog without a write", flush=True)
 
-    tree, records, stored = run("edit", "later_today", existing=True)
+    tree, records, _ = run("edit-menu", existing=True)
+    assert not records, records
     assert "Edit reminder" in base.all_text(tree)
+    assert "Remove reminder" in base.all_text(tree)
+    print("PASS an existing reminder offers Edit reminder and Remove reminder", flush=True)
+
+    tree, records, stored = run("edit", "later_today", existing=True)
+    assert "A reminder has been set." in base.all_text(tree)
     check_write(one(records, "reminder_write"), base.ID, {"r": LATER, "mid": int(base.ID)})
     assert stored[0]["due"] == LATER, stored
     print("PASS an existing reminder can be edited", flush=True)
