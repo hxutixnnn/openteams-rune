@@ -207,6 +207,16 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     true
 }
 
+pub(super) fn presence<'a>(s: &'a App, person_id: &str) -> Option<&'a Presence> {
+    let slot = s.kernel.slots.get(&TEAMS);
+    let oid = oid_of(person_id)?;
+    if slot.session.as_ref().is_some_and(|session| session.account_id.eq_ignore_ascii_case(&oid)) {
+        Some(&slot.status.me)
+    } else {
+        slot.status.people.get(&format!("8:orgid:{oid}"))
+    }
+}
+
 pub(super) fn peer<'a>(s: &'a App, sid: &str) -> Option<&'a Presence> {
     let slot = s.kernel.slots.get(&TEAMS);
     if slot.status.people.is_empty() || !slot.chat_by_session.get(sid)?.ends_with("@unq.gbl.spaces") { return None; }

@@ -38,6 +38,7 @@ mod search;
 mod saved;
 mod translate;
 mod own_status;
+mod profile_card;
 pub(crate) mod uploads;
 mod inspector;
 mod auth;
@@ -58,6 +59,7 @@ pub use composer::*;
 pub use new_chat::*;
 pub use saved::{SAVED_OVERLAY_ID, close_saved, saved_dialog};
 pub use own_status::{STATUS_OVERLAY_ID, close_status, profile_button, status_dialog, status_banner};
+pub use profile_card::{PROFILE_CARD_OVERLAY_ID, close_profile_card, profile_card_dialog};
 pub use inspector::*;
 pub use auth::*;
 pub(crate) use links::inbound;
@@ -133,6 +135,7 @@ pub struct TeamsSlot {
     pub sidebar_filter: rune::TextEdit,
     new_chat: Option<new_chat::NewChat>,
     status: own_status::State,
+    profile_card: profile_card::State,
     left_chats: std::collections::HashSet<String>,
     uploads: HashMap<String, Vec<uploads::Upload>>,
 }

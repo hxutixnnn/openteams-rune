@@ -8,7 +8,6 @@ use crate::App;
 use crate::palette::Pal;
 
 use super::{BODY, BODY_MED, CAPTION, TEAMS};
-use super::images::{avatar, person_photo_key};
 use super::content::{jumbo_row, quick_reactions, reaction_strip};
 use super::lanes::{deliver_outbox, push_transcript};
 use super::sidebar::{is_compact_density, mark_read, unread_count};
@@ -399,7 +398,6 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
         body
     };
     let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
-    let key = meta["senderId"].as_str().and_then(person_photo_key);
     let u_divider = if mine { None } else { unread_divider(s, p, id) };
     let forwarded = meta["forwarded"].as_str().filter(|_| !is_deleted).map(|label| {
         text(label.to_owned()).key(format!("teams-forwarded-{id}")).font(CAPTION).color(p.info).wrap()
@@ -407,7 +405,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let priority = (!is_deleted).then(|| super::importance::message_mark(p, meta, id)).flatten();
     let stacked = meta["stacked"] == true && u_divider.is_none() && divider.is_none() && forwarded.is_none() && priority.is_none();
     let size = if compact { 22.0 } else { 30.0 };
-    let avatar = if stacked { el().w(size) } else { avatar(s, p, key.as_deref(), sender, size).key("teams-avatar") };
+    let avatar = if stacked { el().w(size) } else { super::profile_card::avatar_button(s, p, meta["senderId"].as_str(), sender, size).key("teams-avatar") };
     let header = row().key("teams-sender").center_y().gap(if compact { 5.0 } else { 8.0 }).wrap()
         .children((!stacked).then(|| text(sender.to_owned()).font(BODY_MED).color(p.text).shrink().truncate())).children(stamp)
         .children(copied_tag)

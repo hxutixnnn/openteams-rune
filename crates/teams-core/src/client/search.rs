@@ -51,10 +51,22 @@ pub struct Hit {
     pub preview: String,
 }
 
+#[derive(Clone, Default)]
+pub struct PersonCard {
+    pub person: Person,
+    pub email: String,
+    pub job_title: String,
+    pub department: String,
+    pub company: String,
+    pub office: String,
+    pub phones: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct Results {
     pub messages: Vec<Hit>,
     pub people: Vec<Recipient>,
+    pub cards: Vec<PersonCard>,
     pub files: Vec<(String, String)>,
     pub next: Option<usize>,
     pub warning: Option<String>,
@@ -226,6 +238,15 @@ fn parse(data: &Value, kind: &str, offset: usize, out: &mut Results) -> Result<(
                 "People" => {
                     let (Some(id), Some(name)) = (s(src,"MRI"), s(src,"DisplayName")) else { continue };
                     let email = src["EmailAddresses"][0].as_str().map(str::to_owned).or_else(|| s(src,"UserPrincipalName")).unwrap_or_default();
+                    out.cards.push(PersonCard {
+                        person: Person { id: id.clone(), name: name.clone() },
+                        email: email.clone(),
+                        job_title: s(src,"JobTitle").unwrap_or_default(),
+                        department: s(src,"Department").unwrap_or_default(),
+                        company: s(src,"CompanyName").unwrap_or_default(),
+                        office: s(src,"OfficeLocation").unwrap_or_default(),
+                        phones: src["Phones"].as_array().map(|items| items.iter().filter_map(|item| s(item,"Number")).collect()).unwrap_or_default(),
+                    });
                     out.people.push(Recipient { person: Person { id, name }, email });
                 }
                 _ => {

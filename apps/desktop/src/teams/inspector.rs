@@ -5,10 +5,8 @@ use crate::App;
 use crate::palette::Pal;
 
 use super::{BODY, BODY_MED, CAPTION, TEAMS, add_people, can_manage_group, leave_group, remove_person, rename_group};
-use super::images::{avatar, person_photo_key};
 
 fn person_row(s: &App, p: &Pal, name: &str, person: Option<&str>) -> El {
-    let key = person.and_then(person_photo_key);
     row()
         .key(format!("teams-person-{name}"))
         .w_full()
@@ -16,7 +14,7 @@ fn person_row(s: &App, p: &Pal, name: &str, person: Option<&str>) -> El {
         .px(10.0)
         .gap(10.0)
         .center_y()
-        .child(avatar(s, p, key.as_deref(), name, 28.0))
+        .child(super::profile_card::avatar_button(s, p, person, name, 28.0).key(format!("teams-person-avatar-{name}")))
         .child(text(name.to_string()).font(BODY).color(p.text).grow(1.0).shrink().truncate())
 }
 

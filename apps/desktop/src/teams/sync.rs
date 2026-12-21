@@ -108,6 +108,7 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     super::saved::reset(s);
     super::translate::reset(s);
     super::own_status::reset(s);
+    super::profile_card::reset(s);
     let slot = s.kernel.slots.get_mut(&TEAMS);
     if slot.session.as_ref().is_some_and(|old| old.account_id != sess.account_id || old.tenant_id != sess.tenant_id) {
         slot.left_chats.clear();
@@ -346,6 +347,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let saved_changed = super::saved::poll(s, _tx);
     let translate_changed = super::translate::poll(s, _tx);
     let status_changed = super::own_status::poll(s, _tx);
+    let profile_card_changed = super::profile_card::poll(s, _tx);
     let draft_changed = sync_draft(s);
     let schedule_changed = super::schedule::poll(s, _tx);
     let reminders_changed = super::reminders::poll(s, _tx);
@@ -355,7 +357,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let sections_changed = super::sections::poll(s, _tx);
     let importance_changed = super::importance::poll(s, _tx);
     let changed = poll_chat(s) || live_changed || controls_changed || sections_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
-        || search_changed || saved_changed || status_changed || gif_changed || schedule_changed || reminders_changed || translate_changed || links_changed;
+        || search_changed || saved_changed || status_changed || profile_card_changed || gif_changed || schedule_changed || reminders_changed || translate_changed || links_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }

@@ -508,6 +508,13 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
             .with_dismiss(crate::teams::close_status),
     );
     b.register_overlay(
+        OverlayRegistration::<App>::new(crate::teams::PROFILE_CARD_OVERLAY_ID)
+            .with_render(crate::overlays::layer::DIALOG, |s, cx| {
+                crate::teams::profile_card_dialog(s, &crate::palette::pal(s.dark(cx)), cx)
+            })
+            .with_dismiss(crate::teams::close_profile_card),
+    );
+    b.register_overlay(
         OverlayRegistration::<App>::new(crate::teams::SAVED_OVERLAY_ID)
             .with_render(crate::overlays::layer::DIALOG, |s, cx| {
                 crate::teams::saved_dialog(s, &crate::palette::pal(s.dark(cx)), cx)
