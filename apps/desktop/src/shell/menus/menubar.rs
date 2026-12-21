@@ -271,7 +271,7 @@ fn file() -> Vec<MenuItem<App>> {
     let m = Some("File");
     vec![
         keyed_as(act_item(m, "File/NewSession", t!("desktop.menu.newSession"), Act::NewSession), Bind::TabNew, "mod+n").keys_first(),
-        fixed(act_item(m, "File/NewWindow", t!("desktop.menu.newWindow"), Act::NewWindow), "mod+shift+n"),
+        fixed(act_item(m, "File/NewWindow", t!("desktop.menu.newWindow"), Act::NewWindow), "mod+shift+n").enabled(!crate::teams::enabled()),
         MenuItem::separator().menu("File"),
         keyed(act_item(m, "File/CloseTab", t!("command.tab.close"), Act::CloseTab), Bind::TabClose).keys_first(),
         fixed(act_item(m, "File/CloseWindow", t!("desktop.menu.closeWindow"), Act::CloseWindow), "mod+shift+w"),

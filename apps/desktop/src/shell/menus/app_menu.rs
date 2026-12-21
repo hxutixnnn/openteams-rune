@@ -363,6 +363,7 @@ fn caps(keys: Keys) -> Vec<String> {
 /// Sidebar a sidebar, which top tabs don't have.
 fn enabled(s: &App, act: Act) -> bool {
     match act {
+        Act::NewWindow => !crate::teams::enabled(),
         Act::ToggleTerminal => s.active_session_id().is_some(),
         Act::ToggleSidebar => s.shows_sidebar(),
         // Off where no updater runs, as the app menu's item is (`main.ts:123`).

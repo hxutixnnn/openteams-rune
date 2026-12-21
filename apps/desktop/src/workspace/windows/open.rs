@@ -196,6 +196,9 @@ pub fn launch() {
 /// New Window: another window of this app, on the same server, showing Home (Desktop's
 /// `window.new`, a fresh window id with nothing saved).
 pub fn new_window(s: &App) -> Option<WindowHandle> {
+    if crate::teams::enabled() {
+        return None;
+    }
     open(s, Window::new(store::new_id(), false), None, false)
 }
 
