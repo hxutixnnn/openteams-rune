@@ -104,6 +104,9 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
     let mut menu = Menu::new("Message actions").above().align(Align::End).min_width(160.0);
     menu = menu.item(Item::new("copy", "Copy message").icon(&ic::OUTLINE_COPY));
+    if message_link(meta).is_some() {
+        menu = menu.item(Item::new("link", "Copy link").icon(&ic::LINK));
+    }
     if meta["messageId"].as_str().is_some_and(|mid| !mid.is_empty()) {
         menu = menu.item(Item::new("reply", "Reply").icon(&ic::OUTLINE_UNDO))
             .item(Item::new("pin", if is_message_pinned(s, meta) { "Unpin" } else { "Pin" }));
@@ -154,6 +157,12 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
     })
 }
 
+fn message_link(meta: &serde_json::Value) -> Option<String> {
+    let chat = meta["chatId"].as_str()?;
+    let message = meta["messageId"].as_str().filter(|id| !id.is_empty() && !id.starts_with("outbox"))?;
+    teams_core::client::links::TeamsLink::message_url(chat, message)
+}
+
 fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx: &mut Tx) {
     let Some(sid) = active_session_id(s).map(str::to_owned) else { return };
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
@@ -186,6 +195,15 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
             tx.copy(copy_text);
             let slot = s.kernel.slots.get_mut(&TEAMS);
             slot.copied_message = Some(id_owned);
+            slot.reaction_version = slot.reaction_version.wrapping_add(1);
+            tx.instant();
+        }
+        "link" => {
+            let Some(url) = message_link(meta) else { return };
+            harness_log::record("copy", &[("url", &url)]);
+            tx.copy(url);
+            let slot = s.kernel.slots.get_mut(&TEAMS);
+            slot.copied_message = Some(id.to_owned());
             slot.reaction_version = slot.reaction_version.wrapping_add(1);
             tx.instant();
         }

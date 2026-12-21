@@ -578,7 +578,11 @@ pub fn run_native() {
     storage::start();
     // Only an argument on the app's own scheme is a link (`deep_links`): the value of
     // `--server http://…` isn't one, and a second launch with it still brings the window forward.
-    rune::url_schemes([launch::product().scheme()]);
+    let mut schemes = vec![launch::product().scheme().to_owned()];
+    if teams::enabled() {
+        schemes.extend(["openteams-rune".to_owned(), "msteams".to_owned()]);
+    }
+    rune::url_schemes(schemes);
     // Drive's runs are their own instance, in folders of their own (`launch::drive`).
     let drive = launch::drive::requested();
     #[cfg(not(target_arch = "wasm32"))]

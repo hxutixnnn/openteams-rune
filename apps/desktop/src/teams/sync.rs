@@ -110,6 +110,7 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     if slot.session.as_ref().is_some_and(|old| old.account_id != sess.account_id || old.tenant_id != sess.tenant_id) {
         slot.left_chats.clear();
+        slot.links = Default::default();
         if slot.new_chat.take().is_some() {
             opencode_kernel::AppOverlays::on_overlay_closed(s, super::NEW_CHAT_OVERLAY_ID);
         }
@@ -333,6 +334,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let gif_changed = super::gif::poll(s, _tx);
     let new_chat_changed = super::new_chat::poll_new_chat(s, _tx);
     let search_changed = super::search::poll(s, _tx);
+    let links_changed = super::links::poll(s, _tx);
     let saved_changed = super::saved::poll(s, _tx);
     let translate_changed = super::translate::poll(s, _tx);
     let status_changed = super::own_status::poll(s, _tx);
@@ -343,7 +345,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let controls_changed = super::controls::poll(s, _tx);
     let importance_changed = super::importance::poll(s, _tx);
     let changed = poll_chat(s) || live_changed || controls_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
-        || search_changed || saved_changed || status_changed || gif_changed || schedule_changed || translate_changed;
+        || search_changed || saved_changed || status_changed || gif_changed || schedule_changed || translate_changed || links_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }

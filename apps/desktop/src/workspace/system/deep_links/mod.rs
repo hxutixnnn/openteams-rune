@@ -225,6 +225,9 @@ pub fn open(s: &mut App, url: &str, tx: &mut Tx) {
         run_jump(s, jump, tx);
         return;
     }
+    if crate::teams::inbound(s, url, tx) {
+        return;
+    }
     let product = crate::launch::product();
     let scheme = product.scheme();
     if let Some(session_id) = session_link(url, scheme) {

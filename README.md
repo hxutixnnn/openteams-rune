@@ -63,6 +63,7 @@ For `/Applications/OpenTeams Rune.app`, build the thin release (the default `rel
 ```sh
 cargo build --profile release-thin --jobs 4 -p opencode-desktop
 cp target/release-thin/opencode-desktop "/Applications/OpenTeams Rune.app/Contents/MacOS/openteams-rune"
+python3 scripts/openteams_url_schemes.py "/Applications/OpenTeams Rune.app"
 codesign --force --sign "Apple Development: sudoking1998@gmail.com (662FYG6YK6)" "/Applications/OpenTeams Rune.app"
 codesign --verify --strict "/Applications/OpenTeams Rune.app"
 ```

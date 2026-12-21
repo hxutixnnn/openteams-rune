@@ -37,6 +37,7 @@ mod own_status;
 pub(crate) mod uploads;
 mod inspector;
 mod auth;
+mod links;
 
 pub use util::*;
 pub use images::*;
@@ -54,6 +55,7 @@ pub use saved::{SAVED_OVERLAY_ID, close_saved, saved_dialog};
 pub use own_status::{STATUS_OVERLAY_ID, close_status, profile_button, status_dialog, status_banner};
 pub use inspector::*;
 pub use auth::*;
+pub(crate) use links::inbound;
 
 const BODY: TextStyle = TextStyle::new(13.0, 440.0).lh(16.0);
 
@@ -100,6 +102,7 @@ pub struct TeamsSlot {
     pub mention_dismissed: Option<usize>,
     pub search_query: rune::TextEdit,
     search: search::Search,
+    links: links::Links,
     saved: saved::Saved,
     translate: translate::State,
     pub highlighted_message: Option<String>,
