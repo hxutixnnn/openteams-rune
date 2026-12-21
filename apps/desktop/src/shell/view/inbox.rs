@@ -86,35 +86,25 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         let folders = crate::teams::section_folders(s);
         let sectioned = !folders.is_empty() && rest.iter().all(|line| matches!(line, Line::Card { .. }));
         if sectioned {
-            let mut cards: Vec<(Option<String>, usize, Line)> = rest
+            let cards: Vec<(Option<String>, Line)> = rest
                 .drain(..)
-                .enumerate()
-                .map(|(index, line)| {
+                .map(|line| {
                     let folder = match &line {
                         Line::Card { at, .. } => crate::teams::folder_id_for_session(s, &order.rows[*at].id)
                             .filter(|id| folders.iter().any(|folder| &folder.id == id)),
                         _ => None,
                     };
-                    (folder, index, line)
+                    (folder, line)
                 })
                 .collect();
-            cards.sort_by_key(|(folder, index, _)| {
-                let rank = folder
-                    .as_ref()
-                    .and_then(|id| folders.iter().position(|folder| &folder.id == id))
-                    .unwrap_or(usize::MAX);
-                (rank, *index)
-            });
-            let mut current = None;
-            for (folder, _, line) in cards {
-                if folder != current {
-                    if let Some(id) = &folder {
-                        reordered.push(Line::TeamsSectionHeader(id.clone()));
-                    }
-                    current = folder;
-                }
-                reordered.push(line);
+            for folder in &folders {
+                reordered.push(Line::TeamsSectionHeader(folder.id.clone()));
+                reordered.extend(cards
+                    .iter()
+                    .filter(|(id, _)| id.as_ref() == Some(&folder.id))
+                    .map(|(_, line)| line.clone()));
             }
+            reordered.extend(cards.into_iter().filter(|(id, _)| id.is_none()).map(|(_, line)| line));
         } else {
             reordered.extend(rest);
         }

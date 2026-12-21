@@ -25,7 +25,11 @@ pub(crate) fn section_folders(s: &App) -> Vec<Folder> {
     serde_json::from_value(s.fixture_run.fixture["teams"]["folders"].clone())
         .unwrap_or_default()
         .into_iter()
-        .filter(|folder| folder.folder_type == "UserCreated" || folder.folder_type.is_empty())
+        .filter(|folder| {
+            !folder.id.is_empty()
+                && !folder.name.is_empty()
+                && (folder.folder_type == "UserCreated" || folder.folder_type.is_empty())
+        })
         .collect()
 }
 

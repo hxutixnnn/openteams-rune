@@ -743,7 +743,7 @@ fn request(
     let sent = match (method, body) {
         ("PUT", Some(value)) => authorized(agent.put(url), token, url, body).send_json(value),
         ("POST", Some(value)) => authorized(agent.post(url), token, url, body).send_json(value),
-        ("DELETE", Some(value)) => authorized(agent.delete(url), token, url, body).send_json(value),
+        ("DELETE", Some(value)) => authorized(agent.delete(url).force_send_body(), token, url, body).send_json(value),
         ("DELETE", None) => authorized(agent.delete(url), token, url, body).call(),
         _ => authorized(agent.get(url), token, url, body).call(),
     };
