@@ -18,10 +18,13 @@ def folder(folder_id, name, folder_type, chat_ids):
 
 
 def initial_folders():
+    deleted = folder("folder-deleted", "Deleted Section", "UserCreated", [])
+    deleted["isDeleted"] = True
     return [
         folder("fav", "Favorites", "Favorites", []),
         folder("folder-a", "Project Alpha", "UserCreated", [ALPHA]),
         folder("folder-b", "Empty Beta", "UserCreated", []),
+        deleted,
     ]
 
 
@@ -33,6 +36,7 @@ def raw(folders, version=13):
                 "id": item["id"],
                 "name": item["name"],
                 "folderType": item["folderType"],
+                "isDeleted": item.get("isDeleted", False),
                 "conversationFolderItems": [
                     {"conversationId": chat_id, "itemType": "Conversation"}
                     for chat_id in item["chat_ids"]
@@ -104,6 +108,7 @@ def main():
     available = keys(tree)
     assert "teams-section-header-folder-a" in available, sorted(key for key in available if "section" in key)
     assert "teams-section-header-folder-b" in available, sorted(key for key in available if "section" in key)
+    assert "teams-section-header-folder-deleted" not in available, available
     y = vertical(tree)
     assert y["teams-section-header-folder-a"] < y["ib-" + sid(ALPHA)] < y["teams-section-header-folder-b"] < y["ib-" + sid(BETA)], y
     print("PASS custom headers include empty sections and preserve chat order", flush=True)
@@ -213,7 +218,42 @@ def main():
     assert all(item["id"] != "folder-b" for item in cached), cached
     print("PASS delete uses the folder item DELETE and removes the confirmed section", flush=True)
 
-    print("ALL SECTIONS E2E CHECKS PASSED (6/6)", flush=True)
+    tree, _, _ = run(
+        "07-archive-keeps-sections",
+        folders,
+        [
+            click(0.5, "ib-" + sid(BETA), secondary=True),
+            click(0.9, "popup-item-archive"),
+            {"t": 2.5, "type": "mark", "name": "archived"},
+        ],
+    )
+    available = keys(tree)
+    assert "inbox-archived-header" in available, sorted(key for key in available if "archiv" in key)
+    assert "teams-section-header-folder-a" in available, available
+    assert "teams-section-header-folder-b" in available, available
+    print("PASS Archived rows do not disable custom section headers", flush=True)
+
+    tree, records, cached = run(
+        "08-create-conflict",
+        folders,
+        [
+            click(0.5, "teams-new-section"),
+            click(0.9, "popup-field-input"),
+            {"t": 1.2, "type": "type", "text": "Conflict Section"},
+            click(2.0, "popup-item-save-section"),
+            {"t": 3.2, "type": "mark", "name": "conflict"},
+        ],
+        "create_section",
+        raw(folders),
+        status=412,
+    )
+    call = one(records, "create_section")
+    assert call["body"]["folderName"] == "Conflict Section", call
+    assert "Teams did not confirm the section change." in text(tree), text(tree)
+    assert all(item["name"] != "Conflict Section" for item in cached), cached
+    print("PASS a hierarchy conflict does not cache an unconfirmed section", flush=True)
+
+    print("ALL SECTIONS E2E CHECKS PASSED (8/8)", flush=True)
 
 
 if __name__ == "__main__":

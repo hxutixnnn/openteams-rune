@@ -560,6 +560,14 @@ pub fn update_folder(
             .map(|folder| folder.id.clone());
     }
     cache.save_chats(&chats)?;
+    if let Some(dir) = dir {
+        if let Ok(body) = serde_json::to_vec(&folders) {
+            let _ = std::fs::write(dir.join("folders.json"), body);
+        }
+        if let Ok(body) = serde_json::to_vec(&chats) {
+            let _ = std::fs::write(dir.join("chats.json"), body);
+        }
+    }
     Ok(())
 }
 
@@ -587,6 +595,7 @@ fn folder_list(body: &Value) -> Vec<Folder> {
                 id: folder["id"].as_str()?.to_owned(),
                 name: folder["name"].as_str().unwrap_or_default().to_owned(),
                 folder_type,
+                is_deleted: false,
                 chat_ids,
             })
         })

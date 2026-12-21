@@ -21,12 +21,17 @@ struct Edit {
     name: TextEdit,
 }
 
+pub(super) fn writing(slot: &super::TeamsSlot) -> bool {
+    slot.sections.write.is_some()
+}
+
 pub(crate) fn section_folders(s: &App) -> Vec<Folder> {
     serde_json::from_value::<Vec<Folder>>(s.fixture_run.fixture["teams"]["folders"].clone())
         .unwrap_or_default()
         .into_iter()
         .filter(|folder| {
-            !folder.id.is_empty()
+            !folder.is_deleted
+                && !folder.id.is_empty()
                 && !folder.name.is_empty()
                 && (folder.folder_type == "UserCreated" || folder.folder_type.is_empty())
         })
@@ -35,8 +40,7 @@ pub(crate) fn section_folders(s: &App) -> Vec<Folder> {
 
 pub(crate) fn folder_id_for_session(s: &App, session_id: &str) -> Option<String> {
     let chat = s.kernel.slots.get(&TEAMS).chat_by_session.get(session_id)?.clone();
-    serde_json::from_value::<Vec<Folder>>(s.fixture_run.fixture["teams"]["folders"].clone())
-        .unwrap_or_default()
+    section_folders(s)
         .into_iter()
         .find(|folder| folder.chat_ids.contains(&chat))
         .map(|folder| folder.id)
@@ -205,6 +209,10 @@ fn start(s: &mut App, change: FolderChange, tx: &mut Tx) {
     };
     if slot.sections.write.is_some() {
         crate::status_toast::fail(s, "Wait for the previous section change to finish.", "");
+        return;
+    }
+    if slot.lanes.sidebar.is_running() {
+        crate::status_toast::fail(s, "Wait for the chat list refresh to finish.", "");
         return;
     }
     let dir = synthetic_teams_dir();

@@ -15,6 +15,8 @@ pub struct Folder {
     pub name: String,
     #[serde(default, rename = "folderType")]
     pub folder_type: String,
+    #[serde(default, rename = "isDeleted")]
+    pub is_deleted: bool,
     /// Chat ids in folder order.
     pub chat_ids: Vec<String>,
 }

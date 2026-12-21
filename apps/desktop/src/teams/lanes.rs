@@ -60,7 +60,8 @@ fn synthetic_sidebar(dir: &std::path::Path, cache: &Cache) -> (Vec<Chat>, Vec<Fo
     } else {
         synthetic_array(&dir.join("chats.json"))
     };
-    let folders: Vec<Folder> = synthetic_array(&dir.join("folders.json"));
+    let mut folders: Vec<Folder> = synthetic_array(&dir.join("folders.json"));
+    folders.retain(|folder| !folder.is_deleted);
     for chat in chats.iter_mut() {
         chat.folder_id = folders
             .iter()
@@ -229,7 +230,8 @@ pub(crate) fn fetch_sidebar(session: &Session, cache: &Cache) -> Result<(Vec<Cha
     }
     let client = HttpTeamsRead::new(session.clone());
     let (mut chats, _) = client.chats(None)?;
-    let folders = client.folders()?;
+    let mut folders = client.folders()?;
+    folders.retain(|folder| !folder.is_deleted);
     for chat in chats.iter_mut() {
         chat.folder_id = folders
             .iter()

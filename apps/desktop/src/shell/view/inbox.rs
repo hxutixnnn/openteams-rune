@@ -84,31 +84,29 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
             reordered.extend(pinned_cards);
         }
         let folders = crate::teams::section_folders(s);
-        let sectioned = !folders.is_empty()
-            && rest.iter().all(|line| {
-                matches!(line, Line::Card { .. } | Line::Header(Group::Recent) | Line::More | Line::Empty)
-            });
-        if sectioned {
-            let mut prefix = Vec::new();
-            let mut suffix = Vec::new();
-            let mut cards = Vec::new();
-            let mut seen_card = false;
-            for line in rest.drain(..) {
-                if matches!(&line, Line::Card { .. }) {
-                    seen_card = true;
+        let recent = rest.iter().position(|line| {
+            matches!(line, Line::Card { g, .. } if *g == Group::Recent)
+        });
+        if !folders.is_empty() && let Some(start) = recent {
+            let mut end = start;
+            while end < rest.len()
+                && matches!(&rest[end], Line::Card { g, .. } if *g == Group::Recent)
+            {
+                end += 1;
+            }
+            reordered.extend(rest[..start].iter().cloned());
+            let cards: Vec<(Option<String>, Line)> = rest[start..end]
+                .iter()
+                .cloned()
+                .map(|line| {
                     let folder = match &line {
                         Line::Card { at, .. } => crate::teams::folder_id_for_session(s, &order.rows[*at].id)
                             .filter(|id| folders.iter().any(|folder| &folder.id == id)),
                         _ => None,
                     };
-                    cards.push((folder, line));
-                } else if seen_card {
-                    suffix.push(line);
-                } else {
-                    prefix.push(line);
-                }
-            }
-            reordered.extend(prefix);
+                    (folder, line)
+                })
+                .collect();
             for folder in &folders {
                 reordered.push(Line::TeamsSectionHeader(folder.id.clone()));
                 reordered.extend(cards
@@ -117,7 +115,7 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
                     .map(|(_, line)| line.clone()));
             }
             reordered.extend(cards.into_iter().filter(|(id, _)| id.is_none()).map(|(_, line)| line));
-            reordered.extend(suffix);
+            reordered.extend(rest[end..].iter().cloned());
         } else {
             reordered.extend(rest);
         }

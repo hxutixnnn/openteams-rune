@@ -494,7 +494,7 @@ fn poll_chat(s: &mut App) -> bool {
         };
         let live = slot.session.is_some() && slot.tx.is_some();
         let polling = !slot.realtime.connected;
-        let sidebar_due = live && slot.lanes.sidebar.due(polling);
+        let sidebar_due = live && !super::sections::writing(slot) && slot.lanes.sidebar.due(polling);
         let messages_due = live && route_chat.is_some() && slot.lanes.messages.due(polling) && !slot.lanes.reactions.is_running();
         let reactions_due = live && route_chat.is_some() && slot.lanes.reactions.due(polling) && !slot.lanes.messages.is_running() && !messages_due;
         if sidebar_due {

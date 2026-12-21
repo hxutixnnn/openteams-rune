@@ -265,7 +265,7 @@ impl TeamsRead for HttpTeamsRead {
             out.push(Folder {
                 id,
                 name: s(f, "name").unwrap_or_default(),
-                folder_type: ftype,
+                folder_type: ftype, is_deleted: f.get("isDeleted").and_then(Value::as_bool).unwrap_or(false),
                 chat_ids,
             });
         }
