@@ -49,7 +49,7 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         let filter_query = crate::teams::sidebar_filter_query(s);
         let mut filtered: Vec<Line> = items
             .iter()
-            .copied()
+            .cloned()
             .filter(|line| match line {
                 Line::Card { at, .. } => {
                     let row = &order.rows[*at];
@@ -66,27 +66,59 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         let mut pinned_cards = Vec::new();
         let mut rest = Vec::new();
         for line in filtered.drain(..) {
-            if let Line::Card { at, .. } = line {
-                if crate::teams::is_chat_pinned(s, &order.rows[at].id) {
+            if let Line::Card { at, .. } = &line {
+                if crate::teams::is_chat_pinned(s, &order.rows[*at].id) {
                     pinned_cards.push(line);
                     continue;
                 }
             }
             rest.push(line);
         }
+        pinned_cards.sort_by_key(|line| match line {
+            Line::Card { at, .. } => crate::teams::pin_rank(s, &order.rows[*at].id).unwrap_or(usize::MAX),
+            _ => usize::MAX,
+        });
+        let mut reordered = Vec::new();
         if !pinned_cards.is_empty() {
-            pinned_cards.sort_by_key(|line| match line {
-                Line::Card { at, .. } => crate::teams::pin_rank(s, &order.rows[*at].id).unwrap_or(usize::MAX),
-                _ => usize::MAX,
-            });
-            let mut reordered = Vec::with_capacity(pinned_cards.len() + rest.len() + 1);
             reordered.push(Line::TeamsPinnedHeader);
             reordered.extend(pinned_cards);
-            reordered.extend(rest);
-            items = Rc::from(reordered);
-        } else {
-            items = Rc::from(rest);
         }
+        let folders = crate::teams::section_folders(s);
+        let sectioned = !folders.is_empty() && rest.iter().all(|line| matches!(line, Line::Card { .. }));
+        if sectioned {
+            let mut cards: Vec<(Option<String>, usize, Line)> = rest
+                .drain(..)
+                .enumerate()
+                .map(|(index, line)| {
+                    let folder = match &line {
+                        Line::Card { at, .. } => crate::teams::folder_id_for_session(s, &order.rows[*at].id)
+                            .filter(|id| folders.iter().any(|folder| &folder.id == id)),
+                        _ => None,
+                    };
+                    (folder, index, line)
+                })
+                .collect();
+            cards.sort_by_key(|(folder, index, _)| {
+                let rank = folder
+                    .as_ref()
+                    .and_then(|id| folders.iter().position(|folder| &folder.id == id))
+                    .unwrap_or(usize::MAX);
+                (rank, *index)
+            });
+            let mut current = None;
+            for (folder, _, line) in cards {
+                if folder != current {
+                    if let Some(id) = &folder {
+                        reordered.push(Line::TeamsSectionHeader(id.clone()));
+                    }
+                    current = folder;
+                }
+                reordered.push(line);
+            }
+        } else {
+            reordered.extend(rest);
+        }
+        items = Rc::from(reordered);
     }
     // Only the rows in sight are built (a virtual list), whatever Show more shows: each row is
     // its session, and its card reads the session as it stands. The rows' places stand as the
@@ -117,7 +149,7 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
             move |_: &App, i| keys[i].key(&key_order, &key_drafts, &epoch).into(),
             move |s: &App, i| {
                 let row = el().w_full().pt(space_above(&built, i)).pb(space_below(&built, i)).child(built[i].build(s, &pal, &built_order, &built_drafts, &built_epoch));
-                if matches!(built[i], Line::Card { .. }) { row.transition(super::tab_strip::place_change(*s.appearance_state.reduced_motion)) } else { row }
+                if matches!(&built[i], Line::Card { .. }) { row.transition(super::tab_strip::place_change(*s.appearance_state.reduced_motion)) } else { row }
             },
         )
         .virtual_rows_version(version)
@@ -156,10 +188,11 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
 const CARD_H: f32 = 54.0;
 
 /// One row of the inbox's list.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Line {
     Header(Group),
     TeamsPinnedHeader,
+    TeamsSectionHeader(String),
     /// Drafts' header (`sidebar.inbox.section.drafts`).
     Drafts,
     /// The draft tab `drafts[at]`, `pos` of `size`.
@@ -271,7 +304,7 @@ fn end_key(s: &App, last: bool) -> Option<(String, String)> {
         Line::Card { at, .. } => Some(snap.order.rows[*at].key.clone()),
         Line::Draft { .. } => Some(l.element_key(&snap.order, &snap.drafts)),
         Line::More => Some("inbox-more".to_owned()),
-        Line::Header(_) | Line::TeamsPinnedHeader | Line::Drafts | Line::Empty | Line::Toggle(_) => None,
+        Line::Header(_) | Line::TeamsPinnedHeader | Line::TeamsSectionHeader(_) | Line::Drafts | Line::Empty | Line::Toggle(_) => None,
     }
     .map(|key| (l.key(&snap.order, &snap.drafts, &snap.epoch), key));
     let shelf: Vec<&crate::inbox_order::Shown> = if snap.ui.working_placement == WorkingPlacement::Shelf {
@@ -307,15 +340,15 @@ pub(crate) fn reveal(s: &App, key: &str, tx: &mut Tx) {
 /// The room above row `i`, as the groups' gaps and padding laid it out, less what the row above
 /// holds under itself ([`space_below`]).
 fn space_above(items: &[Line], i: usize) -> f32 {
-    let Some(prev) = i.checked_sub(1).map(|j| items[j]) else { return 0.0 };
-    let gap = match (prev, items[i]) {
+    let Some(prev) = i.checked_sub(1).map(|j| items[j].clone()) else { return 0.0 };
+    let gap = match (prev, items[i].clone()) {
         // Under a group: its 10 of padding and the list's 2. A group shut is its header alone.
-        (Line::Card { .. } | Line::More | Line::Draft { .. } | Line::Toggle(_), Line::Header(_) | Line::TeamsPinnedHeader | Line::Toggle(_)) => 12.0,
+        (Line::Card { .. } | Line::More | Line::Draft { .. } | Line::Toggle(_), Line::Header(_) | Line::TeamsPinnedHeader | Line::TeamsSectionHeader(_) | Line::Toggle(_)) => 12.0,
         // Drafts' group ends with its own 10 before the open session's card too.
         (Line::Draft { .. }, Line::Card { .. }) => 12.0,
         // Recent has no header: its first card stands a group's room under the cards above it.
         (Line::Card { g: above, .. }, Line::Card { g, .. }) if above != g => 12.0,
-        (Line::Header(_) | Line::TeamsPinnedHeader | Line::Drafts | Line::Toggle(_), _) | (_, Line::More) => 8.0,
+        (Line::Header(_) | Line::TeamsPinnedHeader | Line::TeamsSectionHeader(_) | Line::Drafts | Line::Toggle(_), _) | (_, Line::More) => 8.0,
         _ => 2.0,
     };
     gap - space_below(items, i - 1)
@@ -324,7 +357,7 @@ fn space_above(items: &[Line], i: usize) -> f32 {
 /// The room under row `i` that its own row holds: a header keeps 6 of the 8 under it, so the gap
 /// stays put when the row after it leaves, rather than that row's 2 growing to 8 as the next comes up.
 fn space_below(items: &[Line], i: usize) -> f32 {
-    if matches!(items[i], Line::Header(_) | Line::TeamsPinnedHeader | Line::Drafts | Line::Toggle(_)) && i + 1 < items.len() { 6.0 } else { 0.0 }
+    if matches!(&items[i], Line::Header(_) | Line::TeamsPinnedHeader | Line::TeamsSectionHeader(_) | Line::Drafts | Line::Toggle(_)) && i + 1 < items.len() { 6.0 } else { 0.0 }
 }
 
 impl Line {
@@ -341,6 +374,7 @@ impl Line {
         match self {
             Line::Header(g) | Line::Toggle(g) => format!("inbox-{}-header", group_id(*g)),
             Line::TeamsPinnedHeader => "teams-pinned-header".into(),
+            Line::TeamsSectionHeader(id) => format!("teams-section-header-{id}"),
             Line::Drafts => "inbox-drafts-header".into(),
             Line::Draft { at, .. } => format!("ib-{}", drafts[*at]),
             Line::Card { at, .. } => order.rows[*at].key.clone(),
@@ -350,9 +384,10 @@ impl Line {
     }
 
     fn build(&self, s: &App, p: &Pal, order: &Order, drafts: &[String], current_epoch: &str) -> El {
-        match *self {
+        match self.clone() {
             Line::Header(g) => header(p, group_id(g), group_label(g)),
             Line::TeamsPinnedHeader => header(p, "teams-pinned", "Pinned"),
+            Line::TeamsSectionHeader(id) => crate::teams::section_header(s, p, &id),
             Line::Drafts => header(p, "drafts", t!("sidebar.inbox.section.drafts")),
             Line::Draft { at, pos, size } => match s.tab(&drafts[at]) {
                 Some(tab) => draft_card(s, p, tab).position_in_set(pos, size),

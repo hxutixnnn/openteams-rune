@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::cache::Cache;
 use crate::client::HttpTeamsRead;
-use crate::domain::{Reaction, Session};
+use crate::domain::{Folder, Reaction, Session};
 
 pub const SIDEBAR_INTERVAL_SECS: u64 = 120;
 pub const MESSAGES_INTERVAL_SECS: u64 = 30;
@@ -94,6 +94,14 @@ pub enum ChatSetting {
 pub struct ChatSettings {
     pub muted: Option<Vec<String>>,
     pub pinned: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum FolderChange {
+    Create { name: String, chat_id: Option<String>, from_folder_id: Option<String> },
+    Rename { folder_id: String, name: String },
+    Delete { folder_id: String },
+    Move { chat_id: String, from_folder_id: Option<String>, to_folder_id: Option<String> },
 }
 
 pub fn reaction_window(
@@ -400,6 +408,199 @@ fn update_favorites(session: &Session, chat_id: &str, change: &ChatSetting, dir:
     Err("Teams HTTP 412".to_string())
 }
 
+pub fn update_folder(
+    session: &Session,
+    cache: &Cache,
+    change: &FolderChange,
+    dir: Option<&Path>,
+) -> Result<(), String> {
+    let op = match change {
+        FolderChange::Create { .. } => "create_section",
+        FolderChange::Rename { .. } => "rename_section",
+        FolderChange::Delete { .. } => "delete_section",
+        FolderChange::Move { .. } => "move_section",
+    };
+    let subject = match change {
+        FolderChange::Create { chat_id, .. } => chat_id.as_deref().unwrap_or(""),
+        FolderChange::Rename { folder_id, .. } | FolderChange::Delete { folder_id } => folder_id,
+        FolderChange::Move { chat_id, .. } => chat_id,
+    };
+    let (status, state) = control_request(
+        &folders_url(session)?,
+        csa_token(session)?,
+        "GET",
+        None,
+        dir,
+        &format!("before-{op}"),
+        subject,
+    )?;
+    ok(status)?;
+    let version = hierarchy_version(&state).ok_or_else(|| "folder hierarchy version missing".to_string())?;
+    let mut folders = folder_list(&state);
+    let collection = folders_url(session)?;
+    let (url, method, body) = match change {
+        FolderChange::Create { name, chat_id, from_folder_id } => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err("Section name is empty".to_string());
+            }
+            let mut add = json!({"action": "AddFolder"});
+            if let Some(chat_id) = chat_id {
+                add["itemId"] = json!(chat_id);
+            }
+            let mut actions = vec![add];
+            if let (Some(folder_id), Some(chat_id)) = (from_folder_id, chat_id) {
+                actions.push(json!({"action": "RemoveItem", "folderId": folder_id, "itemId": chat_id}));
+            }
+            (
+                collection,
+                "POST",
+                json!({
+                    "folderHierarchyVersion": version,
+                    "supportsAdditionalSystemGeneratedFolders": true,
+                    "supportsSliceItems": true,
+                    "folderName": name,
+                    "isExpanded": true,
+                    "actions": actions,
+                }),
+            )
+        }
+        FolderChange::Rename { folder_id, name } => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err("Section name is empty".to_string());
+            }
+            let Some(folder) = folders.iter_mut().find(|folder| &folder.id == folder_id) else {
+                return Err("Section no longer exists".to_string());
+            };
+            folder.name = name.to_owned();
+            (
+                folder_item_url(session, folder_id)?,
+                "PUT",
+                json!({
+                    "id": folder_id,
+                    "folderName": name,
+                    "folderHierarchyVersion": version,
+                    "supportsAdditionalSystemGeneratedFolders": true,
+                    "supportsSliceItems": true,
+                }),
+            )
+        }
+        FolderChange::Delete { folder_id } => {
+            if !folders.iter().any(|folder| &folder.id == folder_id && folder.folder_type == "UserCreated") {
+                return Err("Section no longer exists".to_string());
+            }
+            folders.retain(|folder| &folder.id != folder_id);
+            (
+                folder_item_url(session, folder_id)?,
+                "DELETE",
+                json!({
+                    "folderHierarchyVersion": version,
+                    "supportsAdditionalSystemGeneratedFolders": true,
+                    "supportsSliceItems": true,
+                }),
+            )
+        }
+        FolderChange::Move { chat_id, from_folder_id, to_folder_id } => {
+            if from_folder_id == to_folder_id {
+                return Ok(());
+            }
+            let mut actions = Vec::new();
+            if let Some(destination) = to_folder_id {
+                let Some(folder) = folders.iter_mut().find(|folder| {
+                    &folder.id == destination && folder.folder_type == "UserCreated"
+                }) else {
+                    return Err("Destination section no longer exists".to_string());
+                };
+                if !folder.chat_ids.contains(chat_id) {
+                    actions.push(json!({
+                        "action": "AddItem",
+                        "folderId": destination,
+                        "itemId": chat_id,
+                        "itemIndex": folder.chat_ids.len(),
+                    }));
+                    folder.chat_ids.push(chat_id.clone());
+                }
+            }
+            if let Some(source) = from_folder_id {
+                let Some(folder) = folders.iter_mut().find(|folder| &folder.id == source) else {
+                    return Err("Source section no longer exists".to_string());
+                };
+                actions.push(json!({"action": "RemoveItem", "folderId": source, "itemId": chat_id}));
+                folder.chat_ids.retain(|id| id != chat_id);
+            }
+            if actions.is_empty() {
+                return Err("Chat is not in a section".to_string());
+            }
+            (
+                collection,
+                "POST",
+                json!({
+                    "folderHierarchyVersion": version,
+                    "supportsAdditionalSystemGeneratedFolders": true,
+                    "supportsSliceItems": true,
+                    "actions": actions,
+                }),
+            )
+        }
+    };
+    let (status, answer) = control_request(&url, csa_token(session)?, method, Some(&body), dir, op, subject)?;
+    ok(status)?;
+    let confirmed = folder_list(&answer);
+    if matches!(change, FolderChange::Create { .. }) && confirmed.is_empty() {
+        return Err("New folder missing from response".to_string());
+    }
+    let folders = if confirmed.is_empty() { folders } else { confirmed };
+    cache.save_folders(&folders)?;
+    let mut chats = cache.load_chats();
+    for chat in &mut chats {
+        chat.folder_id = folders
+            .iter()
+            .find(|folder| folder.chat_ids.contains(&chat.id))
+            .map(|folder| folder.id.clone());
+    }
+    cache.save_chats(&chats)?;
+    Ok(())
+}
+
+fn folder_list(body: &Value) -> Vec<Folder> {
+    body.get("conversationFolders")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|folder| folder["isDeleted"] != true)
+        .filter_map(|folder| {
+            let folder_type = folder["folderType"].as_str().unwrap_or_default().to_owned();
+            if !matches!(folder_type.as_str(), "Favorites" | "UserCreated") {
+                return None;
+            }
+            let chat_ids = folder["conversationFolderItems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|item| {
+                    item["itemType"].as_str().is_none_or(|kind| kind == "Conversation")
+                })
+                .filter_map(|item| item["conversationId"].as_str().map(str::to_owned))
+                .collect();
+            Some(Folder {
+                id: folder["id"].as_str()?.to_owned(),
+                name: folder["name"].as_str().unwrap_or_default().to_owned(),
+                folder_type,
+                chat_ids,
+            })
+        })
+        .collect()
+}
+
+fn folder_item_url(session: &Session, folder_id: &str) -> Result<String, String> {
+    Ok(format!(
+        "{}/api/v1/teams/users/me/conversationFolders/{}?{FOLDER_QUERY}",
+        csa_base(session)?,
+        esc(folder_id)
+    ))
+}
+
 fn favorites_folder(body: &Value) -> Option<&Value> {
     body.get("conversationFolders")?
         .as_array()?
@@ -542,6 +743,8 @@ fn request(
     let sent = match (method, body) {
         ("PUT", Some(value)) => authorized(agent.put(url), token, url, body).send_json(value),
         ("POST", Some(value)) => authorized(agent.post(url), token, url, body).send_json(value),
+        ("DELETE", Some(value)) => authorized(agent.delete(url), token, url, body).send_json(value),
+        ("DELETE", None) => authorized(agent.delete(url), token, url, body).call(),
         _ => authorized(agent.get(url), token, url, body).call(),
     };
     let mut response = sent.map_err(|e| match e {

@@ -265,6 +265,13 @@ pub(super) fn merge_chat(s: &mut App, json: &str, target: Option<&str>, catalog:
     let mut emoji_urls: Vec<String> = Vec::new();
     let mut reactions_changed = false;
     let mut sidebar_changed = false;
+    if catalog {
+        let folders = data["teams"]["folders"].take();
+        if !folders.is_null() && s.fixture_run.fixture["teams"]["folders"] != folders {
+            s.fixture_run.fixture["teams"]["folders"] = folders;
+            sidebar_changed = true;
+        }
+    }
     for key in ["messages", "chats"] {
         if let Some(values) = data["teams"][key].take().as_object() {
             let dest = &mut s.fixture_run.fixture["teams"][key];
@@ -343,8 +350,9 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let preview_changed = super::previews::poll(s, _tx);
     let live_changed = super::realtime::poll(s.kernel.slots.get_mut(&TEAMS), _tx);
     let controls_changed = super::controls::poll(s, _tx);
+    let sections_changed = super::sections::poll(s, _tx);
     let importance_changed = super::importance::poll(s, _tx);
-    let changed = poll_chat(s) || live_changed || controls_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
+    let changed = poll_chat(s) || live_changed || controls_changed || sections_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
         || search_changed || saved_changed || status_changed || gif_changed || schedule_changed || translate_changed || links_changed;
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));

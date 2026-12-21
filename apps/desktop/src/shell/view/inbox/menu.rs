@@ -56,6 +56,9 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
             if crate::teams::neighbor(s, &id, true).is_some() { menu = menu.item(Item::new("move-up", "Move up")); }
             if crate::teams::neighbor(s, &id, false).is_some() { menu = menu.item(Item::new("move-down", "Move down")); }
         }
+        if let Some(sections) = crate::teams::section_menu(s, &id) {
+            menu = menu.submenu("move-section", "Move to section", sections);
+        }
         menu = menu.item(Item::new("mute-chat", if crate::teams::is_chat_muted(s, &id) { "Unmute" } else { "Mute" }));
     }
     if group { menu = menu.item(Item::new("leave-chat", "Leave chat")); }
@@ -73,6 +76,10 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
             Some("mute-chat") if teams => crate::teams::toggle_chat_mute(s, &id),
             Some("move-up") if teams => crate::teams::move_chat(s, &id, true),
             Some("move-down") if teams => crate::teams::move_chat(s, &id, false),
+            Some(action) if teams && action.starts_with("section:") => {
+                let destination = action.strip_prefix("section:").filter(|id| !id.is_empty()).map(str::to_owned);
+                crate::teams::move_chat_to_section(s, &id, destination, tx);
+            }
             // Pins are shared with the other sidebar layouts (`usePins`).
             Some("pin") => pins::update(s, |doc| if pinned { doc.unpin(&pin) } else { doc.pin(pin) }),
             Some("rename") if group => crate::teams::rename_group(s, &id, tx),

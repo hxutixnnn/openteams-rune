@@ -22,6 +22,7 @@ mod lanes;
 mod sync;
 mod realtime;
 mod controls;
+mod sections;
 mod importance;
 pub(crate) mod gif;
 pub(crate) mod schedule;
@@ -50,6 +51,7 @@ pub use lanes::*;
 pub use sync::*;
 pub use sidebar::*;
 pub use controls::{is_chat_muted, is_chat_pinned, move_chat, neighbor, pin_rank, toggle_chat_mute, toggle_chat_pin};
+pub use sections::*;
 pub use importance::{delivery_options, sidebar_importance};
 pub use composer::*;
 pub use new_chat::*;
@@ -113,6 +115,7 @@ pub struct TeamsSlot {
     pub unread_version: u64,
     pub inspector_visible: Option<bool>,
     controls: controls::State,
+    sections: sections::State,
     importance: importance::State,
     gif: gif::State,
     schedule: schedule::State,

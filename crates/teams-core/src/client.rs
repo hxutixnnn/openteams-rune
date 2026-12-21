@@ -265,6 +265,7 @@ impl TeamsRead for HttpTeamsRead {
             out.push(Folder {
                 id,
                 name: s(f, "name").unwrap_or_default(),
+                folder_type: ftype,
                 chat_ids,
             });
         }

@@ -13,6 +13,8 @@ pub struct Person {
 pub struct Folder {
     pub id: String,
     pub name: String,
+    #[serde(default, rename = "folderType")]
+    pub folder_type: String,
     /// Chat ids in folder order.
     pub chat_ids: Vec<String>,
 }

@@ -391,7 +391,7 @@ pub(crate) fn fixture_json(
         "vcs": {},
         "diffs": {},
         "file_contents": {},
-        "teams": {"chats": teams_ext, "messages": headers, "mapping": chat_by_session}
+        "teams": {"chats": teams_ext, "messages": headers, "mapping": chat_by_session, "folders": folders}
     });
     (root.to_string(), chat_by_session)
 }
