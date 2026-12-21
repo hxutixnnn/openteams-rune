@@ -89,6 +89,7 @@ pub(crate) fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>
     use teams_core::html::Block;
     let mut md = String::new();
     let mut has_quote = false;
+    let mut languages = super::formatting::code_languages(&message.html).into_iter();
     for block in teams_core::html::blocks(&message.html) {
         match block {
             Block::Para(t) => push_block(&mut md, &emoji_prose(&t), false),
@@ -102,7 +103,10 @@ pub(crate) fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>
                 let text: Vec<String> = t.lines().map(|line| format!("> {line}")).collect();
                 push_block(&mut md, &emoji_prose(&text.join("\n")), false);
             }
-            Block::Code(t) => push_block(&mut md, &format!("```\n{}\n```", t.trim_end_matches('\n')), false),
+            Block::Code(t) => {
+                let fence = languages.next().flatten().map_or_else(|| "```".to_owned(), |lang| format!("```{lang}"));
+                push_block(&mut md, &format!("{fence}\n{}\n```", t.trim_end_matches('\n')), false);
+            }
             Block::Image(url) if message.html.contains("schema.skype.com/Giphy") && teams_core::client::gif::media(&url) => {
                 gifs.push(url);
             }

@@ -231,6 +231,29 @@ def invalid_link():
     print("PASS non-web link rejected", flush=True)
 
 
+def fallback_code_languages():
+    code = "let n = 4;"
+    original = (
+        "<p>Fallback</p><img>"
+        f'<pre class="language-rust skipProofing" spellcheck="false"><code>{code}</code></pre>'
+        f"<pre><code>{code}</code></pre>"
+        f'<pre class="language-not-a-language"><code>{code}</code></pre>'
+    )
+    writes, tree = run("fallback-code-languages", Steps(), original)
+    assert not writes, writes
+    elements = tree["elements"]
+    frames = [e for e in elements if e.get("role") == "code"]
+    assert len(frames) == 3, [e.get("path") for e in frames]
+    colors = []
+    for frame in frames:
+        prefix = frame["path"] + "/"
+        rendered = next(e for e in elements if e.get("path", "").startswith(prefix) and e.get("text") == code)
+        colors.append(rendered.get("color"))
+    assert colors[0] != colors[1], colors
+    assert colors[2] == colors[1], colors
+    print("PASS markdown fallback preserves a known code language and leaves untagged or unknown fences bare", flush=True)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     harness.OUT = OUT
@@ -243,3 +266,4 @@ if __name__ == "__main__":
     editing()
     edit_switch()
     invalid_link()
+    fallback_code_languages()
