@@ -60,7 +60,7 @@ def run(name, choice=None, reply=False, status=200, existing=False, custom=None,
             steps.key("a")
             steps.type(custom)
             steps.tap("reminder-confirm", 0.85)
-        steps.t += 1.35
+        steps.t += 4.0 if advance else 1.35
         steps.add("mark", name=name)
         outbound = root / "outbound.jsonl"
         os.environ["TZ"] = tz
@@ -68,7 +68,7 @@ def run(name, choice=None, reply=False, status=200, existing=False, custom=None,
         if advance:
             def advance_clock():
                 (syn / "reminder-clock.json").write_text(str(start + 3000))
-            timer = threading.Timer(2.0, advance_clock)
+            timer = threading.Timer(4.0, advance_clock)
             timer.start()
         tree = base.harness.run_case(name, steps.actions, syn, cache, outbound)
         if timer is not None:
