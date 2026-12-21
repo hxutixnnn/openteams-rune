@@ -156,6 +156,7 @@ fn identifier(tag: &Tag) -> Option<String> {
     attribute(tag, "itemid")
         .or_else(|| attribute(tag, "id"))
         .map(str::to_owned)
+        .or_else(|| attribute(tag, "src").map(|src| crate::emoji::url_key(src).unwrap_or_else(|| crate::emoji::custom_name(src))))
 }
 
 fn attribute<'a>(tag: &'a Tag, name: &str) -> Option<&'a str> {
