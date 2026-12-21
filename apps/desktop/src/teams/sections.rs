@@ -22,7 +22,7 @@ struct Edit {
 }
 
 pub(crate) fn section_folders(s: &App) -> Vec<Folder> {
-    serde_json::from_value(s.fixture_run.fixture["teams"]["folders"].clone())
+    serde_json::from_value::<Vec<Folder>>(s.fixture_run.fixture["teams"]["folders"].clone())
         .unwrap_or_default()
         .into_iter()
         .filter(|folder| {

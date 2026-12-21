@@ -41,7 +41,7 @@ pub(crate) const ROWS: &[(&str, &str)] = &[
     ("Cancel reply or edit", "Escape"),
 ];
 
-pub(crate) fn settings_section(s: &App, p: &Pal, query: &str) -> Option<El> {
+pub(crate) fn settings_section(_s: &App, p: &Pal, query: &str) -> Option<El> {
     if !enabled() {
         return None;
     }
