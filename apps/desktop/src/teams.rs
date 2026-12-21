@@ -51,7 +51,7 @@ pub use lanes::*;
 pub use sync::*;
 pub use sidebar::*;
 pub use controls::{is_chat_muted, is_chat_pinned, move_chat, neighbor, pin_rank, toggle_chat_mute, toggle_chat_pin};
-pub use sections::{folder_id_for_session, move_chat_to_section, new_section_button, section_folders, section_header, section_menu};
+pub(crate) use sections::{folder_id_for_session, move_chat_to_section, new_section_button, section_folders, section_header, section_menu};
 pub use importance::{delivery_options, sidebar_importance};
 pub use composer::*;
 pub use new_chat::*;
