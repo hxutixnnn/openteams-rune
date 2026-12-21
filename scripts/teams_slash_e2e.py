@@ -42,23 +42,27 @@ def command_actions(command, pointer=False, dispatch=True):
     return actions
 
 
-def draft_case(name, command, pointer=False, submit=False, dispatch=True):
+def draft_actions(name, actions):
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td)
         syn, cache = root / "syn", root / "cache"
         cache.mkdir()
         drafts.seed(syn, cache)
         outbound = root / "outbound.jsonl"
-        actions = command_actions(command, pointer, dispatch)
-        if submit:
-            actions = [
-                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
-                {"t": 0.9, "type": "type", "text": command},
-                {"t": 1.8, "type": "tap", "key": "submit", "wait_s": 10},
-                {"t": 3.0, "type": "mark", "name": "command-complete"},
-            ]
         tree = drafts.run_case(name, actions, syn, cache, outbound)
         return tree, events(outbound)
+
+
+def draft_case(name, command, pointer=False, submit=False, dispatch=True):
+    actions = command_actions(command, pointer, dispatch)
+    if submit:
+        actions = [
+            {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+            {"t": 0.9, "type": "type", "text": command},
+            {"t": 1.8, "type": "tap", "key": "submit", "wait_s": 10},
+            {"t": 3.0, "type": "mark", "name": "command-complete"},
+        ]
+    return draft_actions(name, actions)
 
 
 def presence_case(name, command, expected, pointer=False):
@@ -112,7 +116,17 @@ def main():
 
     presence_case("06-available-keyboard", "/available", "Available")
     presence_case("07-dnd-pointer", "/dnd", "DoNotDisturb", pointer=True)
-    print("ALL SLASH E2E CHECKS PASSED (7/7)", flush=True)
+
+    tree, _ = draft_actions("08-escape-stays-dismissed", [
+        {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+        {"t": 0.9, "type": "type", "text": "/a"},
+        {"t": 1.5, "type": "key", "name": "Escape"},
+        {"t": 1.8, "type": "key", "name": "Left"},
+        {"t": 2.2, "type": "mark", "name": "dismissed"},
+    ])
+    assert "teams-slash-popover" not in keys(tree), sorted(key for key in keys(tree) if "slash" in key)
+    print("PASS Escape keeps the slash popover dismissed across non-text keys", flush=True)
+    print("ALL SLASH E2E CHECKS PASSED (8/8)", flush=True)
 
 
 if __name__ == "__main__":

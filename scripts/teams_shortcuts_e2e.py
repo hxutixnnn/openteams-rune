@@ -85,6 +85,20 @@ def seed(dir_path, cache_path):
     (cache_path / "folders.json").write_text(json.dumps(envelope([])))
 
 
+def seed_slash_edit(dir_path, cache_path):
+    seed(dir_path, cache_path)
+    chat_id = "chat-shortcuts-1"
+    messages_path = dir_path / "messages" / f"{chat_id}.json"
+    messages = json.loads(messages_path.read_text())
+    messages[-1]["html"] = "<p>/away</p>"
+    messages_path.write_text(json.dumps(messages))
+    name = "chat-" + hashlib.sha256(chat_id.encode()).hexdigest() + ".json"
+    cache_file = cache_path / name
+    envelope = json.loads(cache_file.read_text())
+    envelope["payload"] = messages
+    cache_file.write_text(json.dumps(envelope))
+
+
 def run_case(name, actions, syn, cache, outbound=None):
     keyed = [action["t"] for action in actions if action.get("key")]
     lead = max(0.0, 0.9 - min(keyed)) if keyed else 0.0
@@ -232,7 +246,44 @@ def main():
         assert f"teams-pill-{mid}-like" in keys_of(t_react), sorted(key for key in keys_of(t_react) if "reaction" in key or "pill" in key)
         print("PASS Cmd+Alt+R adds a like reaction to the latest message")
 
-    print("ALL SHORTCUTS E2E CHECKS PASSED (6/6)")
+        edit_syn = tmp / "edit-syn"
+        edit_cache = tmp / "edit-cache"
+        edit_cache.mkdir()
+        seed_slash_edit(edit_syn, edit_cache)
+        t_edit_slash = run_case(
+            "07-edit-mode-suppresses-slash",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "key", "name": "Up"},
+                {"t": 1.4, "type": "mark", "name": "editing"},
+            ],
+            edit_syn,
+            edit_cache,
+        )
+        assert "teams-edit-banner" in keys_of(t_edit_slash)
+        assert "teams-slash-popover" not in keys_of(t_edit_slash)
+        prompt = next(element for element in t_edit_slash["elements"] if element.get("key") == "prompt")
+        assert (prompt.get("text") or "") == "/away", prompt
+        print("PASS slash commands stay suppressed while editing a message")
+
+        modal_outbound = tmp / "modal-react-outbound.jsonl"
+        t_modal = run_case(
+            "08-modal-blocks-reaction-shortcut",
+            [
+                {"t": 0.5, "type": "click", "key": "teams-profile", "wait_s": 10},
+                {"t": 1.2, "type": "key", "name": "r", "cmd": True, "alt": True},
+                {"t": 1.8, "type": "mark", "name": "modal"},
+            ],
+            syn,
+            cache,
+            modal_outbound,
+        )
+        assert "teams-status-submit" in keys_of(t_modal), sorted(key for key in keys_of(t_modal) if "status" in key)
+        modal_calls = [json.loads(line) for line in modal_outbound.read_text().splitlines() if line.strip()] if modal_outbound.exists() else []
+        assert not [call for call in modal_calls if call.get("type") == "reaction"], modal_calls
+        print("PASS Cmd+Alt+R does not react behind a modal dialog")
+
+    print("ALL SHORTCUTS E2E CHECKS PASSED (8/8)")
 
 
 if __name__ == "__main__":

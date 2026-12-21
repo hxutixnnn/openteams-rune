@@ -264,10 +264,14 @@ pub fn shortcut_key(s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if primary && !ev.mods.alt && !ev.mods.shift && ch == Some('f') {
         return open_search_shortcut(s, tx);
     }
-    if primary && !ev.mods.alt && !ev.mods.shift && ch == Some('r') {
+    let covered = s.settings_open()
+        || !s.kernel.overlays.is_empty()
+        || crate::popup::modal_open_below_popup(s)
+        || s.plugins.overlay.is_open();
+    if !covered && primary && !ev.mods.alt && !ev.mods.shift && ch == Some('r') {
         return s.focus_composer(tx);
     }
-    if primary && ev.mods.alt && !ev.mods.shift && ch == Some('r') {
+    if !covered && primary && ev.mods.alt && !ev.mods.shift && ch == Some('r') {
         return super::content::react_latest(s);
     }
     let reply_chord = (primary && ev.mods.shift && !ev.mods.alt && ch == Some('r'))

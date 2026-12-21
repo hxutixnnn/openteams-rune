@@ -43,6 +43,10 @@ fn draft_query(s: &App) -> Option<String> {
     if !super::enabled() || active_session_id(s).is_none() {
         return None;
     }
+    let slot = s.kernel.slots.get(&TEAMS);
+    if slot.editing.is_some() || slot.formatting.form.is_some() {
+        return None;
+    }
     let rest = s.composer.text.strip_prefix('/')?;
     if rest.contains(['\n', '\r']) || rest.find(char::is_whitespace).is_some() {
         return None;
@@ -150,10 +154,7 @@ pub(super) fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             tx.instant();
             true
         }
-        _ => {
-            s.kernel.slots.get_mut(&TEAMS).slash.dismissed = false;
-            false
-        }
+        _ => false,
     }
 }
 
