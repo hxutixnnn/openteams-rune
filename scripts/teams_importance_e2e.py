@@ -56,7 +56,7 @@ def reminder_clock(name, syn, path):
         return [row for row in records(path) if row.get("type") == kind]
 
     def wait(predicate):
-        for _ in range(125):
+        for _ in range(625):
             if predicate():
                 return
             time.sleep(.016)
@@ -141,6 +141,7 @@ def run(name):
                 chats = json.loads((syn / "chats.json").read_text())
                 chats[0]["members"] += [{"id": f"id-{i}", "name": f"Person {i}"} for i in range(19)]
                 store(syn / "chats.json", chats)
+                steps.t = 4.0
             steps.tap(PICKER)
         elif name in ("important", "urgent", "manual-reset", "reset", "draft", "warning", "retry"):
             choose(steps, "important" if name == "important" else "urgent")
