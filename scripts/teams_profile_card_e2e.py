@@ -13,7 +13,7 @@ from teams_search_e2e import all_text, keys_of
 
 OUT = pathlib.Path(os.environ.get("PROFILE_CARD_PROOF_OUT", "target/profile-card-proof"))
 URL = "https://substrate.office.com/searchservice/api/v2/query"
-PRESENCE_URL = "https://teams.cloud.microsoft/api/ups/emea/v1.0/presence/getpresence/"
+PRESENCE_URL = "https://teams.cloud.microsoft/api/ups/emea/v1/presence/getpresence/"
 ALLOWED_RECORDS = {
     ("chat_settings", None, None),
     ("reaction_window", None, None),
