@@ -107,12 +107,16 @@ pub(crate) fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>
                     .map_or_else(|| "```".to_owned(), |lang| format!("```{lang}"));
                 push_block(&mut md, &format!("{fence}\n{}\n```", t.trim_end_matches('\n')), false);
             }
-            Block::Image(url) if message.html.contains("schema.skype.com/Giphy") && teams_core::client::gif::media(&url) => {
+            Block::Image(url, _) if message.html.contains("schema.skype.com/Giphy") && teams_core::client::gif::media(&url) => {
                 gifs.push(url);
             }
-            Block::Image(url) => {
+            Block::Image(url, alt) => {
                 let dest = if url.contains([' ', '(', ')']) { format!("<{url}>") } else { url.clone() };
-                push_block(&mut md, &format!("![image]({dest})"), false);
+                let alt = alt.unwrap_or_default().chars()
+                    .filter(|c| !matches!(c, '[' | ']' | '\\' | '<' | '>' | '\n' | '\r'))
+                    .collect::<String>();
+                let alt = if alt.trim().is_empty() { "image".to_owned() } else { alt.trim().to_owned() };
+                push_block(&mut md, &format!("![{alt}]({dest})"), false);
             }
         }
     }

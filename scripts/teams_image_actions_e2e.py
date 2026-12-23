@@ -23,7 +23,7 @@ def envelope(payload):
     return {"version": 1, "accountID": ACCOUNT, "tenantID": TENANT, "payload": payload}
 
 
-def seed(cache, media):
+def seed(cache, media, html=None):
     media.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(SOURCE, media / "inline.png")
     (media / "media.json").write_text(json.dumps({URL: "inline.png"}))
@@ -49,7 +49,7 @@ def seed(cache, media):
         "chat_id": CHAT,
         "sender_name": "Sam Sample",
         "sender_id": SAM,
-        "html": f'<p>Inline picture</p><img src="{URL}">',
+        "html": html or f'<p>Inline picture</p><img src="{URL}">',
         "arrival": "1765500000",
         "client_message_id": None,
         "reactions": [],
@@ -108,6 +108,10 @@ def keys_of(tree):
 
 def all_text(tree):
     return " ".join((e.get("text") or "") for e in tree.get("elements", []))
+
+
+def all_labels(tree):
+    return [e.get("label") or "" for e in tree.get("elements", [])]
 
 
 def digest(path):
@@ -186,7 +190,21 @@ def main():
         assert staged.parent.parent == drag / "opencode-drag", staged
         print(f"PASS Open stages {staged.name} with the image's exact bytes; the OS reveal needs the GUI pass")
 
-    print("ALL IMAGE ACTION E2E CHECKS PASSED (5/5)")
+        seed(cache, media, f'<p>Inline picture</p><img src="{URL}" alt="Quarterly chart">')
+        tree = run_case("06-image-alt", [{"t": 0.6, "type": "mark", "name": "ready"}],
+                        cache, media, drag, external)
+        assert "Quarterly chart" in all_labels(tree), all_labels(tree)
+        print("PASS image alt text names the image control")
+
+        missing_cache, missing_media = tmp / "missing-cache", tmp / "missing-media"
+        seed(missing_cache, missing_media, f'<p>Inline picture</p><img src="{URL}" alt="Offline chart">')
+        (missing_media / "media.json").write_text("{}")
+        tree = run_case("07-image-alt-offline", [{"t": 0.6, "type": "mark", "name": "ready"}],
+                        missing_cache, missing_media, drag, external)
+        assert any("Offline chart" in (e.get("text") or e.get("label") or "") for e in tree.get("elements", [])), all_text(tree)
+        print("PASS unreadable images retain their alt text")
+
+    print("ALL IMAGE ACTION E2E CHECKS PASSED (7/7)")
 
 
 if __name__ == "__main__":

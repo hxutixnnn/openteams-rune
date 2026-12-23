@@ -8,7 +8,7 @@ pub enum Block {
     Quote(String),
     Code(String, Option<String>),
     Item(String),
-    Image(String),
+    Image(String, Option<String>),
 }
 
 fn escape_md(c: char, out: &mut String) {
@@ -495,7 +495,7 @@ pub fn blocks(html: &str) -> Vec<Block> {
                 } else {
                     flush(mode, &mut cur, &mut out, &pre_language);
                     if let Some(src) = attr(&tag, "src") {
-                        out.push(Block::Image(src));
+                        out.push(Block::Image(src, attr(&tag, "alt")));
                     }
                 }
             }
