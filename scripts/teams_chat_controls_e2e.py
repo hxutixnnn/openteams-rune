@@ -226,7 +226,13 @@ def extra(case):
         if case.startswith("live"):
             assert len(calls(wire, "favorites")) >= 2 and len(calls(wire, "alerts-0")) >= 2
         if case in ("quiet", "audible"):
-            assert calls(wire, "notification") == ([] if muted else [{"type": "notification", "chat": BETA, "messageId": "m3"}])
+            notes = calls(wire, "notification")
+            if muted:
+                assert notes == [], notes
+            else:
+                assert len(notes) == 1 and notes[0]["chat"] == BETA and notes[0]["messageId"] == "m3", notes
+                assert notes[0]["title"].startswith("Teams") and notes[0]["body"] == "Someone: New message", notes
+                assert notes[0]["sound"] is True, notes
         muted = case in ("account", "move-up", "move-down", "list-mute", "quiet", "live-mute")
         assert ("teams-muted-badge-" + sid(BETA) in keys) == muted, (case, text)
         assert ("teams-unread-badge-" + sid(BETA) in keys) != muted, (case, text)
