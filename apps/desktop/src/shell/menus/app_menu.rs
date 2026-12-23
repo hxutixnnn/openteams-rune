@@ -43,6 +43,24 @@ const TEAMS_ISSUES: &str = "https://github.com/hxutixnnn/openteams-rune/issues";
 const TEAMS_FEEDBACK: &str = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=enhancement";
 const TEAMS_BUG: &str = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=bug";
 const HELP_MENU: usize = 5;
+const DOCS: &str = "https://opencode.ai/docs";
+const SUPPORT: &str = "https://discord.com/invite/opencode";
+
+pub(crate) const fn help_docs(teams: bool) -> &'static str {
+    if teams { TEAMS_REPO } else { DOCS }
+}
+
+pub(crate) const fn help_support(teams: bool) -> &'static str {
+    if teams { TEAMS_ISSUES } else { SUPPORT }
+}
+
+pub(crate) const fn help_feedback(teams: bool) -> &'static str {
+    if teams { TEAMS_FEEDBACK } else { FEEDBACK_URL }
+}
+
+pub(crate) const fn help_bug(teams: bool) -> &'static str {
+    if teams { TEAMS_BUG } else { BUG_URL }
+}
 
 /// What an item does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,25 +171,25 @@ const MENUS: [(&str, opencode_i18n::Key, &[Row]); 6] = [
         it(opencode_i18n::key!("desktop.menu.closeWindow"), Act::CloseWindow, Keys::None),
     ]),
     ("Help", opencode_i18n::key!("desktop.menu.help"), &[
-        it(opencode_i18n::key!("desktop.menu.documentation"), Act::Open("https://opencode.ai/docs"), Keys::None),
-        it(opencode_i18n::key!("desktop.menu.supportForum"), Act::Open("https://discord.com/invite/opencode"), Keys::None),
+        it(opencode_i18n::key!("desktop.menu.documentation"), Act::Open(help_docs(false)), Keys::None),
+        it(opencode_i18n::key!("desktop.menu.supportForum"), Act::Open(help_support(false)), Keys::None),
         it(opencode_i18n::key!("desktop.menu.exportLogs"), Act::ExportLogs, Keys::None),
         it(opencode_i18n::key!("plugin.updater.menu.check"), Act::CheckForUpdates, Keys::None),
         None,
-        it(opencode_i18n::key!("desktop.menu.shareFeedback"), Act::Open(FEEDBACK_URL), Keys::None),
-        it(opencode_i18n::key!("desktop.menu.reportBug"), Act::Open(BUG_URL), Keys::None),
+        it(opencode_i18n::key!("desktop.menu.shareFeedback"), Act::Open(help_feedback(false)), Keys::None),
+        it(opencode_i18n::key!("desktop.menu.reportBug"), Act::Open(help_bug(false)), Keys::None),
     ]),
 ];
 
 /// Teams' Help menu, in Help's row positions so an item's id still names its act.
 const TEAMS_HELP: [Row; 7] = [
-    it(opencode_i18n::key!("rune.menu.teams.documentation"), Act::Open(TEAMS_REPO), Keys::None),
-    it(opencode_i18n::key!("desktop.menu.supportForum"), Act::Open(TEAMS_ISSUES), Keys::None),
+    it(opencode_i18n::key!("rune.menu.teams.documentation"), Act::Open(help_docs(true)), Keys::None),
+    it(opencode_i18n::key!("desktop.menu.supportForum"), Act::Open(help_support(true)), Keys::None),
     it(opencode_i18n::key!("desktop.menu.exportLogs"), Act::ExportLogs, Keys::None),
     it(opencode_i18n::key!("rune.menu.teams.github"), Act::Open(TEAMS_REPO), Keys::None),
     None,
-    it(opencode_i18n::key!("desktop.menu.shareFeedback"), Act::Open(TEAMS_FEEDBACK), Keys::None),
-    it(opencode_i18n::key!("desktop.menu.reportBug"), Act::Open(TEAMS_BUG), Keys::None),
+    it(opencode_i18n::key!("desktop.menu.shareFeedback"), Act::Open(help_feedback(true)), Keys::None),
+    it(opencode_i18n::key!("desktop.menu.reportBug"), Act::Open(help_bug(true)), Keys::None),
 ];
 
 /// The button at the titlebar row's start (`IconButton` ghost-muted, large) in its 36pt slot
