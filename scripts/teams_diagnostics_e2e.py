@@ -167,8 +167,9 @@ def main():
     texts = archive.get("texts") or {}
     identity = (system.get("app") or {}).get("name")
     channel = manifest.get("channel")
-    redacted_files = (manifest.get("redaction_summary") or {}).get("redactedFilesCount")
+    included = manifest.get("included") or []
     secret_entry = next((name for name in texts if name.endswith(SECRET_LOG)), None)
+    listed_secret = any(name.endswith(SECRET_LOG) for name in included)
     secret_text = texts.get(secret_entry, "")
     leaks = sorted(name for name, text in texts.items() if SECRET_BODY in text)
     archives = export["archives"]
@@ -181,13 +182,13 @@ def main():
           and opens(export) == []
           and manifest.get("name") == "OpenTeams Rune"
           and manifest.get("redaction_applied") is True
-          and isinstance(redacted_files, int) and redacted_files > 0
+          and listed_secret
           and identity == "OpenTeams Rune"
           and secret_entry is not None
           and "<REDACTED_PRIVATE_KEY>" in secret_text
           and leaks == [],
           f"channel={channel} archive={archives} identity={identity} "
-          f"manifest_name={manifest.get('name')} redacted_files={redacted_files} "
+          f"manifest_name={manifest.get('name')} listed_secret={listed_secret} "
           f"secret_entry={secret_entry} leaks={leaks}")
 
     feedback_url, bug_url = upstream_urls(channel)
