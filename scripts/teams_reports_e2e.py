@@ -361,16 +361,30 @@ def run_suite(binary, out, base):
         elements = json.loads(tree)["elements"] if result.returncode == 0 and tree else []
         date = next((e.get("text") or "" for e in elements if (e.get("key") or "").startswith("teams-date-label-")), "")
         stamp = next((e.get("text") or "" for e in elements if e.get("key") == "teams-time"), "")
-        return result, date, stamp
+        return result, date, stamp, tree
 
-    localized = {locale: locale_stamp(locale) for locale in ("en", "fr", "de")}
-    check(all(result.returncode == 0 for result, _, _ in localized.values()), "Teams locale scenes exit 0")
-    en_date, fr_date, de_date = (localized[locale][1] for locale in ("en", "fr", "de"))
-    en_time, fr_time, de_time = (localized[locale][2] for locale in ("en", "fr", "de"))
-    check("Dec" in en_date and "déc" in fr_date and "Dez" in de_date,
-          "Teams date dividers follow the app language", str(localized))
-    check(en_time != fr_time and fr_time == de_time,
-          "Teams message times follow the app language", str(localized))
+    previous_tz = os.environ.get("TZ")
+    os.environ["TZ"] = "UTC"
+    try:
+        localized = {locale: locale_stamp(locale) for locale in ("en", "fr", "de", "ja", "ko")}
+    finally:
+        if previous_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous_tz
+    check(all(result.returncode == 0 for result, _, _, _ in localized.values()), "Teams locale scenes exit 0")
+    expected = {
+        "en": ("Dec 12, 2025", "12:40 AM"),
+        "fr": ("12 déc. 2025", "00:40"),
+        "de": ("12. Dez. 2025", "00:40"),
+        "ja": ("2025年12月12日", "0:40"),
+        "ko": ("2025년 12월 12일", "오전 12:40"),
+    }
+    for locale, (date, stamp) in expected.items():
+        check(localized[locale][1:3] == (date, stamp),
+              "Teams " + locale + " date and time follow the app language", str(localized[locale][1:3]))
+    check("New chat" in localized["fr"][3] and "People in this chat" in localized["fr"][3],
+          "Teams surface strings remain English under fr")
 
     tree = layout("prefs-reopen", "side")
     check("opencode.ai" not in tree, "Teams Settings links nowhere on opencode.ai",

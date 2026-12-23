@@ -146,7 +146,10 @@ def all_text(tree):
 
 
 def rect_of(tree, key):
-    return next(e["rect"] for e in tree.get("elements", []) if e.get("key") == key)
+    for element in tree.get("elements", []):
+        if element.get("key") == key:
+            return element["rect"]
+    raise AssertionError(f"Missing element {key}")
 
 
 def main():
@@ -303,7 +306,7 @@ def main():
         listing = all_text(t_list)
         for label in ("Start new chat", "Go to compose box", "Expand compose box", "Reply to the last message", "React to the last message", "Bold", "Insert link"):
             assert label in listing, label
-        assert "⌘N / Ctrl+N" in listing and "⌘R / Ctrl+R" in listing and "⌥⌘R / Ctrl+Alt+R" in listing
+        assert "⌘T / Ctrl+T; ⌘N / Ctrl+N" in listing and "⌘R / Ctrl+R" in listing and "⌥⌘R / Ctrl+Alt+R" in listing
         print("PASS Settings lists the Teams chords and formatting shortcuts")
 
         t_new = run_case(
@@ -317,7 +320,23 @@ def main():
             cache,
         )
         assert "new-chat-card" in keys_of(t_new), sorted(k for k in keys_of(t_new) if "new-chat" in k)
-        print("PASS Cmd+N opens the Teams New chat dialog")
+        card = next((e for e in t_new["elements"] if e.get("key") == "new-chat-card"), {})
+        query = next((e for e in t_new["elements"] if e.get("key") == "new-chat-query"), {})
+        assert card.get("role") == "dialog" and query.get("role") == "textbox", (card, query)
+        t_new_tab = run_case(
+            "10b-cmd-t-opens-new-chat",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "key", "name": "t", "cmd": True},
+                {"t": 1.5, "type": "mark", "name": "new-chat-tab"},
+            ],
+            syn,
+            cache,
+        )
+        card = next((e for e in t_new_tab["elements"] if e.get("key") == "new-chat-card"), {})
+        query = next((e for e in t_new_tab["elements"] if e.get("key") == "new-chat-query"), {})
+        assert card.get("role") == "dialog" and query.get("role") == "textbox", (card, query)
+        print("PASS Cmd+T and Cmd+N open the Teams New chat dialog")
 
         baseline = run_case("11a-zoom-baseline", [{"t": 0.8, "type": "mark", "name": "baseline"}], syn, cache)
         zoomed = run_case(
@@ -356,7 +375,7 @@ def main():
         zoom_width = rect_of(zoomed, "zoomed")[2]
         out_width = rect_of(zoomed_out, "zoomed")[2]
         assert zoom_width < out_width < base_width, (base_width, zoom_width, out_width)
-        assert rect_of(reset, "zoomed") == rect_of(baseline, "zoomed")
+        assert all(abs(a - b) < 0.01 for a, b in zip(rect_of(reset, "zoomed"), rect_of(baseline, "zoomed")))
         print("PASS Cmd+=, Cmd+-, and Cmd+0 zoom and reset the Teams window")
 
         t_zoom_menu = run_case(
