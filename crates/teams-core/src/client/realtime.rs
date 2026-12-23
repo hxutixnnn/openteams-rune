@@ -26,7 +26,7 @@ pub enum Event {
     Refresh(Option<String>),
     Settings,
     Thread(Option<String>),
-    Incoming { chat: String, id: String },
+    Incoming { chat: String, id: String, sender: String, preview: String },
     Urgent { chat: String, id: String, at: Option<u64> },
     ClearUrgent { chat: String, id: String },
     ReadByMe { chat: String, through: u64 },
@@ -361,7 +361,14 @@ fn notification(event: &Value, account: &str) -> Option<Event> {
         }
         "ThreadActivity/PinnedItemsUpdate" => Some(Event::Thread(Some(chat))),
         "Text" | "RichText/Html" if event["resourceType"] == "NewMessage" && !sender.is_empty() && !mine(sender) => {
-            Some(Event::Incoming { chat, id: resource["id"].as_str().unwrap_or_default().to_owned() })
+            let preview = crate::html::one_line(&crate::html::plain_text(resource["content"].as_str().unwrap_or_default()))
+                .chars().take(120).collect();
+            Some(Event::Incoming {
+                chat,
+                id: resource["id"].as_str().unwrap_or_default().to_owned(),
+                sender: resource["imdisplayname"].as_str().unwrap_or("Someone").to_owned(),
+                preview,
+            })
         }
         _ => Some(Event::Refresh(Some(chat))),
     }

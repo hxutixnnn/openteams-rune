@@ -392,8 +392,8 @@ static CLIENT_ID_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 
 static SYNTHETIC_OUTBOUND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub fn record_notification(path: &std::ffi::OsStr, chat: &str, id: &str) {
-    write_synthetic_outbound(path, &serde_json::json!({"type":"notification","chat":chat,"messageId":id}));
+pub fn record_notification(path: &std::ffi::OsStr, chat: &str, id: &str, title: &str, body: &str, sound: bool) {
+    write_synthetic_outbound(path, &serde_json::json!({"type":"notification","chat":chat,"messageId":id,"title":title,"body":body,"sound":sound}));
 }
 
 pub(crate) fn write_synthetic_outbound(path: &std::ffi::OsStr, line: &Value) {

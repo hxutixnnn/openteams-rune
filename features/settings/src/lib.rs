@@ -172,6 +172,9 @@ pub struct Settings {
     /// Disable the local "This computer" OpenCode server (`rune.settings`: `disableLocalServer`).
     pub disable_local_server: bool,
     pub teams_read_receipts: bool,
+    pub teams_notify: bool,
+    pub teams_notify_preview: bool,
+    pub teams_notify_sound: bool,
     /// The dictionaries a text field's Spellcheck Languages menu chose (Desktop's
     /// `spellcheckLanguages`); none follows the system languages.
     pub spellcheck_languages: Vec<String>,
@@ -262,6 +265,9 @@ impl Default for Settings {
             background_notice_shown: false,
             disable_local_server: false,
             teams_read_receipts: true,
+            teams_notify: true,
+            teams_notify_preview: true,
+            teams_notify_sound: true,
             spellcheck_languages: Vec::new(),
             // The Review plugin's store starts wrapping (`gui-plugins/src/review/index.ts:46-48`).
             mobile_diff_wrap: true,
@@ -349,6 +355,9 @@ impl Settings {
         m.insert("pinchZoom".into(), json!(self.pinch_zoom));
         m.insert("spellcheck".into(), json!(self.spellcheck));
         m.insert("teamsReadReceipts".into(), json!(self.teams_read_receipts));
+        m.insert("teamsNotify".into(), json!(self.teams_notify));
+        m.insert("teamsNotifyPreview".into(), json!(self.teams_notify_preview));
+        m.insert("teamsNotifySound".into(), json!(self.teams_notify_sound));
         m.insert("spellcheckLanguages".into(), json!(self.spellcheck_languages));
         m.insert("mobileDiffWrap".into(), json!(self.mobile_diff_wrap));
         m.insert("mobileTitlebarPosition".into(), json!(self.mobile_titlebar.name()));
@@ -449,6 +458,9 @@ impl Settings {
             background_notice_shown: v["backgroundNoticeShown"].as_bool().unwrap_or(d.background_notice_shown),
             disable_local_server: v["disableLocalServer"].as_bool().unwrap_or(d.disable_local_server),
             teams_read_receipts: v["teamsReadReceipts"].as_bool().unwrap_or(d.teams_read_receipts),
+            teams_notify: v["teamsNotify"].as_bool().unwrap_or(d.teams_notify),
+            teams_notify_preview: v["teamsNotifyPreview"].as_bool().unwrap_or(d.teams_notify_preview),
+            teams_notify_sound: v["teamsNotifySound"].as_bool().unwrap_or(d.teams_notify_sound),
             mobile_diff_wrap: v["mobileDiffWrap"].as_bool().unwrap_or(d.mobile_diff_wrap),
             mobile_titlebar: TitlebarPosition::parse(v["mobileTitlebarPosition"].as_str()),
             spellcheck_languages: strings(&v["spellcheckLanguages"]),

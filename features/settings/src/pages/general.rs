@@ -218,6 +218,18 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
         .keywords("teams read receipts mark read unread horizon")
         .visible(|_, s| s.teams_mode())
         .omit_search_description(),
+    gen_switch("settings-teams-notify", "teams-notify-switch", key!("rune.settings.general.row.teamsNotify.title"), key!("rune.settings.general.row.teamsNotify.description"), |s| s.teams_notify, |x, on| x.teams_notify = on)
+        .keywords("teams notifications banners alerts")
+        .visible(|_, s| s.teams_mode())
+        .omit_search_description(),
+    gen_switch("settings-teams-notify-preview", "teams-notify-preview-switch", key!("rune.settings.general.row.teamsNotifyPreview.title"), key!("rune.settings.general.row.teamsNotifyPreview.description"), |s| s.teams_notify_preview, |x, on| x.teams_notify_preview = on)
+        .keywords("teams notifications message preview text privacy")
+        .visible(|_, s| s.teams_mode())
+        .omit_search_description(),
+    gen_switch("settings-teams-notify-sound", "teams-notify-sound-switch", key!("rune.settings.general.row.teamsNotifySound.title"), key!("rune.settings.general.row.teamsNotifySound.description"), |s| s.teams_notify_sound, |x, on| x.teams_notify_sound = on)
+        .keywords("teams notifications sound audio alert")
+        .visible(|_, s| s.teams_mode())
+        .omit_search_description(),
 ];
 
 /// Platform-specific terminal switch rendered below the segmented `terminal-placement` row.

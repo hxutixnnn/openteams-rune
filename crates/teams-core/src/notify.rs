@@ -15,7 +15,7 @@ mod mac {
         );
     }
 
-    pub fn post(title: &str, body: &str, thread: &str, identifier: &str) {
+    pub fn post(title: &str, body: &str, thread: &str, identifier: &str, sound: bool) {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         let content = UNMutableNotificationContent::new();
         let title_ns = NSString::from_str(title);
@@ -25,8 +25,12 @@ mod mac {
         content.setTitle(&title_ns);
         content.setBody(&body_ns);
         content.setThreadIdentifier(&thread_ns);
-        let sound = UNNotificationSound::defaultSound();
-        content.setSound(Some(&sound));
+        if sound {
+            let sound = UNNotificationSound::defaultSound();
+            content.setSound(Some(&sound));
+        } else {
+            content.setSound(None);
+        }
         let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&id_ns, &content, None);
         center.addNotificationRequest_withCompletionHandler(&req, None);
     }
@@ -38,10 +42,10 @@ pub fn request_authorization() {
     mac::request_authorization();
 }
 
-pub fn post(title: &str, body: &str, thread: &str, identifier: &str) {
+pub fn post(title: &str, body: &str, thread: &str, identifier: &str, sound: bool) {
     #[cfg(target_os = "macos")]
-    mac::post(title, body, thread, identifier);
+    mac::post(title, body, thread, identifier, sound);
     #[cfg(not(target_os = "macos"))]
-    let _ = (title, body, thread, identifier);
+    let _ = (title, body, thread, identifier, sound);
 }
 

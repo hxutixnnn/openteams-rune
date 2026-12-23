@@ -30,7 +30,7 @@ pub(super) struct State {
     thread: Option<PinTask>,
     refresh: Option<Instant>,
     mark_all: Option<Receiver<Vec<ReadOutcome>>>,
-    pub incoming: Vec<(String, String)>,
+    pub incoming: Vec<(String, String, String, String)>,
     notified: HashMap<String, String>,
 }
 
@@ -225,21 +225,38 @@ pub(super) fn jump(s: &mut App, tx: &mut Tx, hit: &Hit) {
 }
 
 fn notify(s: &mut App) {
-    let slot = s.kernel.slots.get_mut(&TEAMS);
-    if slot.controls.incoming.is_empty() { return; }
-    let incoming = std::mem::take(&mut slot.controls.incoming);
-    if slot.controls.read.is_some() || slot.controls.write.is_some() || slot.controls.settings.muted.is_none() { return; }
-    for (chat, id) in incoming {
+    let incoming = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        if slot.controls.incoming.is_empty() { return; }
+        let incoming = std::mem::take(&mut slot.controls.incoming);
+        if slot.controls.read.is_some() || slot.controls.write.is_some() || slot.controls.settings.muted.is_none() { return; }
+        incoming
+    };
+    for (chat, id, mut sender, mut preview) in incoming {
         let sid = session_id_for(&chat);
-        if is_chat_muted(s, &sid) { continue; }
-        let state = &mut s.kernel.slots.get_mut(&TEAMS).controls;
-        if state.notified.insert(chat.clone(), id.clone()).as_ref() == Some(&id) { continue; }
+        if is_chat_muted(s, &sid) || !s.settings.teams_notify { continue; }
+        if s.kernel.slots.get_mut(&TEAMS).controls.notified.insert(chat.clone(), id.clone()).as_ref() == Some(&id) { continue; }
+        let mid = message_id_for(&chat, &id);
+        if sender.is_empty() || preview.is_empty() {
+            let meta = &s.fixture_run.fixture["teams"]["messages"][&mid];
+            if sender.is_empty() { sender = meta["sender"].as_str().unwrap_or("Someone").to_owned(); }
+            if preview.is_empty() { preview = meta["preview"].as_str().unwrap_or_default().to_owned(); }
+        }
+        let chat_title = s.sessions.iter().find(|info| info.id.as_str() == sid)
+            .map_or_else(|| "Teams".to_owned(), |info| info.title.to_string());
+        let title = format!("Teams · {chat_title}");
+        let body = if s.settings.teams_notify_preview && !preview.is_empty() {
+            format!("{sender}: {preview}")
+        } else {
+            "New message".into()
+        };
+        let sound = s.settings.teams_notify_sound;
         if synthetic_teams_dir().is_some() {
             if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
-                teams_core::client::record_notification(&path, &chat, &id);
+                teams_core::client::record_notification(&path, &chat, &id, &title, &body, sound);
             }
-        } else if s.settings.notify.agent && !crate::windows::app_focused(s) {
-            teams_core::notify::post("Teams", "New chat message", &chat, &message_id_for(&chat, &id));
+        } else if !crate::windows::app_focused(s) {
+            teams_core::notify::post(&title, &body, &chat, &mid, sound);
         }
     }
 }

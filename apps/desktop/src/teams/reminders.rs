@@ -271,7 +271,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 reminders::record_due(&path, &item.chat, &item.id, time);
             }
         } else if !crate::windows::app_focused(s) {
-            teams_core::notify::post("Teams · Reminder due", &item.preview, &item.chat, &key(&item));
+            teams_core::notify::post("Teams · Reminder due", &item.preview, &item.chat, &key(&item), s.settings.teams_notify_sound);
         }
         crate::status_toast::say(s, "Reminder due", &item.preview);
     }
