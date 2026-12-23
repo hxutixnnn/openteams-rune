@@ -90,12 +90,39 @@ fn decode_text(s: &str, markdown: bool) -> String {
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
-    let needle = format!("{name}=");
-    let at = tag.to_lowercase().find(&needle)?;
-    let rest = &tag[at + needle.len()..];
-    let rest = rest.trim_start_matches(['"', '\'']);
-    let end = rest.find(['"', '\'', '>', ' ']).unwrap_or(rest.len());
-    Some(decode_entities(&rest[..end]))
+    let bytes = tag.as_bytes();
+    let name = name.as_bytes();
+    if name.is_empty() {
+        return None;
+    }
+    let mut from = 0;
+    while from < bytes.len() {
+        let at = bytes[from..].windows(name.len()).position(|window| window.eq_ignore_ascii_case(name))? + from;
+        let boundary = at == 0 || bytes[at - 1].is_ascii_whitespace() || bytes[at - 1] == b'<';
+        let mut cursor = at + name.len();
+        while bytes.get(cursor).is_some_and(|b| b.is_ascii_whitespace()) {
+            cursor += 1;
+        }
+        if boundary && bytes.get(cursor) == Some(&b'=') {
+            cursor += 1;
+            while bytes.get(cursor).is_some_and(|b| b.is_ascii_whitespace()) {
+                cursor += 1;
+            }
+            let quote = match bytes.get(cursor) {
+                Some(b'"') => Some(b'"'),
+                Some(b'\'') => Some(b'\''),
+                _ => None,
+            };
+            let start = cursor + usize::from(quote.is_some());
+            let end = match quote {
+                Some(q) => bytes[start..].iter().position(|b| *b == q).map(|offset| start + offset).unwrap_or(bytes.len()),
+                None => bytes[start..].iter().position(|b| b.is_ascii_whitespace() || *b == b'>').map(|offset| start + offset).unwrap_or(bytes.len()),
+            };
+            return Some(decode_entities(&tag[start..end]));
+        }
+        from = at + name.len();
+    }
+    None
 }
 
 fn code_language(tag: &str) -> Option<String> {
@@ -247,6 +274,21 @@ fn escape_text(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         escape_md(c, &mut out);
+    }
+    out
+}
+
+pub fn escape_alt(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        match c {
+            '\n' | '\r' => out.push(' '),
+            '<' | '>' | '~' | '|' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => escape_md(c, &mut out),
+        }
     }
     out
 }

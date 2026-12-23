@@ -112,9 +112,7 @@ pub(crate) fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>
             }
             Block::Image(url, alt) => {
                 let dest = if url.contains([' ', '(', ')']) { format!("<{url}>") } else { url.clone() };
-                let alt = alt.unwrap_or_default().chars()
-                    .filter(|c| !matches!(c, '[' | ']' | '\\' | '<' | '>' | '\n' | '\r'))
-                    .collect::<String>();
+                let alt = teams_core::html::escape_alt(&alt.unwrap_or_default());
                 let alt = if alt.trim().is_empty() { "image".to_owned() } else { alt.trim().to_owned() };
                 push_block(&mut md, &format!("![{alt}]({dest})"), false);
             }

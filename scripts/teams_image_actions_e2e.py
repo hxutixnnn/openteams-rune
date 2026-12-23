@@ -110,8 +110,8 @@ def all_text(tree):
     return " ".join((e.get("text") or "") for e in tree.get("elements", []))
 
 
-def all_labels(tree):
-    return [e.get("label") or "" for e in tree.get("elements", [])]
+def elements_of(tree, key):
+    return [e for e in tree.get("elements", []) if e.get("key") == key]
 
 
 def digest(path):
@@ -144,7 +144,8 @@ def main():
 
         tree = run_case("01-image-renders", [{"t": 0.6, "type": "mark", "name": "ready"}],
                         cache, media, drag, external)
-        assert "img" in keys_of(tree), sorted(k for k in keys_of(tree) if "img" in k)
+        images = elements_of(tree, "img")
+        assert any(e.get("role") == "button" and e.get("label") == "image" for e in images), images
         assert "Inline picture" in all_text(tree), all_text(tree)[:400]
         print("PASS the seeded message renders its image")
 
@@ -190,21 +191,30 @@ def main():
         assert staged.parent.parent == drag / "opencode-drag", staged
         print(f"PASS Open stages {staged.name} with the image's exact bytes; the OS reveal needs the GUI pass")
 
-        seed(cache, media, f'<p>Inline picture</p><img src="{URL}" alt="Quarterly chart">')
+        seed(cache, media, f'<p>Inline picture</p><img data-alt="wrong" src="{URL}" alt="Quarterly chart">')
         tree = run_case("06-image-alt", [{"t": 0.6, "type": "mark", "name": "ready"}],
                         cache, media, drag, external)
-        assert "Quarterly chart" in all_labels(tree), all_labels(tree)
+        images = elements_of(tree, "img")
+        assert any(e.get("role") == "button" and e.get("label") == "Quarterly chart" for e in images), images
         print("PASS image alt text names the image control")
+
+        seed(cache, media, f'<p>Inline picture</p><img src="{URL}" alt="See [chart] *draft*">')
+        tree = run_case("07-image-alt-escaped", [{"t": 0.6, "type": "mark", "name": "ready"}],
+                        cache, media, drag, external)
+        images = elements_of(tree, "img")
+        assert any(e.get("role") == "button" and e.get("label") == "See [chart] *draft*" for e in images), images
+        print("PASS alt text preserves Markdown punctuation literally")
 
         missing_cache, missing_media = tmp / "missing-cache", tmp / "missing-media"
         seed(missing_cache, missing_media, f'<p>Inline picture</p><img src="{URL}" alt="Offline chart">')
         (missing_media / "media.json").write_text("{}")
-        tree = run_case("07-image-alt-offline", [{"t": 0.6, "type": "mark", "name": "ready"}],
+        tree = run_case("08-image-alt-offline", [{"t": 0.6, "type": "mark", "name": "ready"}],
                         missing_cache, missing_media, drag, external)
-        assert any("Offline chart" in (e.get("text") or e.get("label") or "") for e in tree.get("elements", [])), all_text(tree)
-        print("PASS unreadable images retain their alt text")
+        assert not elements_of(tree, "img"), elements_of(tree, "img")
+        assert any("Offline chart" in (e.get("text") or "") for e in tree.get("elements", [])), all_text(tree)
+        print("PASS unreadable images retain their alt text without an image control")
 
-    print("ALL IMAGE ACTION E2E CHECKS PASSED (7/7)")
+    print("ALL IMAGE ACTION E2E CHECKS PASSED (8/8)")
 
 
 if __name__ == "__main__":
