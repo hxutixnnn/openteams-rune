@@ -191,6 +191,14 @@ def tap_mark_all():
     ]
 
 
+def open_settings():
+    return [
+        {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+        {"t": 0.9, "type": "type", "text": "/settings"},
+        {"t": 1.5, "type": "key", "name": "Enter"},
+    ]
+
+
 def case_initial():
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td)
@@ -265,13 +273,53 @@ def case_empty():
         print("PASS empty: no Mark all as read button and no request when nothing is unread")
 
 
+def case_settings_row():
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        syn, cache, outbound = root / "syn", root / "cache", root / "outbound.jsonl"
+        seed(syn, cache)
+        outbound.write_text("")
+        tree = run_case("05-read-receipts-setting", open_settings() + [{"t": 2.6, "type": "mark", "name": "settings"}], syn, cache, outbound)
+        keys, text = keys_of(tree), all_text(tree)
+        assert "settings-page" in keys, sorted(k for k in keys if "settings" in k)
+        assert "setting-settings-teams-read-receipts" in keys, sorted(k for k in keys if "receipt" in k)
+        assert "teams-read-receipts-switch" in keys, sorted(k for k in keys if "receipt" in k)
+        assert "Read receipts" in text, text
+        assert read_requests(outbound, ALPHA, BETA) == [], outbound.read_text()
+        print("PASS settings: the Teams Read receipts switch is on the General page")
+
+
+def case_receipts_off():
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        syn, cache, outbound = root / "syn", root / "cache", root / "outbound.jsonl"
+        seed(syn, cache)
+        outbound.write_text("")
+        actions = open_settings() + [
+            {"t": 2.4, "type": "tap", "key": "teams-read-receipts-switch", "wait_s": 10},
+            {"t": 3.2, "type": "tap", "key": "settings-back", "wait_s": 10},
+            {"t": 4.2, "type": "tap", "key": "teams-mark-all-read", "wait_s": 10},
+            {"t": 5.2, "type": "mark", "name": "marked"},
+        ]
+        tree = run_case("06-read-receipts-off", actions, syn, cache, outbound)
+        keys, text = keys_of(tree), all_text(tree)
+        assert "settings-page" not in keys, sorted(k for k in keys if "settings" in k)
+        assert read_requests(outbound, ALPHA, BETA) == [], outbound.read_text()
+        assert badges(keys, ALPHA, BETA) == set(), keys
+        assert badges(keys, QUIET) == {f"teams-unread-badge-{sid(QUIET)}"}, keys
+        assert FAILED in text and "Unread (1)" in text, text
+        print("PASS receipts off: confirmed rows clear locally with no consumption-horizon request")
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     case_initial()
     case_success()
     case_failure()
     case_empty()
-    print("ALL MARK ALL AS READ E2E CHECKS PASSED (4/4)")
+    case_settings_row()
+    case_receipts_off()
+    print("ALL MARK ALL AS READ E2E CHECKS PASSED (6/6)")
 
 
 if __name__ == "__main__":

@@ -365,6 +365,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
 }
 
 fn poll_chat(s: &mut App) -> bool {
+    let send_receipt = s.settings.teams_read_receipts;
     let active = match &*s.route {
         crate::Route::Session { id, .. } => s.kernel.slots.get(&TEAMS).chat_by_session.get(id.as_str()).cloned(),
         _ => None,
@@ -564,7 +565,7 @@ fn poll_chat(s: &mut App) -> bool {
                 Ok((mut messages, renewed)) => {
                     let current = renewed.clone().unwrap_or_else(|| session.clone());
                     if !super::importance::awaiting_view(&messages, &current.account_id) {
-                        mark_read_after(&current, &cache, &chat_id, &messages);
+                        mark_read_after(&current, &cache, &chat_id, &messages, send_receipt);
                     }
                     if let Some(target) = target.filter(|m| m.chat_id == chat_id)
                         && !messages.iter().any(|m| m.id == target.id)

@@ -171,6 +171,7 @@ pub struct Settings {
     pub background_notice_shown: bool,
     /// Disable the local "This computer" OpenCode server (`rune.settings`: `disableLocalServer`).
     pub disable_local_server: bool,
+    pub teams_read_receipts: bool,
     /// The dictionaries a text field's Spellcheck Languages menu chose (Desktop's
     /// `spellcheckLanguages`); none follows the system languages.
     pub spellcheck_languages: Vec<String>,
@@ -260,6 +261,7 @@ impl Default for Settings {
             keep_service_running: true,
             background_notice_shown: false,
             disable_local_server: false,
+            teams_read_receipts: true,
             spellcheck_languages: Vec::new(),
             // The Review plugin's store starts wrapping (`gui-plugins/src/review/index.ts:46-48`).
             mobile_diff_wrap: true,
@@ -346,6 +348,7 @@ impl Settings {
         m.insert("questionSubmitKey".into(), json!(self.question_submit.name()));
         m.insert("pinchZoom".into(), json!(self.pinch_zoom));
         m.insert("spellcheck".into(), json!(self.spellcheck));
+        m.insert("teamsReadReceipts".into(), json!(self.teams_read_receipts));
         m.insert("spellcheckLanguages".into(), json!(self.spellcheck_languages));
         m.insert("mobileDiffWrap".into(), json!(self.mobile_diff_wrap));
         m.insert("mobileTitlebarPosition".into(), json!(self.mobile_titlebar.name()));
@@ -445,6 +448,7 @@ impl Settings {
             keep_service_running: v["keepServiceRunning"].as_bool().unwrap_or(d.keep_service_running),
             background_notice_shown: v["backgroundNoticeShown"].as_bool().unwrap_or(d.background_notice_shown),
             disable_local_server: v["disableLocalServer"].as_bool().unwrap_or(d.disable_local_server),
+            teams_read_receipts: v["teamsReadReceipts"].as_bool().unwrap_or(d.teams_read_receipts),
             mobile_diff_wrap: v["mobileDiffWrap"].as_bool().unwrap_or(d.mobile_diff_wrap),
             mobile_titlebar: TitlebarPosition::parse(v["mobileTitlebarPosition"].as_str()),
             spellcheck_languages: strings(&v["spellcheckLanguages"]),

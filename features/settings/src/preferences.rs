@@ -342,7 +342,7 @@ impl PreferenceRow {
             let supported = match self.page {
                 PreferencePage::General => matches!(self.key.target,
                     "settings-language" | "settings-pinch-zoom" | "settings-spellcheck" | "settings-mobile-titlebar-bottom"
-                    | "settings-timeline-width" | "settings-wrap-code-blocks" | "settings-scroll-to-bottom-on-submit"),
+                    | "settings-timeline-width" | "settings-wrap-code-blocks" | "settings-scroll-to-bottom-on-submit" | "settings-teams-read-receipts"),
                 PreferencePage::Notifications => matches!(self.key.target,
                     "settings-notifications-errors" | "settings-sounds-errors" | "settings-sounds-interface"),
                 PreferencePage::Appearance => true,

@@ -103,6 +103,7 @@ pub(super) fn awaiting_view(messages: &[Message], account: &str) -> bool {
 
 fn visible_receipts(s: &mut App) {
     let Some(sid) = active_session_id(s) else { return };
+    let send_receipt = s.settings.teams_read_receipts;
     let Some(pending) = s.fixture_run.fixture["teams"]["chats"][sid]["pendingAcks"].as_array()
         .filter(|items| !items.is_empty()) else { return };
     if !crate::shell::view::session_timeline_visible(s) || (!crate::headless() && (s.window.hidden || !s.window.focused)) { return; }
@@ -139,7 +140,7 @@ fn visible_receipts(s: &mut App) {
             let messages = cache.load_messages(&chat);
             let latest = messages.iter().max_by_key(|m| arrival_ms(&m.arrival));
             if latest.is_some_and(|m| seen.iter().any(|(id, _)| *id == m.id)) {
-                mark_read_after(&session, &cache, &chat, &messages);
+                mark_read_after(&session, &cache, &chat, &messages, send_receipt);
             }
         }
         for (id, send) in seen {

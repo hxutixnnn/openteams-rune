@@ -214,6 +214,9 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
     gen_switch("settings-mobile-titlebar-bottom", "mobile-titlebar-bottom-switch", key!("settings.general.row.mobileTitlebarBottom.title"), key!("settings.general.row.mobileTitlebarBottom.description"), |s| s.mobile_titlebar == TitlebarPosition::Bottom, |x, on| x.mobile_titlebar = if on { TitlebarPosition::Bottom } else { TitlebarPosition::Top })
         .visible(|_, s| s.narrow())
         .unindexed(),
+    gen_switch("settings-teams-read-receipts", "teams-read-receipts-switch", key!("rune.settings.general.row.readReceipts.title"), key!("rune.settings.general.row.readReceipts.description"), |s| s.teams_read_receipts, |x, on| x.teams_read_receipts = on)
+        .keywords("teams read receipts mark read unread horizon")
+        .visible(|_, s| s.teams_mode()),
 ];
 
 /// Platform-specific terminal switch rendered below the segmented `terminal-placement` row.

@@ -181,8 +181,17 @@ fn read_target(cache: &Cache, chat: &str) -> Option<(i64, String)> {
     Some((arrival_ms, client.to_string()))
 }
 
-pub fn mark_all_read(session: &Session, cache: &Cache, chats: &[String], dir: Option<&Path>) -> Vec<ReadOutcome> {
+pub fn mark_all_read(session: &Session, cache: &Cache, chats: &[String], dir: Option<&Path>, send_receipts: bool) -> Vec<ReadOutcome> {
     let mut out = Vec::new();
+    if !send_receipts {
+        return chats
+            .iter()
+            .map(|chat| match read_target(cache, chat) {
+                Some(_) => ReadOutcome::Read(chat.clone()),
+                None => ReadOutcome::Skipped(chat.clone()),
+            })
+            .collect();
+    }
     let Ok(base) = messaging_base(session) else {
         return chats.iter().map(|chat| ReadOutcome::Failed(chat.clone())).collect();
     };

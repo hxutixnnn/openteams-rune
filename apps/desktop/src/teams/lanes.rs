@@ -289,8 +289,8 @@ pub(crate) fn fetch_messages(session: &Session, cache: &Cache, chat_id: &str) ->
     Ok(messages)
 }
 
-pub(crate) fn mark_read_after(session: &Session, cache: &Cache, chat_id: &str, messages: &[Message]) {
-    if synthetic_teams_dir().is_some() {
+pub(crate) fn mark_read_after(session: &Session, cache: &Cache, chat_id: &str, messages: &[Message], send_receipt: bool) {
+    if send_receipt && synthetic_teams_dir().is_some() {
         return;
     }
     let mut chats = cache.load_chats();
@@ -303,7 +303,7 @@ pub(crate) fn mark_read_after(session: &Session, cache: &Cache, chat_id: &str, m
     let Some(latest) = messages.iter().max_by_key(|m| teams_core::client::arrival_ms(&m.arrival).unwrap_or(0)) else {
         return;
     };
-    if HttpTeamsRead::new(session.clone()).mark_read(chat_id, latest).is_ok() {
+    if !send_receipt || HttpTeamsRead::new(session.clone()).mark_read(chat_id, latest).is_ok() {
         chat.unread = false;
         chat.unread_count = 0;
         let _ = cache.save_chats(&chats);

@@ -98,6 +98,7 @@ pub fn mark_all_read(s: &mut App) {
         crate::status_toast::fail(s, "Wait for the previous mark all as read to finish.", "");
         return;
     }
+    let send_receipts = s.settings.teams_read_receipts;
     let Some(session) = s.kernel.slots.get(&TEAMS).session.clone() else { return };
     let Some(cache) = s.kernel.slots.get(&TEAMS).cache.clone() else { return };
     let chats: Vec<String> = s.sessions.iter()
@@ -109,7 +110,7 @@ pub fn mark_all_read(s: &mut App) {
     let (send, rx) = channel();
     s.kernel.slots.get_mut(&TEAMS).controls.mark_all = Some(rx);
     std::thread::spawn(move || {
-        let _ = send.send(teams_core::lanes::mark_all_read(&session, &cache, &chats, dir.as_deref()));
+        let _ = send.send(teams_core::lanes::mark_all_read(&session, &cache, &chats, dir.as_deref(), send_receipts));
     });
 }
 
