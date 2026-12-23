@@ -145,6 +145,10 @@ def all_text(tree):
     return " ".join((e.get("text") or "") for e in tree.get("elements", []))
 
 
+def rect_of(tree, key):
+    return next(e["rect"] for e in tree.get("elements", []) if e.get("key") == key)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
@@ -297,12 +301,82 @@ def main():
         )
         assert "settings-shortcuts-teams" in keys_of(t_list), sorted(key for key in keys_of(t_list) if "shortcut" in key)
         listing = all_text(t_list)
-        for label in ("Go to compose box", "Expand compose box", "Reply to the last message", "React to the last message", "Bold", "Insert link"):
+        for label in ("Start new chat", "Go to compose box", "Expand compose box", "Reply to the last message", "React to the last message", "Bold", "Insert link"):
             assert label in listing, label
-        assert "⌘R / Ctrl+R" in listing and "⌥⌘R / Ctrl+Alt+R" in listing
+        assert "⌘N / Ctrl+N" in listing and "⌘R / Ctrl+R" in listing and "⌥⌘R / Ctrl+Alt+R" in listing
         print("PASS Settings lists the Teams chords and formatting shortcuts")
 
-    print("ALL SHORTCUTS E2E CHECKS PASSED (9/9)")
+        t_new = run_case(
+            "10-cmd-n-opens-new-chat",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "key", "name": "n", "cmd": True},
+                {"t": 1.5, "type": "mark", "name": "new-chat"},
+            ],
+            syn,
+            cache,
+        )
+        assert "new-chat-card" in keys_of(t_new), sorted(k for k in keys_of(t_new) if "new-chat" in k)
+        print("PASS Cmd+N opens the Teams New chat dialog")
+
+        baseline = run_case("11a-zoom-baseline", [{"t": 0.8, "type": "mark", "name": "baseline"}], syn, cache)
+        zoomed = run_case(
+            "11b-zoom-in",
+            [
+                {"t": 0.4, "type": "key", "name": "=", "cmd": True},
+                {"t": 0.7, "type": "key", "name": "=", "cmd": True},
+                {"t": 1.2, "type": "mark", "name": "zoomed-in"},
+            ],
+            syn,
+            cache,
+        )
+        zoomed_out = run_case(
+            "11c-zoom-out",
+            [
+                {"t": 0.4, "type": "key", "name": "=", "cmd": True},
+                {"t": 0.7, "type": "key", "name": "=", "cmd": True},
+                {"t": 1.0, "type": "key", "name": "-", "cmd": True},
+                {"t": 1.5, "type": "mark", "name": "zoomed-out"},
+            ],
+            syn,
+            cache,
+        )
+        reset = run_case(
+            "11d-zoom-reset",
+            [
+                {"t": 0.4, "type": "key", "name": "=", "cmd": True},
+                {"t": 0.7, "type": "key", "name": "=", "cmd": True},
+                {"t": 1.0, "type": "key", "name": "0", "cmd": True},
+                {"t": 1.5, "type": "mark", "name": "reset"},
+            ],
+            syn,
+            cache,
+        )
+        base_width = rect_of(baseline, "zoomed")[2]
+        zoom_width = rect_of(zoomed, "zoomed")[2]
+        out_width = rect_of(zoomed_out, "zoomed")[2]
+        assert zoom_width < out_width < base_width, (base_width, zoom_width, out_width)
+        assert rect_of(reset, "zoomed") == rect_of(baseline, "zoomed")
+        print("PASS Cmd+=, Cmd+-, and Cmd+0 zoom and reset the Teams window")
+
+        t_zoom_menu = run_case(
+            "12-settings-zoom-menu",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.9, "type": "type", "text": "/settings"},
+                {"t": 1.5, "type": "key", "name": "Enter"},
+                {"t": 2.2, "type": "tap", "key": "settings-nav-appearance", "wait_s": 10},
+                {"t": 3.0, "type": "tap", "key": "settings-zoom-select-trigger", "wait_s": 10},
+                {"t": 3.8, "type": "mark", "name": "zoom-menu"},
+            ],
+            syn,
+            cache,
+        )
+        assert "settings-zoom-select-trigger" in keys_of(t_zoom_menu)
+        assert "popup-item-125" in keys_of(t_zoom_menu), sorted(k for k in keys_of(t_zoom_menu) if "popup" in k)
+        print("PASS Settings Appearance offers Teams zoom levels")
+
+    print("ALL SHORTCUTS E2E CHECKS PASSED (12/12)")
 
 
 if __name__ == "__main__":

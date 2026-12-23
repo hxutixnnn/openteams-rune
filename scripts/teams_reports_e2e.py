@@ -356,6 +356,22 @@ def run_suite(binary, out, base):
     check('"fontSize":16' in loaded, "a relaunch loads the saved font size", loaded[:300])
     check('"fr"' in loaded, "a relaunch loads the saved language", loaded[:300])
 
+    def locale_stamp(locale):
+        result, _, tree = prefs.snap("prefs-locale-" + locale, ["--scene", "session", "--language", locale])
+        elements = json.loads(tree)["elements"] if result.returncode == 0 and tree else []
+        date = next((e.get("text") or "" for e in elements if (e.get("key") or "").startswith("teams-date-label-")), "")
+        stamp = next((e.get("text") or "" for e in elements if e.get("key") == "teams-time"), "")
+        return result, date, stamp
+
+    localized = {locale: locale_stamp(locale) for locale in ("en", "fr", "de")}
+    check(all(result.returncode == 0 for result, _, _ in localized.values()), "Teams locale scenes exit 0")
+    en_date, fr_date, de_date = (localized[locale][1] for locale in ("en", "fr", "de"))
+    en_time, fr_time, de_time = (localized[locale][2] for locale in ("en", "fr", "de"))
+    check("Dec" in en_date and "déc" in fr_date and "Dez" in de_date,
+          "Teams date dividers follow the app language", str(localized))
+    check(en_time != fr_time and fr_time == de_time,
+          "Teams message times follow the app language", str(localized))
+
     tree = layout("prefs-reopen", "side")
     check("opencode.ai" not in tree, "Teams Settings links nowhere on opencode.ai",
           [l for l in tree.splitlines() if "opencode.ai" in l][:3])

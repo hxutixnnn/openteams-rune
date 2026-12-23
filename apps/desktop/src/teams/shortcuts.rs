@@ -32,6 +32,7 @@ pub(crate) fn action(ev: &KeyEvent, ch: Option<char>) -> Option<Action> {
 }
 
 pub(crate) const ROWS: &[(&str, &str)] = &[
+    ("Start new chat", "⌘N / Ctrl+N"),
     ("Find in current chat or channel", "⌘F / Ctrl+F"),
     ("Go to compose box", "⌘R / Ctrl+R"),
     ("Expand compose box", "⇧⌘X / Ctrl+Shift+X"),
