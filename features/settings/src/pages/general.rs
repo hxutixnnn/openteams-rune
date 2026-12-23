@@ -216,7 +216,8 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
         .unindexed(),
     gen_switch("settings-teams-read-receipts", "teams-read-receipts-switch", key!("rune.settings.general.row.readReceipts.title"), key!("rune.settings.general.row.readReceipts.description"), |s| s.teams_read_receipts, |x, on| x.teams_read_receipts = on)
         .keywords("teams read receipts mark read unread horizon")
-        .visible(|_, s| s.teams_mode()),
+        .visible(|_, s| s.teams_mode())
+        .omit_search_description(),
 ];
 
 /// Platform-specific terminal switch rendered below the segmented `terminal-placement` row.

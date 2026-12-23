@@ -184,13 +184,24 @@ fn read_target(cache: &Cache, chat: &str) -> Option<(i64, String)> {
 pub fn mark_all_read(session: &Session, cache: &Cache, chats: &[String], dir: Option<&Path>, send_receipts: bool) -> Vec<ReadOutcome> {
     let mut out = Vec::new();
     if !send_receipts {
-        return chats
-            .iter()
-            .map(|chat| match read_target(cache, chat) {
-                Some(_) => ReadOutcome::Read(chat.clone()),
-                None => ReadOutcome::Skipped(chat.clone()),
-            })
-            .collect();
+        let mut local = cache.load_chats();
+        let mut changed = false;
+        for chat in chats {
+            if read_target(cache, chat).is_none() {
+                out.push(ReadOutcome::Skipped(chat.clone()));
+                continue;
+            }
+            if let Some(entry) = local.iter_mut().find(|entry| &entry.id == chat) {
+                entry.unread = false;
+                entry.unread_count = 0;
+                changed = true;
+            }
+            out.push(ReadOutcome::Read(chat.clone()));
+        }
+        if changed {
+            let _ = cache.save_chats(&local);
+        }
+        return out;
     }
     let Ok(base) = messaging_base(session) else {
         return chats.iter().map(|chat| ReadOutcome::Failed(chat.clone())).collect();

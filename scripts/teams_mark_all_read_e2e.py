@@ -169,6 +169,10 @@ def read_requests(outbound, *chats):
     return out
 
 
+def cached_chats(cache):
+    return {entry["id"]: entry for entry in json.loads((cache / "chats.json").read_text())["payload"]}
+
+
 def check_read(mark, cid, arrival, client):
     assert mark["method"] == "PUT", mark
     assert mark["url"] == horizon_url(cid), mark
@@ -308,6 +312,11 @@ def case_receipts_off():
         assert badges(keys, ALPHA, BETA) == set(), keys
         assert badges(keys, QUIET) == {f"teams-unread-badge-{sid(QUIET)}"}, keys
         assert FAILED in text and "Unread (1)" in text, text
+        stored = cached_chats(cache)
+        for cid in (ALPHA, BETA):
+            assert stored[cid]["unread"] is False, stored[cid]
+            assert stored[cid]["unread_count"] == 0, stored[cid]
+        assert stored[QUIET]["unread"] is True, stored[QUIET]
         print("PASS receipts off: confirmed rows clear locally with no consumption-horizon request")
 
 

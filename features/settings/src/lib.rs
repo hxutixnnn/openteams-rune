@@ -320,7 +320,7 @@ impl Settings {
     }
 
     fn to_json_base(&self) -> Value {
-        let mut m = Map::with_capacity(43);
+        let mut m = Map::with_capacity(44);
         m.insert("showAgentPicker".into(), json!(self.show_agent));
         m.insert("appearance".into(), json!(self.scheme.name()));
         m.insert("foldUserMessages".into(), json!(self.fold_user));
