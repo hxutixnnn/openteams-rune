@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""End-to-end proof for the Help menu's diagnostics destinations, on a scratch profile.
-
-Every run gets its own RUNE_DIRS_ROOT, HOME and OPENTEAMS_RUNE_CACHE_DIR, and the Teams cache
-holds invented chats only. HARNESS_OPEN_EXTERNAL_LOG records each external open and each reveal
-instead of making it, so no browser opens and no file manager shows anything.
-
-  python3 scripts/teams_diagnostics_e2e.py --bin target/debug/opencode-desktop
-"""
-
 import argparse
 import json
 import os
@@ -23,33 +14,59 @@ TEAMS_REPO = "https://github.com/hxutixnnn/openteams-rune"
 TEAMS_ISSUES = "https://github.com/hxutixnnn/openteams-rune/issues"
 TEAMS_FEEDBACK = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=enhancement"
 TEAMS_BUG = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=bug"
-UPSTREAM_FEEDBACK = (
-    "https://github.com/anomalyco/opencode/issues/new?template=feature-request.yml",
-    "https://github.com/anomalyco/opencode-rune/issues/new?labels=enhancement",
-)
-UPSTREAM_BUG = (
-    "https://github.com/anomalyco/opencode/issues/new?template=bug-report.yml",
-    "https://github.com/anomalyco/opencode-rune/issues/new?labels=bug",
-)
+UPSTREAM_DOCS = "https://opencode.ai/docs"
+UPSTREAM_SUPPORT = "https://discord.com/invite/opencode"
+UPSTREAM_FEEDBACK_STABLE = "https://github.com/anomalyco/opencode/issues/new?template=feature-request.yml"
+UPSTREAM_BUG_STABLE = "https://github.com/anomalyco/opencode/issues/new?template=bug-report.yml"
+UPSTREAM_FEEDBACK_DEV = "https://github.com/anomalyco/opencode-rune/issues/new?labels=enhancement"
+UPSTREAM_BUG_DEV = "https://github.com/anomalyco/opencode-rune/issues/new?labels=bug"
 HELP_SUBMENU = "popup-item-app-menu-5"
-SHARE_ROW = "popup-item-app-menu-5-5"
-BUG_ROW = "popup-item-app-menu-5-6"
+WINDOW_ROWS = {
+    "documentation": "popup-item-app-menu-5-0",
+    "support": "popup-item-app-menu-5-1",
+    "github": "popup-item-app-menu-5-3",
+    "feedback": "popup-item-app-menu-5-5",
+    "bug": "popup-item-app-menu-5-6",
+}
+SECRET_LOG = "teams-diag-secret.log"
+SECRET_BODY = (
+    "MIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8QuKUpRKfFLfRYC9AIKjbJTWit"
+    "+CqvjWYzvQwECAwEAAQJAIJLixBy2qpFoS4DSmoEm"
+)
+SECRET_PEM = (
+    "rune: planted private key follows\n"
+    "-----BEGIN RSA PRIVATE KEY-----\n"
+    f"{SECRET_BODY}\n"
+    "o1q82s7MZ/PPvS0E1ieY1CwgPkzt4wY=\n"
+    "-----END RSA PRIVATE KEY-----\n"
+)
 
 
 def inspect_archive(path):
     with zipfile.ZipFile(path) as archive:
         entries = archive.namelist()
-        read = lambda name: json.loads(archive.read(name)) if name in entries else None
-        return {"entries": entries, "manifest": read("manifest.json"), "system": read("system.json")}
+        read_json = lambda name: json.loads(archive.read(name)) if name in entries else None
+        texts = {name: archive.read(name).decode("utf-8", "replace") for name in entries}
+        return {
+            "entries": entries,
+            "manifest": read_json("manifest.json"),
+            "system": read_json("system.json"),
+            "texts": texts,
+        }
 
 
-def run_case(bin_path, out, name, actions, teams):
+def run_case(bin_path, out, name, actions, teams, plant_secret=False):
     with tempfile.TemporaryDirectory() as td:
         base = pathlib.Path(td)
         root, home, cache, syn = [base / part for part in ("root", "home", "cache", "syn")]
         for path in (root, home, cache, syn):
             path.mkdir()
         fixtures.seed(syn, cache)
+        if plant_secret:
+            for log_id in ("openteams-rune.debug", "openteams-rune"):
+                logs = root / "logs" / log_id
+                logs.mkdir(parents=True)
+                (logs / SECRET_LOG).write_text(SECRET_PEM)
         script = base / "script.json"
         script.write_text(json.dumps(actions))
         external = root / "external.jsonl"
@@ -65,12 +82,10 @@ def run_case(bin_path, out, name, actions, teams):
             "TZ": "UTC",
         })
         tree_path = base / "tree.json"
-        argv = [bin_path]
-        if teams:
-            argv.append("--teams")
-        argv += ["--harness-writes", "--no-local-server", "--scene", "session", "--settle",
-                 "--realtime", "--size", "1440x900", "--scale", "1", "--script", str(script),
-                 "--tree", str(tree_path)]
+        argv = [bin_path, "--teams" if teams else "--no-teams",
+                "--harness-writes", "--no-local-server", "--scene", "session", "--settle",
+                "--realtime", "--size", "1440x900", "--scale", "1", "--script", str(script),
+                "--tree", str(tree_path)]
         result = subprocess.run(argv, env=env, text=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=120)
         out.mkdir(parents=True, exist_ok=True)
@@ -91,8 +106,8 @@ def run_case(bin_path, out, name, actions, teams):
         }
 
 
-def opens(result, kind="openExternal"):
-    return [record.get("url") for record in result["records"] if record.get("kind") == kind]
+def opens(result):
+    return [record.get("url") for record in result["records"] if record.get("kind") == "openExternal"]
 
 
 def reveals(result):
@@ -116,6 +131,12 @@ def export_actions():
     return [{"t": 0.5, "menu": "Help/ExportLogs"}, {"t": 6.0, "type": "mark", "name": "done"}]
 
 
+def upstream_urls(channel):
+    if channel == "stable":
+        return UPSTREAM_FEEDBACK_STABLE, UPSTREAM_BUG_STABLE
+    return UPSTREAM_FEEDBACK_DEV, UPSTREAM_BUG_DEV
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", default=os.environ.get("OPENTEAMS_RUNE_BIN", "target/debug/opencode-desktop"))
@@ -133,35 +154,25 @@ def main():
             print(f"FAIL {name}: {summary}", file=sys.stderr)
             print(result["output"][-1200:], file=sys.stderr)
 
-    native_cases = (
-        ("01-teams-native-feedback", "Help/ShareFeedback", (TEAMS_FEEDBACK,), True),
-        ("02-teams-native-bug", "Help/ReportBug", (TEAMS_BUG,), True),
-        ("03-teams-native-documentation", "Help/Documentation", (TEAMS_REPO,), True),
-        ("04-teams-native-support", "Help/SupportForum", (TEAMS_ISSUES,), True),
-        ("05-upstream-native-feedback", "Help/ShareFeedback", UPSTREAM_FEEDBACK, False),
-        ("06-upstream-native-bug", "Help/ReportBug", UPSTREAM_BUG, False),
-    )
-    for name, menu, allowed, teams in native_cases:
-        result = run_case(args.bin, out, name, open_actions(menu), teams)
+    def single(name, result, expected):
         recorded = opens(result)
         check(name, result,
-              result["exit"] == 0 and len(recorded) == 1 and recorded[0] in allowed
+              result["exit"] == 0 and len(recorded) == 1 and recorded[0] == expected
               and reveals(result) == [])
 
-    for name, row, expected in (
-        ("07-teams-window-feedback", SHARE_ROW, TEAMS_FEEDBACK),
-        ("08-teams-window-bug", BUG_ROW, TEAMS_BUG),
-    ):
-        result = run_case(args.bin, out, name, window_actions(row), True)
-        check(name, result, result["exit"] == 0 and opens(result) == [expected] and reveals(result) == [])
-
-    export = run_case(args.bin, out, "09-teams-export-logs", export_actions(), True)
-    archives = export["archives"]
+    export = run_case(args.bin, out, "00-teams-export-logs", export_actions(), True, plant_secret=True)
     archive = export["archive"] or {}
     manifest = archive.get("manifest") or {}
     system = archive.get("system") or {}
+    texts = archive.get("texts") or {}
     identity = (system.get("app") or {}).get("name")
-    check("09-teams-export-logs", export,
+    channel = manifest.get("channel")
+    redacted_files = (manifest.get("redaction_summary") or {}).get("redactedFilesCount")
+    secret_entry = next((name for name in texts if name.endswith(SECRET_LOG)), None)
+    secret_text = texts.get(secret_entry, "")
+    leaks = sorted(name for name, text in texts.items() if SECRET_BODY in text)
+    archives = export["archives"]
+    check("00-teams-export-logs", export,
           export["exit"] == 0
           and len(archives) == 1
           and pathlib.Path(archives[0]).parent == pathlib.Path(export["downloads"])
@@ -170,14 +181,45 @@ def main():
           and opens(export) == []
           and manifest.get("name") == "OpenTeams Rune"
           and manifest.get("redaction_applied") is True
-          and identity == "OpenTeams Rune",
-          f"archive={archives} identity={identity} "
-          f"manifest_name={manifest.get('name')} redaction_applied={manifest.get('redaction_applied')}")
+          and isinstance(redacted_files, int) and redacted_files > 0
+          and identity == "OpenTeams Rune"
+          and secret_entry is not None
+          and "<REDACTED_PRIVATE_KEY>" in secret_text
+          and leaks == [],
+          f"channel={channel} archive={archives} identity={identity} "
+          f"manifest_name={manifest.get('name')} redacted_files={redacted_files} "
+          f"secret_entry={secret_entry} leaks={leaks}")
+
+    feedback_url, bug_url = upstream_urls(channel)
+    print(f"channel={channel} upstream feedback={feedback_url} bug={bug_url}")
+
+    native_cases = (
+        ("01-teams-native-feedback", "Help/ShareFeedback", TEAMS_FEEDBACK, True),
+        ("02-teams-native-bug", "Help/ReportBug", TEAMS_BUG, True),
+        ("03-teams-native-documentation", "Help/Documentation", TEAMS_REPO, True),
+        ("04-teams-native-support", "Help/SupportForum", TEAMS_ISSUES, True),
+        ("05-upstream-native-feedback", "Help/ShareFeedback", feedback_url, False),
+        ("06-upstream-native-bug", "Help/ReportBug", bug_url, False),
+        ("07-upstream-native-documentation", "Help/Documentation", UPSTREAM_DOCS, False),
+        ("08-upstream-native-support", "Help/SupportForum", UPSTREAM_SUPPORT, False),
+    )
+    for name, menu, expected, teams in native_cases:
+        single(name, run_case(args.bin, out, name, open_actions(menu), teams), expected)
+
+    window_cases = (
+        ("09-teams-window-documentation", "documentation", TEAMS_REPO),
+        ("10-teams-window-support", "support", TEAMS_ISSUES),
+        ("11-teams-window-github", "github", TEAMS_REPO),
+        ("12-teams-window-feedback", "feedback", TEAMS_FEEDBACK),
+        ("13-teams-window-bug", "bug", TEAMS_BUG),
+    )
+    for name, row, expected in window_cases:
+        single(name, run_case(args.bin, out, name, window_actions(WINDOW_ROWS[row]), True), expected)
 
     if failures:
-        print(f"DIAGNOSTICS E2E CHECKS FAILED ({len(failures)}/9): {', '.join(failures)}", file=sys.stderr)
+        print(f"DIAGNOSTICS E2E CHECKS FAILED ({len(failures)}/14): {', '.join(failures)}", file=sys.stderr)
         sys.exit(1)
-    print("ALL DIAGNOSTICS E2E CHECKS PASSED (9/9)")
+    print("ALL DIAGNOSTICS E2E CHECKS PASSED (14/14)")
 
 
 if __name__ == "__main__":
