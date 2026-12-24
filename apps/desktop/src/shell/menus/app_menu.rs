@@ -42,6 +42,7 @@ const TEAMS_REPO: &str = "https://github.com/hxutixnnn/openteams-rune";
 const TEAMS_ISSUES: &str = "https://github.com/hxutixnnn/openteams-rune/issues";
 const TEAMS_FEEDBACK: &str = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=enhancement";
 const TEAMS_BUG: &str = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=bug";
+const TEAMS_REPORT: &str = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=bug";
 const HELP_MENU: usize = 5;
 const DOCS: &str = "https://opencode.ai/docs";
 const SUPPORT: &str = "https://discord.com/invite/opencode";
@@ -60,6 +61,10 @@ pub(crate) const fn help_feedback(teams: bool) -> &'static str {
 
 pub(crate) const fn help_bug(teams: bool) -> &'static str {
     if teams { TEAMS_BUG } else { BUG_URL }
+}
+
+pub(crate) const fn help_report(teams: bool) -> &'static str {
+    if teams { TEAMS_REPORT } else { BUG_URL }
 }
 
 /// What an item does.
@@ -182,10 +187,11 @@ const MENUS: [(&str, opencode_i18n::Key, &[Row]); 6] = [
 ];
 
 /// Teams' Help menu, in Help's row positions so an item's id still names its act.
-const TEAMS_HELP: [Row; 7] = [
+const TEAMS_HELP: [Row; 8] = [
     it(opencode_i18n::key!("rune.menu.teams.documentation"), Act::Open(help_docs(true)), Keys::None),
     it(opencode_i18n::key!("desktop.menu.supportForum"), Act::Open(help_support(true)), Keys::None),
     it(opencode_i18n::key!("desktop.menu.exportLogs"), Act::ExportLogs, Keys::None),
+    it(opencode_i18n::key!("rune.menu.teams.reportProblem"), Act::Open(help_report(true)), Keys::None),
     it(opencode_i18n::key!("rune.menu.teams.github"), Act::Open(TEAMS_REPO), Keys::None),
     None,
     it(opencode_i18n::key!("desktop.menu.shareFeedback"), Act::Open(help_feedback(true)), Keys::None),

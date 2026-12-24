@@ -14,6 +14,7 @@ TEAMS_REPO = "https://github.com/hxutixnnn/openteams-rune"
 TEAMS_ISSUES = "https://github.com/hxutixnnn/openteams-rune/issues"
 TEAMS_FEEDBACK = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=enhancement"
 TEAMS_BUG = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=bug"
+TEAMS_REPORT = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=bug"
 UPSTREAM_DOCS = "https://opencode.ai/docs"
 UPSTREAM_SUPPORT = "https://discord.com/invite/opencode"
 UPSTREAM_FEEDBACK_STABLE = "https://github.com/anomalyco/opencode/issues/new?template=feature-request.yml"
@@ -24,9 +25,20 @@ HELP_SUBMENU = "popup-item-app-menu-5"
 WINDOW_ROWS = {
     "documentation": "popup-item-app-menu-5-0",
     "support": "popup-item-app-menu-5-1",
-    "github": "popup-item-app-menu-5-3",
-    "feedback": "popup-item-app-menu-5-5",
-    "bug": "popup-item-app-menu-5-6",
+    "report": "popup-item-app-menu-5-3",
+    "github": "popup-item-app-menu-5-4",
+    "feedback": "popup-item-app-menu-5-6",
+    "bug": "popup-item-app-menu-5-7",
+}
+STRUCTURED = {
+    "perf.json",
+    "perf/rune-perf-v1.json",
+    "system.json",
+    "settings.json",
+    "plugins.json",
+    "servers.json",
+    "browser.json",
+    "crash.json",
 }
 SECRET_LOG = "teams-diag-secret.log"
 SECRET_BODY = (
@@ -172,6 +184,7 @@ def main():
     listed_secret = any(name.endswith(SECRET_LOG) for name in included)
     secret_text = texts.get(secret_entry, "")
     leaks = sorted(name for name, text in texts.items() if SECRET_BODY in text)
+    entries = set(archive.get("entries") or [])
     archives = export["archives"]
     check("00-teams-export-logs", export,
           export["exit"] == 0
@@ -180,16 +193,19 @@ def main():
           and [os.path.realpath(path) for path in reveals(export)]
           == [os.path.realpath(path) for path in archives]
           and opens(export) == []
+          and manifest.get("schema") == "opencode.debug.manifest.v2"
           and manifest.get("name") == "OpenTeams Rune"
           and manifest.get("redaction_applied") is True
           and listed_secret
           and identity == "OpenTeams Rune"
+          and STRUCTURED <= entries
+          and STRUCTURED <= set(included)
           and secret_entry is not None
           and "<REDACTED_PRIVATE_KEY>" in secret_text
           and leaks == [],
           f"channel={channel} archive={archives} identity={identity} "
           f"manifest_name={manifest.get('name')} listed_secret={listed_secret} "
-          f"secret_entry={secret_entry} leaks={leaks}")
+          f"structured={sorted(STRUCTURED - entries)} secret_entry={secret_entry} leaks={leaks}")
 
     feedback_url, bug_url = upstream_urls(channel)
     print(f"channel={channel} upstream feedback={feedback_url} bug={bug_url}")
@@ -199,28 +215,31 @@ def main():
         ("02-teams-native-bug", "Help/ReportBug", TEAMS_BUG, True),
         ("03-teams-native-documentation", "Help/Documentation", TEAMS_REPO, True),
         ("04-teams-native-support", "Help/SupportForum", TEAMS_ISSUES, True),
-        ("05-upstream-native-feedback", "Help/ShareFeedback", feedback_url, False),
-        ("06-upstream-native-bug", "Help/ReportBug", bug_url, False),
-        ("07-upstream-native-documentation", "Help/Documentation", UPSTREAM_DOCS, False),
-        ("08-upstream-native-support", "Help/SupportForum", UPSTREAM_SUPPORT, False),
+        ("05-teams-native-report", "Help/ReportProblem", TEAMS_REPORT, True),
+        ("06-upstream-native-feedback", "Help/ShareFeedback", feedback_url, False),
+        ("07-upstream-native-bug", "Help/ReportBug", bug_url, False),
+        ("08-upstream-native-documentation", "Help/Documentation", UPSTREAM_DOCS, False),
+        ("09-upstream-native-support", "Help/SupportForum", UPSTREAM_SUPPORT, False),
+        ("10-upstream-native-report", "Help/ReportProblem", bug_url, False),
     )
     for name, menu, expected, teams in native_cases:
         single(name, run_case(args.bin, out, name, open_actions(menu), teams), expected)
 
     window_cases = (
-        ("09-teams-window-documentation", "documentation", TEAMS_REPO),
-        ("10-teams-window-support", "support", TEAMS_ISSUES),
-        ("11-teams-window-github", "github", TEAMS_REPO),
-        ("12-teams-window-feedback", "feedback", TEAMS_FEEDBACK),
-        ("13-teams-window-bug", "bug", TEAMS_BUG),
+        ("11-teams-window-report", "report", TEAMS_REPORT),
+        ("12-teams-window-documentation", "documentation", TEAMS_REPO),
+        ("13-teams-window-support", "support", TEAMS_ISSUES),
+        ("14-teams-window-github", "github", TEAMS_REPO),
+        ("15-teams-window-feedback", "feedback", TEAMS_FEEDBACK),
+        ("16-teams-window-bug", "bug", TEAMS_BUG),
     )
     for name, row, expected in window_cases:
         single(name, run_case(args.bin, out, name, window_actions(WINDOW_ROWS[row]), True), expected)
 
     if failures:
-        print(f"DIAGNOSTICS E2E CHECKS FAILED ({len(failures)}/14): {', '.join(failures)}", file=sys.stderr)
+        print(f"DIAGNOSTICS E2E CHECKS FAILED ({len(failures)}/17): {', '.join(failures)}", file=sys.stderr)
         sys.exit(1)
-    print("ALL DIAGNOSTICS E2E CHECKS PASSED (14/14)")
+    print("ALL DIAGNOSTICS E2E CHECKS PASSED (17/17)")
 
 
 if __name__ == "__main__":

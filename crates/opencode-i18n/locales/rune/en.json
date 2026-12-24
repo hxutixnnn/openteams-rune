@@ -313,6 +313,7 @@
   "rune.menu.file.closeAll": "Close All",
   "rune.menu.teams.documentation": "OpenTeams Rune Documentation",
   "rune.menu.teams.github": "OpenTeams Rune on GitHub",
+  "rune.menu.teams.reportProblem": "Report a Problem",
   "rune.message.quote": "Quote",
   "rune.model.favorited": "Favorited",
   "rune.notice.backgroundShell": "Background shell",
