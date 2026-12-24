@@ -183,6 +183,7 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         .children(crate::teams::enabled().then(|| crate::teams::sidebar_unread_bar(s, p)))
         .children(filter_empty.then(|| crate::teams::sidebar_filter_empty(p)))
         .child(scroller(p, "inbox-scroll", list).grow(1.0))
+        .children(crate::teams::enabled().then(|| crate::teams::channels::section(s, p)).flatten())
         .children(crate::teams::enabled().then(|| crate::teams::hidden_chats_section(s, p)).flatten())
         .children((ui.working_placement == WorkingPlacement::Shelf && !order.group(Group::Working).is_empty()).then(|| working(s, p, &order, inset)))
 }

@@ -164,14 +164,15 @@ pub struct Message {
     pub translation: Option<Translation>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct ChannelRef {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct TeamSection {
+    pub id: String,
     pub name: String,
     pub channels: Vec<ChannelRef>,
 }

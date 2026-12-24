@@ -784,7 +784,7 @@ mod directory;
 pub use directory::*;
 mod new_chat;
 pub use new_chat::*;
-mod channels;
+pub mod channels;
 pub use channels::*;
 mod contacts;
 pub use contacts::*;

@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+import copy
+import json
+import os
+import pathlib
+import tempfile
+import threading
+import time
+
+import teams_batch2_fixtures as fx
+
+OUT = pathlib.Path(os.environ.get("CHANNEL_POSTS_PROOF_OUT", "target/channel-posts-proof"))
+CHAT = "chat-channel-posts-1"
+TEAM = "00000000-0000-0000-0000-0000000000d2"
+CHANNEL = "general-channel"
+BASE = "https://graph.microsoft.com/beta"
+POSTS_URL = f"{BASE}/teams/{TEAM}/channels/{CHANNEL}/messages?$expand=replies"
+POST_URL = f"{BASE}/teams/{TEAM}/channels/{CHANNEL}/messages"
+REPLY_URL = f"{BASE}/teams/{TEAM}/channels/{CHANNEL}/messages/post-1/replies"
+
+
+def post(post_id, sender, content, replies=None):
+    return {
+        "id": post_id,
+        "from": {"user": {"displayName": sender}},
+        "body": {"contentType": "html", "content": content},
+        "createdDateTime": "2026-12-13T09:00:00Z",
+        "replies": replies or [],
+    }
+
+
+def reply(reply_id, sender, content):
+    return {
+        "id": reply_id,
+        "from": {"user": {"displayName": sender}},
+        "body": {"contentType": "html", "content": content},
+        "createdDateTime": "2026-12-13T09:05:00Z",
+    }
+
+
+def fixture(root, posts=None, create_status=201):
+    syn, cache, outbound = root / "syn", root / "cache", root / "outbound.jsonl"
+    chats = [fx.chat(CHAT, "Channel Posts Proof")]
+    messages = {CHAT: [fx.message(CHAT, "m1", fx.SAM, "Sam Sample", "<p>Hello</p>")]}
+    fx.seed(syn, cache, chats, messages)
+    fx.graph_fixture(syn, "teams", {"value": [{"id": TEAM, "displayName": "Engineering"}]})
+    fx.graph_fixture(syn, f"channels-{TEAM}", {"value": [{"id": CHANNEL, "displayName": "General"}]})
+    posts = posts if posts is not None else [
+        post("post-1", "Sam Sample", "<p>Launch plan</p>", [reply("reply-1", "Ada Example", "<p>Looks good</p>")]),
+    ]
+    fx.graph_fixture(syn, f"posts-{CHANNEL}", {"value": posts})
+    fx.graph_fixture(syn, "create-post", post("post-new", "Synthetic User", "<p>Hello channel</p>"), create_status)
+    fx.graph_fixture(syn, "create-reply", reply("reply-new", "Synthetic User", "<p>Reply text</p>"))
+    return syn, cache, outbound
+
+
+def open_channel(t=0.9):
+    return [
+        {"t": 0.5, "type": "tap", "key": "teams-channels-toggle", "wait_s": 10},
+        {"t": t, "type": "tap", "key": f"teams-channel-{CHANNEL}", "wait_s": 10},
+    ]
+
+
+def update_posts(syn, posts, delay):
+    def run():
+        time.sleep(delay)
+        fx.graph_fixture(syn, f"posts-{CHANNEL}", {"value": posts})
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    return worker
+
+
+def graph_requests(outbound):
+    return [(row["method"], row["url"], row.get("body")) for row in fx.graph_calls(outbound)]
+
+
+def notifications(outbound):
+    return [row for row in fx.records(outbound) if row.get("type") == "notification"]
+
+
+def follow_state(cache):
+    return json.loads((cache / "teams_channel_follows.json").read_text())["payload"]
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        outbound.write_text("")
+        tree = fx.run_case(
+            "01-read-posts",
+            open_channel() + [{"t": 2.3, "type": "mark", "name": "read"}],
+            syn, cache, outbound, OUT,
+        )
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert "teams-channel-dialog" in keys, keys
+        assert "teams-channel-post-post-1" in keys and "teams-channel-reply-reply-1" in keys, keys
+        assert "Sam Sample: Launch plan" in text and "Ada Example: Looks good" in text, text
+        assert graph_requests(outbound) == [
+            ("GET", f"{BASE}/me/joinedTeams", None),
+            ("GET", f"{BASE}/teams/{TEAM}/channels", None),
+            ("GET", POSTS_URL, None),
+        ], graph_requests(outbound)
+        print("PASS a channel opens with its posts, replies and exact Graph reads")
+
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        outbound.write_text("")
+        tree = fx.run_case(
+            "02-post",
+            open_channel() + [
+                {"t": 1.9, "type": "click", "key": "teams-channel-composer", "wait_s": 10},
+                {"t": 2.2, "type": "type", "text": "Hello channel"},
+                {"t": 3.0, "type": "tap", "key": "teams-channel-send", "wait_s": 10},
+                {"t": 4.1, "type": "mark", "name": "posted"},
+            ],
+            syn, cache, outbound, OUT,
+        )
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert "teams-channel-post-post-new" in keys and "Hello channel" in text, text
+        post_call = [row for row in fx.graph_calls(outbound) if row["method"] == "POST"]
+        assert post_call == [{
+            "type": "graph",
+            "method": "POST",
+            "url": POST_URL,
+            "authorization": "Bearer synthetic-graph",
+            "body": {"body": {"contentType": "html", "content": "<p>Hello channel</p>"}},
+        }], post_call
+        print("PASS the channel composer posts the exact Graph HTML body and shows the new post")
+
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        outbound.write_text("")
+        tree = fx.run_case(
+            "03-reply",
+            open_channel() + [
+                {"t": 1.9, "type": "tap", "key": "teams-channel-reply-post-1", "wait_s": 10},
+                {"t": 2.2, "type": "click", "key": "teams-channel-composer", "wait_s": 10},
+                {"t": 2.5, "type": "type", "text": "Reply text"},
+                {"t": 3.3, "type": "tap", "key": "teams-channel-send", "wait_s": 10},
+                {"t": 4.4, "type": "mark", "name": "replied"},
+            ],
+            syn, cache, outbound, OUT,
+        )
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert "teams-channel-reply-reply-new" in keys and "Reply text" in text, text
+        post_call = [row for row in fx.graph_calls(outbound) if row["method"] == "POST"]
+        assert post_call == [{
+            "type": "graph",
+            "method": "POST",
+            "url": REPLY_URL,
+            "authorization": "Bearer synthetic-graph",
+            "body": {"body": {"contentType": "html", "content": "<p>Reply text</p>"}},
+        }], post_call
+        print("PASS replying in a thread posts to the Graph replies endpoint")
+
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td), create_status=403)
+        outbound.write_text("")
+        tree = fx.run_case(
+            "04-post-failure",
+            open_channel() + [
+                {"t": 1.9, "type": "click", "key": "teams-channel-composer", "wait_s": 10},
+                {"t": 2.2, "type": "type", "text": "Hello channel"},
+                {"t": 3.0, "type": "tap", "key": "teams-channel-send", "wait_s": 10},
+                {"t": 4.0, "type": "mark", "name": "failed"},
+            ],
+            syn, cache, outbound, OUT,
+        )
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert "teams-channel-post-post-new" not in keys, keys
+        assert "Could not update the channel" in text and "Teams HTTP 403" in text, text
+        print("PASS a rejected channel post raises the failure toast")
+
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        outbound.write_text("")
+        updated = [post("post-1", "Sam Sample", "<p>Launch plan</p>"), post("post-2", "Sam Sample", "<p>New post</p>")]
+        worker = update_posts(syn, updated, 4.2)
+        tree = fx.run_case(
+            "05-follow-channel",
+            open_channel() + [
+                {"t": 2.2, "type": "tap", "key": "teams-channel-follow", "wait_s": 10},
+                {"t": 6.2, "type": "mark", "name": "notified"},
+            ],
+            syn, cache, outbound, OUT,
+            extra_env={"OPENTEAMS_RUNE_SYNTHETIC_CHANNEL_POLL_MS": "150"},
+        )
+        worker.join(timeout=2)
+        notes = notifications(outbound)
+        assert len(notes) == 1, notes
+        assert notes[0]["chat"] == CHANNEL and notes[0]["messageId"] == "post-2", notes[0]
+        assert notes[0]["title"] == "Teams · General" and notes[0]["body"] == "Sam Sample: New post", notes[0]
+        state = follow_state(cache)
+        assert state["channels"][CHANNEL] == ["post-1", "post-2"], state
+        print("PASS following a channel notifies once for a new post and persists seen posts")
+
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        outbound.write_text("")
+        updated = [post("post-1", "Sam Sample", "<p>Launch plan</p>"), post("post-2", "Sam Sample", "<p>New post</p>")]
+        worker = update_posts(syn, updated, 4.6)
+        tree = fx.run_case(
+            "06-muted-channel",
+            open_channel() + [
+                {"t": 2.2, "type": "tap", "key": "teams-channel-follow", "wait_s": 10},
+                {"t": 2.8, "type": "tap", "key": "teams-channel-mute", "wait_s": 10},
+                {"t": 6.6, "type": "mark", "name": "muted"},
+            ],
+            syn, cache, outbound, OUT,
+            extra_env={"OPENTEAMS_RUNE_SYNTHETIC_CHANNEL_POLL_MS": "150"},
+        )
+        worker.join(timeout=2)
+        assert notifications(outbound) == [], notifications(outbound)
+        state = follow_state(cache)
+        assert state["channels"][CHANNEL] == ["post-1", "post-2"] and CHANNEL in state["muted"], state
+        print("PASS a muted channel suppresses notifications while recording seen posts")
+
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        outbound.write_text("")
+        updated = [post("post-1", "Sam Sample", "<p>Launch plan</p>", [
+            reply("reply-1", "Ada Example", "<p>Looks good</p>"),
+            reply("reply-new", "Ada Example", "<p>New reply</p>"),
+        ])]
+        worker = update_posts(syn, updated, 4.4)
+        fx.run_case(
+            "07-follow-thread",
+            open_channel() + [
+                {"t": 2.1, "type": "tap", "key": "teams-channel-follow-thread-post-1", "wait_s": 10},
+                {"t": 6.4, "type": "mark", "name": "thread"},
+            ],
+            syn, cache, outbound, OUT,
+            extra_env={"OPENTEAMS_RUNE_SYNTHETIC_CHANNEL_POLL_MS": "150"},
+        )
+        worker.join(timeout=2)
+        notes = notifications(outbound)
+        assert len(notes) == 1, notes
+        assert notes[0]["chat"] == CHANNEL and notes[0]["messageId"] == "reply-new", notes[0]
+        assert notes[0]["body"] == "Ada Example: New reply", notes[0]
+        state = follow_state(cache)
+        assert state["threads"][f"{CHANNEL}::post-1"] == ["reply-1", "reply-new"], state
+        print("PASS following a thread notifies once for its new reply")
+
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        outbound.write_text("")
+        updated = [post("post-1", "Sam Sample", "<p>Launch plan</p>"), post("post-2", "Sam Sample", "<p>New post</p>")]
+        worker = update_posts(syn, updated, 7.8)
+        actions = [
+            {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+            {"t": 0.9, "type": "type", "text": "/settings"},
+            {"t": 1.5, "type": "key", "name": "Enter"},
+            {"t": 2.1, "type": "wheel", "x": 900, "y": 600, "dy": -480},
+            {"t": 2.5, "type": "tap", "key": "teams-notify-channels-switch", "wait_s": 10},
+            {"t": 3.2, "type": "tap", "key": "settings-back", "wait_s": 10},
+            {"t": 3.8, "type": "tap", "key": "teams-channels-toggle", "wait_s": 10},
+            {"t": 4.2, "type": "tap", "key": f"teams-channel-{CHANNEL}", "wait_s": 10},
+            {"t": 5.2, "type": "tap", "key": "teams-channel-follow", "wait_s": 10},
+            {"t": 9.4, "type": "mark", "name": "rules"},
+        ]
+        fx.run_case(
+            "08-channel-rule-off",
+            actions,
+            syn, cache, outbound, OUT,
+            extra_env={"OPENTEAMS_RUNE_SYNTHETIC_CHANNEL_POLL_MS": "150"},
+        )
+        worker.join(timeout=2)
+        assert notifications(outbound) == [], notifications(outbound)
+        state = follow_state(cache)
+        assert state["channels"][CHANNEL] == ["post-1", "post-2"], state
+        print("PASS Followed channels off suppresses channel notifications while keeping seen posts")
+
+    print("ALL CHANNEL POSTS E2E CHECKS PASSED (8/8)")
+
+
+if __name__ == "__main__":
+    main()

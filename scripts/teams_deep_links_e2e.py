@@ -25,6 +25,8 @@ KNOWN = "19:offline@thread.v2"
 MISSING = "19:gone@thread.v2"
 MID = "1765500000100"
 CONTEXT = quote('{"contextType":"chat"}', safe="-._~")
+TEAM = "00000000-0000-0000-0000-0000000000d1"
+CHANNEL = "19:channel@thread.tacv2"
 
 
 def esc(text):
@@ -92,6 +94,9 @@ def seed(syn, cache):
     (syn / "messages" / f"{START}.json").write_text(json.dumps(startup_msgs))
     (syn / "messages" / f"{CATALOG}.json").write_text(json.dumps(catalog_msgs))
     (syn / "messages" / f"{KNOWN}.json").write_text(json.dumps(known_msgs))
+    (syn / "graph-teams.json").write_text(json.dumps({"status": 200, "body": {"value": [{"id": TEAM, "displayName": "Deep Team"}]}}))
+    (syn / f"graph-channels-{TEAM}.json").write_text(json.dumps({"status": 200, "body": {"value": [{"id": CHANNEL, "displayName": "General"}]}}))
+    (syn / f"graph-posts-{CHANNEL}.json").write_text(json.dumps({"status": 200, "body": {"value": [{"id": "ch-post", "from": {"user": {"displayName": "Sam Sample"}}, "body": {"contentType": "html", "content": "<p>Channel note</p>"}, "createdDateTime": "2026-12-13T09:03:00Z", "replies": []}]}}))
     (syn / "search-target.json").write_text(json.dumps({"message": {
         "id": MID,
         "content": "<p>Linked message body</p>",
@@ -285,17 +290,19 @@ def main():
             assert f"teams-search-highlight-{row(CATALOG, MID)}" in keys, sorted(k for k in keys if "highlight" in k)
             print(f"PASS {spelling} is read as the same message link")
 
-        rejected = f"{HOST}/l/channel/19%3Achannel%40thread.tacv2/General?groupId=00000000-0000-0000-0000-0000000000d1"
-        tree, err = run_case("07-channel-rejected", [
-            {"t": 0.3, "open_url": rejected},
-            {"t": 1.6, "type": "mark", "name": "ignored"},
+        channel_link = f"{HOST}/l/channel/{esc(CHANNEL)}/General?groupId={TEAM}"
+        tree, err = run_case("07-channel-open", [
+            {"t": 0.3, "open_url": channel_link},
+            {"t": 2.4, "type": "mark", "name": "channel-opened"},
         ], syn, cache, wire)
         keys = keys_of(tree)
         assert loads(wire) == [], loads(wire)
-        assert f"teams-menu-{start_row}" in keys, "a channel link must leave the open chat alone"
-        assert "dialog.deep_link_open" not in keys, sorted(k for k in keys if k.startswith("dialog."))
-        assert "ignored a link it doesn't open" in err, err[-400:]
-        print(f"PASS {rejected} is ignored instead of reaching a chat or a folder prompt")
+        assert "teams-channel-dialog" in keys, sorted(k for k in keys if "channel" in k)
+        assert any(e.get("key") == "teams-channel-title" and e.get("text") == "General" for e in tree["elements"])
+        assert "Channel note" in all_text(tree), all_text(tree)[:400]
+        assert f"teams-menu-{start_row}" in keys, "the channel view must leave the open chat alone"
+        assert "ignored a link it doesn't open" not in err, err[-400:]
+        print(f"PASS {channel_link} opens the channel view")
 
         bare = message_link(CATALOG, MID, context=False)
         tree, err = run_case("08-message-without-context", [

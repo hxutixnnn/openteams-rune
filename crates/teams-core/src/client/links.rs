@@ -11,6 +11,7 @@ const MAX_ID: usize = 512;
 pub enum TeamsLink {
     Chat { chat_id: String },
     Message { chat_id: String, message_id: String },
+    Channel { team_id: String, channel_id: String },
 }
 
 fn valid(id: &str) -> bool {
@@ -75,6 +76,12 @@ impl TeamsLink {
             ("chat", "conversations") => Some(Self::Chat { chat_id: chat.clone() }),
             ("message", message) if chat_context(&url) && valid(message) => {
                 Some(Self::Message { chat_id: chat.clone(), message_id: message.to_string() })
+            }
+            ("channel", _) if !tail.is_empty() => {
+                let team_id = url.query_pairs().find(|(key, _)| key == "groupId")
+                    .map(|(_, value)| value.into_owned())
+                    .filter(|value| valid(value))?;
+                Some(Self::Channel { team_id, channel_id: chat.clone() })
             }
             _ => None,
         }

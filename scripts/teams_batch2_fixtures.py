@@ -145,3 +145,11 @@ def run_case(name, actions, syn, cache, outbound, out, push_payload=None, push_p
         (out / f"{name}.log").write_text(result.stdout + "\n" + result.stderr)
         assert result.returncode == 0, (name, result.returncode, result.stderr[-1200:])
         return json.loads(tree_path.read_text())
+
+
+def graph_fixture(syn, op, body=None, status=200):
+    (syn / f"graph-{op}.json").write_text(json.dumps({"status": status, "body": body if body is not None else {}}))
+
+
+def graph_calls(path):
+    return [row for row in records(path) if row.get("type") == "graph"]

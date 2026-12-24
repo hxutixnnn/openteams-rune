@@ -49,6 +49,7 @@ mod activity;
 mod profile_photo;
 mod file_preview;
 mod auto_start;
+pub(crate) mod channels;
 
 pub use util::*;
 pub use images::*;
@@ -67,6 +68,7 @@ pub use saved::{SAVED_OVERLAY_ID, close_saved, saved_dialog};
 pub use contacts::{CONTACTS_OVERLAY_ID, close_contacts, contacts_dialog};
 pub use activity::{ACTIVITY_OVERLAY_ID, close_activity, activity_dialog};
 pub use file_preview::{FILE_PREVIEW_OVERLAY_ID, close_file_preview, file_preview_dialog};
+pub use channels::{CHANNEL_OVERLAY_ID, close_channel, channel_dialog};
 pub use own_status::{STATUS_OVERLAY_ID, close_status, profile_button, status_dialog, status_banner};
 pub use profile_card::{PROFILE_CARD_OVERLAY_ID, close_profile_card, profile_card_dialog};
 pub use inspector::*;
@@ -154,6 +156,7 @@ pub struct TeamsSlot {
     profile_photo: profile_photo::State,
     file_preview: file_preview::State,
     auto_start_applied: Option<bool>,
+    pub(super) channels: channels::State,
     uploads: HashMap<String, Vec<uploads::Upload>>,
 }
 

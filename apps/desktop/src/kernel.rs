@@ -535,6 +535,7 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
             })
             .with_dismiss(crate::teams::close_activity),
     );
+    b.register_overlay(OverlayRegistration::<App>::new(crate::teams::CHANNEL_OVERLAY_ID).with_render(crate::overlays::layer::DIALOG, |s, cx| crate::teams::channel_dialog(s, &crate::palette::pal(s.dark(cx)), cx)).with_dismiss(crate::teams::close_channel));
     b.register_overlay(OverlayRegistration::<App>::new(crate::teams::FILE_PREVIEW_OVERLAY_ID).with_render(crate::overlays::layer::DIALOG, |s, cx| crate::teams::file_preview_dialog(s, &crate::palette::pal(s.dark(cx)), cx)).with_dismiss(crate::teams::close_file_preview));
     b.register_overlay(
         OverlayRegistration::<App>::new(crate::teams::SIGNIN_OVERLAY_ID)

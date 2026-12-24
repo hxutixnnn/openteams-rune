@@ -18,6 +18,7 @@ const TICK: Duration = Duration::from_millis(40);
 
 enum Stage {
     Chat { chat_id: String, due: Instant },
+    Channel { team_id: String, channel_id: String, due: Instant },
     Message { hit: Hit, rx: Receiver<Result<Message, String>>, due: Instant },
 }
 
@@ -65,6 +66,20 @@ fn message(s: &mut App, chat_id: &str, message_id: &str) {
     });
 }
 
+fn channel_link(s: &mut App, team_id: &str, channel_id: &str, tx: &mut Tx) {
+    if super::channels::open_by_id(s, tx, team_id, channel_id) {
+        return;
+    }
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.channels.expanded = true;
+    slot.links.stage = Some(Stage::Channel {
+        team_id: team_id.to_string(),
+        channel_id: channel_id.to_string(),
+        due: Instant::now() + WAIT,
+    });
+    tx.wake_after(TICK);
+}
+
 pub(crate) fn inbound(s: &mut App, url: &str, tx: &mut Tx) -> bool {
     if !super::enabled() {
         return false;
@@ -75,6 +90,7 @@ pub(crate) fn inbound(s: &mut App, url: &str, tx: &mut Tx) -> bool {
     match link {
         TeamsLink::Chat { chat_id } => chat(s, &chat_id, tx),
         TeamsLink::Message { chat_id, message_id } => message(s, &chat_id, &message_id),
+        TeamsLink::Channel { team_id, channel_id } => channel_link(s, &team_id, &channel_id, tx),
     }
     tx.instant();
     true
@@ -96,6 +112,20 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 return true;
             }
             s.kernel.slots.get_mut(&TEAMS).links.stage = Some(Stage::Chat { chat_id, due });
+            tx.wake_after(TICK);
+            false
+        }
+        Stage::Channel { team_id, channel_id, due } => {
+            if super::channels::open_by_id(s, tx, &team_id, &channel_id) {
+                tx.instant();
+                return true;
+            }
+            let loaded = s.kernel.slots.get(&TEAMS).channels.loaded;
+            if loaded || Instant::now() >= due {
+                crate::status_toast::fail(s, "Could not open this channel.", "Teams has not listed it.");
+                return true;
+            }
+            s.kernel.slots.get_mut(&TEAMS).links.stage = Some(Stage::Channel { team_id, channel_id, due });
             tx.wake_after(TICK);
             false
         }
