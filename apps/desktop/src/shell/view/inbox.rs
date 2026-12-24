@@ -53,10 +53,11 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
             .filter(|line| match line {
                 Line::Card { at, .. } => {
                     let row = &order.rows[*at];
+                    let ok_visible = !crate::teams::is_chat_hidden(s, &row.id);
                     let ok_unread = !unread_only || crate::teams::unread_count(s, &row.id) > 0;
                     let ok_query = filter_query.is_empty()
                         || crate::teams::sidebar_chat_matches_filter(s, &row.id);
-                    ok_unread && ok_query
+                    ok_visible && ok_unread && ok_query
                 }
                 _ => filter_query.is_empty(),
             })
@@ -182,6 +183,7 @@ pub(crate) fn inbox(s: &App, p: &Pal, inset: (f32, f32)) -> El {
         .children(crate::teams::enabled().then(|| crate::teams::sidebar_unread_bar(s, p)))
         .children(filter_empty.then(|| crate::teams::sidebar_filter_empty(p)))
         .child(scroller(p, "inbox-scroll", list).grow(1.0))
+        .children(crate::teams::enabled().then(|| crate::teams::hidden_chats_section(s, p)).flatten())
         .children((ui.working_placement == WorkingPlacement::Shelf && !order.group(Group::Working).is_empty()).then(|| working(s, p, &order, inset)))
 }
 
@@ -604,6 +606,18 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
         }
         if let Some(draft) = crate::teams::sidebar_draft_badge(s, p, &info.id) {
             end = end.child(draft);
+        }
+        if crate::teams::is_meeting_chat(s, &info.id) {
+            end = end.child(
+                row()
+                    .key(format!("teams-meeting-badge-{}", info.id))
+                    .px(5.0)
+                    .py(1.0)
+                    .radius(999.0)
+                    .fill(p.info.alpha(0.16))
+                    .center()
+                    .child(text("Meeting chat").font(TextStyle::new(12.0, 440.0).lh(16.0)).color(p.info)),
+            );
         }
         let count = crate::teams::unread_count(s, &info.id);
         if count > 0 {

@@ -131,6 +131,12 @@ pub fn profile_card_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                     text(label.to_owned()).key("teams-profile-card-presence").font(CAPTION).color(color)
                 })))
             .child(control(p, "teams-profile-card-close", "Close").on_press(close_profile_card)));
+    let watched = super::watch::is_watched(s, &person.id);
+    let watch_label = if watched { "Cancel notify when available" } else { "Notify when available" };
+    let watch_id = person.id.clone();
+    let watch_name = person.name.clone();
+    dialog = dialog.child(control(p, "teams-profile-watch", watch_label)
+        .on_press(move |s: &mut App, tx: &mut Tx| super::watch::toggle(s, tx, &watch_id, &watch_name)));
     if let Some(value) = presence {
         for (key, label, content) in [
             ("teams-profile-card-note", "Status", value.note()),

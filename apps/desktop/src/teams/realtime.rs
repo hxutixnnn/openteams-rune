@@ -100,11 +100,16 @@ pub(super) fn poll(slot: &mut TeamsSlot, tx: &mut Tx) -> bool {
                 if chat.is_none() || chat == slot.selected_chat { slot.controls.refresh_pins(); }
                 chat
             }
-            Event::Incoming { chat, id, sender, preview } => {
+            Event::Incoming { chat, id, sender, preview, kind } => {
                 if !id.is_empty() && slot.selected_chat.as_ref() != Some(&chat) {
-                    slot.controls.incoming.push((chat.clone(), id, sender, preview));
+                    slot.controls.incoming.push((chat.clone(), id, sender, preview, kind));
                 }
                 Some(chat)
+            }
+            Event::Presence { person_id, availability } => {
+                super::watch::presence_available(&mut slot.watch, &person_id, &availability);
+                changed = true;
+                continue;
             }
             Event::Urgent { chat, id, at } => {
                 slot.importance.arrive(&chat, &id, at);

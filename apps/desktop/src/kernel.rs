@@ -522,6 +522,20 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
             .with_dismiss(crate::teams::close_saved),
     );
     b.register_overlay(
+        OverlayRegistration::<App>::new(crate::teams::CONTACTS_OVERLAY_ID)
+            .with_render(crate::overlays::layer::DIALOG, |s, cx| {
+                crate::teams::contacts_dialog(s, &crate::palette::pal(s.dark(cx)), cx)
+            })
+            .with_dismiss(crate::teams::close_contacts),
+    );
+    b.register_overlay(
+        OverlayRegistration::<App>::new(crate::teams::ACTIVITY_OVERLAY_ID)
+            .with_render(crate::overlays::layer::DIALOG, |s, cx| {
+                crate::teams::activity_dialog(s, &crate::palette::pal(s.dark(cx)), cx)
+            })
+            .with_dismiss(crate::teams::close_activity),
+    );
+    b.register_overlay(
         OverlayRegistration::<App>::new(crate::teams::SIGNIN_OVERLAY_ID)
             .with_render(crate::overlays::layer::DIALOG, |s, cx| {
                 crate::teams::signin_dialog(s, &crate::palette::pal(s.dark(cx)), cx)

@@ -35,6 +35,21 @@ mod mac {
         center.addNotificationRequest_withCompletionHandler(&req, None);
     }
 
+    pub fn set_badge(count: usize) {
+        use objc2::MainThreadMarker;
+        use objc2_app_kit::NSApplication;
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let app = NSApplication::sharedApplication(mtm);
+        let tile = app.dockTile();
+        if count == 0 {
+            tile.setBadgeLabel(None);
+        } else {
+            let value = count.to_string();
+            let label = NSString::from_str(&value);
+            tile.setBadgeLabel(Some(&label));
+        }
+    }
+
 }
 
 pub fn request_authorization() {
@@ -47,5 +62,12 @@ pub fn post(title: &str, body: &str, thread: &str, identifier: &str, sound: bool
     mac::post(title, body, thread, identifier, sound);
     #[cfg(not(target_os = "macos"))]
     let _ = (title, body, thread, identifier, sound);
+}
+
+pub fn set_badge(count: usize) {
+    #[cfg(target_os = "macos")]
+    mac::set_badge(count);
+    #[cfg(not(target_os = "macos"))]
+    let _ = count;
 }
 

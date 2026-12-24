@@ -60,6 +60,7 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
             menu = menu.submenu("move-section", "Move to section", sections);
         }
         menu = menu.item(Item::new("mute-chat", if crate::teams::is_chat_muted(s, &id) { "Unmute" } else { "Mute" }));
+        menu = menu.item(Item::new("hide-chat", "Hide chat"));
     }
     if group { menu = menu.item(Item::new("leave-chat", "Leave chat")); }
     let menu = menu
@@ -74,6 +75,7 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
         match picked {
             Some("pin") if teams => crate::teams::toggle_chat_pin(s, &id),
             Some("mute-chat") if teams => crate::teams::toggle_chat_mute(s, &id),
+            Some("hide-chat") if teams => crate::teams::hide_chat(s, &id),
             Some("move-up") if teams => crate::teams::move_chat(s, &id, true),
             Some("move-down") if teams => crate::teams::move_chat(s, &id, false),
             Some(action) if teams && action.starts_with("section:") => {

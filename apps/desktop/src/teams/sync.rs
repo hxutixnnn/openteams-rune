@@ -14,7 +14,7 @@ use super::util::session_id_for;
 use super::images::{PHOTO_DIR, install_image_fetch, photo_scope, start_avatar_pump, sync_image_state};
 use super::fixture::{append_pending, fixture_from_cache, fixture_json, fixture_with_pending};
 use super::lanes::{auth_live_context, fetch_messages, fetch_sidebar, mark_read_after, pump_outbox, run_lane, shared_for_chat, spawn_renew, synthetic_session, synthetic_teams_dir};
-use super::sidebar::sync_draft;
+use super::sidebar::{load_hidden, sync_draft};
 
 pub fn startup_fixture(app: &mut App) -> Option<String> {
     if !enabled() || crate::demo::requested() {
@@ -65,6 +65,9 @@ pub fn startup_fixture(app: &mut App) -> Option<String> {
         slot.rx = Some(rx);
         slot.chat_by_session = mapping;
         slot.recent_emoji = teams_core::recent_emoji::load(&cache);
+        slot.hidden_chats = load_hidden(&cache);
+        slot.watch = super::watch::from_cache(Some(&cache));
+        slot.badge_count = None;
         if live_session.is_some() {
             slot.lanes.sidebar.force();
             slot.lanes.messages.force();
@@ -106,6 +109,8 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     super::reminders::reset(s);
     super::gif::reset(s);
     super::saved::reset(s);
+    super::contacts::reset(s);
+    super::activity::reset(s);
     super::translate::reset(s);
     super::own_status::reset(s);
     super::profile_card::reset(s);
@@ -134,6 +139,9 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
         slot.realtime.connect(&sess);
         slot.session = Some(sess.clone());
         slot.cache = Some(cache.clone());
+        slot.hidden_chats = load_hidden(&cache);
+        slot.watch = super::watch::from_cache(Some(&cache));
+        slot.badge_count = None;
         slot.selected_chat = None;
         slot.generation += 1;
         slot.history = None;
@@ -348,6 +356,8 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let translate_changed = super::translate::poll(s, _tx);
     let status_changed = super::own_status::poll(s, _tx);
     let profile_card_changed = super::profile_card::poll(s, _tx);
+    let watch_changed = super::watch::poll(s, _tx);
+    let contacts_changed = super::contacts::poll(s, _tx);
     let draft_changed = sync_draft(s);
     let schedule_changed = super::schedule::poll(s, _tx);
     let reminders_changed = super::reminders::poll(s, _tx);
@@ -357,7 +367,8 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let sections_changed = super::sections::poll(s, _tx);
     let importance_changed = super::importance::poll(s, _tx);
     let changed = poll_chat(s) || live_changed || controls_changed || sections_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
-        || search_changed || saved_changed || status_changed || profile_card_changed || gif_changed || schedule_changed || reminders_changed || translate_changed || links_changed;
+        || search_changed || saved_changed || status_changed || profile_card_changed || watch_changed || contacts_changed || gif_changed || schedule_changed || reminders_changed || translate_changed || links_changed;
+    super::sidebar::sync_badge(s);
     if synthetic_teams_dir().is_some() {
         _tx.wake_after(Duration::from_millis(40));
     }

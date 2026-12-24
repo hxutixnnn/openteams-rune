@@ -26,7 +26,8 @@ pub enum Event {
     Refresh(Option<String>),
     Settings,
     Thread(Option<String>),
-    Incoming { chat: String, id: String, sender: String, preview: String },
+    Incoming { chat: String, id: String, sender: String, preview: String, kind: String },
+    Presence { person_id: String, availability: String },
     Urgent { chat: String, id: String, at: Option<u64> },
     ClearUrgent { chat: String, id: String },
     ReadByMe { chat: String, through: u64 },
@@ -308,7 +309,22 @@ pub fn start(session: Session, synthetic: Option<&Path>) -> Option<Listener> {
 
 fn notification(event: &Value, account: &str) -> Option<Event> {
     let resource = &event["resource"];
-    match event["resourceType"].as_str()? {
+    let resource_type = event["resourceType"].as_str()?;
+    if resource_type == "PresenceUpdate" {
+        let person_id = resource["mri"].as_str()
+            .or_else(|| resource["user"].as_str())
+            .or_else(|| resource["id"].as_str())?;
+        let availability = resource["availability"].as_str()
+            .or_else(|| resource["presence"]["availability"].as_str())?;
+        if person_id.is_empty() || availability.is_empty() {
+            return None;
+        }
+        return Some(Event::Presence {
+            person_id: person_id.to_string(),
+            availability: availability.to_string(),
+        });
+    }
+    match resource_type {
         "NewDraft" | "UpdateDraft" | "DeleteDraft" => return Some(Event::Drafts),
         "ConversationUpdate" | "ThreadUpdate" | "ThreadPropertyUpdate" => {
             return Some(Event::Thread(resource["id"].as_str().map(str::to_owned)));
@@ -348,6 +364,20 @@ fn notification(event: &Value, account: &str) -> Option<Event> {
             return Some(Event::Urgent { chat, id: id.to_owned(), at });
         }
     }
+    if matches!(resource_type, "MessageUpdate" | "PartialMessageUpdate") {
+        let has_reactions = props_json(&props["emotions"]).and_then(|value| value.as_array().cloned())
+            .is_some_and(|items| !items.is_empty())
+            || props["emotions"].as_array().is_some_and(|items| !items.is_empty());
+        if has_reactions && let Some(id) = resource["id"].as_str() {
+            return Some(Event::Incoming {
+                chat,
+                id: id.to_owned(),
+                sender: String::new(),
+                preview: "Reacted to a message".to_string(),
+                kind: "reaction".to_string(),
+            });
+        }
+    }
     match resource["messagetype"].as_str().unwrap_or_default() {
         "Control/Typing" | "Control/ClearTyping" if mine(sender) => None,
         "Control/Typing" => Some(Event::Typing { chat, who: Some(resource["imdisplayname"].as_str()?.to_string()) }),
@@ -360,14 +390,24 @@ fn notification(event: &Value, account: &str) -> Option<Event> {
             if own { Some(Event::ReadByMe { chat, through }) } else { Some(Event::Read { chat, through }) }
         }
         "ThreadActivity/PinnedItemsUpdate" => Some(Event::Thread(Some(chat))),
-        "Text" | "RichText/Html" if event["resourceType"] == "NewMessage" && !sender.is_empty() && !mine(sender) => {
+        "Text" | "RichText/Html" if resource_type == "NewMessage" && !sender.is_empty() && !mine(sender) => {
             let preview = crate::html::one_line(&crate::html::plain_text(resource["content"].as_str().unwrap_or_default()))
                 .chars().take(120).collect();
+            let mentions = props_json(&props["mentions"]).and_then(|value| value.as_array().cloned()).unwrap_or_default();
+            let own = format!("8:orgid:{account}");
+            let mention_me = mentions.iter().any(|entry| {
+                let mri = entry["mri"].as_str().or_else(|| entry["id"].as_str()).unwrap_or_default();
+                mri.eq_ignore_ascii_case(&own) || mri.eq_ignore_ascii_case(account)
+            });
+            let reply = props["qtdMsgs"].as_str().is_some_and(|value| !value.is_empty())
+                || props["qtdMsgs"].is_array();
+            let kind = if mention_me { "mention" } else if reply { "reply" } else { "message" };
             Some(Event::Incoming {
                 chat,
                 id: resource["id"].as_str().unwrap_or_default().to_owned(),
                 sender: resource["imdisplayname"].as_str().unwrap_or("Someone").to_owned(),
                 preview,
+                kind: kind.to_string(),
             })
         }
         _ => Some(Event::Refresh(Some(chat))),

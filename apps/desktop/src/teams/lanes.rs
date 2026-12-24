@@ -29,6 +29,7 @@ pub(crate) fn synthetic_session() -> Session {
         messaging_token: "synthetic".to_string(),
         refresh_token: "synthetic".to_string(),
         client_id: "synthetic".to_string(),
+        graph_token: "synthetic-graph".to_string(),
         ..Session::default()
     }
 }

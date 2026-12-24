@@ -395,6 +395,9 @@ static SYNTHETIC_OUTBOUND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(())
 pub fn record_notification(path: &std::ffi::OsStr, chat: &str, id: &str, title: &str, body: &str, sound: bool) {
     write_synthetic_outbound(path, &serde_json::json!({"type":"notification","chat":chat,"messageId":id,"title":title,"body":body,"sound":sound}));
 }
+pub fn record_dock_badge(path: &std::ffi::OsStr, count: usize) {
+    write_synthetic_outbound(path, &serde_json::json!({"type":"dock_badge","count":count}));
+}
 
 pub(crate) fn write_synthetic_outbound(path: &std::ffi::OsStr, line: &Value) {
     use std::io::Write as _;
@@ -783,6 +786,8 @@ mod new_chat;
 pub use new_chat::*;
 mod channels;
 pub use channels::*;
+mod contacts;
+pub use contacts::*;
 mod time;
 pub use time::*;
 pub mod links;

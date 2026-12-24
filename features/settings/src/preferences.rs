@@ -344,7 +344,8 @@ impl PreferenceRow {
                     "settings-language" | "settings-pinch-zoom" | "settings-spellcheck" | "settings-mobile-titlebar-bottom"
                     | "settings-timeline-width" | "settings-wrap-code-blocks" | "settings-scroll-to-bottom-on-submit"
                     | "settings-teams-read-receipts" | "settings-teams-notify" | "settings-teams-notify-preview"
-                    | "settings-teams-notify-sound"),
+                    | "settings-teams-notify-sound" | "settings-teams-notify-mentions"
+                    | "settings-teams-notify-reactions" | "settings-teams-notify-channels"),
                 PreferencePage::Notifications => matches!(self.key.target,
                     "settings-notifications-errors" | "settings-sounds-errors" | "settings-sounds-interface"),
                 PreferencePage::Appearance => true,

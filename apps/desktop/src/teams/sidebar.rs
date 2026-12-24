@@ -1,4 +1,4 @@
-use rune::{El, Tx, el, row, text};
+use rune::{El, Tx, col, el, row, text};
 
 use crate::App;
 use crate::palette::Pal;
@@ -7,6 +7,103 @@ use super::{CAPTION, TEAMS, enabled};
 use super::controls::{is_chat_muted, is_chat_pinned, toggle_chat_pin, toggle_chat_mute};
 use super::images::photo_version;
 use super::composer::active_session_id;
+use super::lanes::synthetic_teams_dir;
+
+pub(super) fn load_hidden(cache: &teams_core::cache::Cache) -> std::collections::HashSet<String> {
+    cache.load_json::<Vec<String>>("teams_hidden_chats.json")
+        .map(|items| items.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn save_hidden(slot: &mut super::TeamsSlot) {
+    if let Some(cache) = &slot.cache {
+        let mut ids: Vec<String> = slot.hidden_chats.iter().cloned().collect();
+        ids.sort();
+        let _ = cache.save_json("teams_hidden_chats.json", &ids);
+    }
+}
+
+pub fn is_chat_hidden(s: &App, session_id: &str) -> bool {
+    let slot = s.kernel.slots.get(&TEAMS);
+    slot.chat_by_session.get(session_id).is_some_and(|chat| slot.hidden_chats.contains(chat))
+}
+
+pub fn hide_chat(s: &mut App, session_id: &str) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let Some(chat) = slot.chat_by_session.get(session_id).cloned() else { return };
+    if slot.hidden_chats.insert(chat) {
+        save_hidden(slot);
+        slot.unread_version = slot.unread_version.wrapping_add(1);
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+    }
+}
+
+pub fn unhide_chat(s: &mut App, session_id: &str) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let Some(chat) = slot.chat_by_session.get(session_id).cloned() else { return };
+    if slot.hidden_chats.remove(&chat) {
+        save_hidden(slot);
+        slot.unread_version = slot.unread_version.wrapping_add(1);
+        slot.reaction_version = slot.reaction_version.wrapping_add(1);
+    }
+}
+
+pub fn is_meeting_chat(s: &App, session_id: &str) -> bool {
+    let ext = &s.fixture_run.fixture["teams"]["chats"][session_id];
+    ext["meeting"] == true
+        || ext["chatType"].as_str().is_some_and(|kind| kind.to_ascii_lowercase().contains("meeting"))
+}
+
+pub fn hidden_chats_section(s: &App, p: &Pal) -> Option<El> {
+    let hidden: Vec<(String, String)> = s.sessions.iter()
+        .filter(|info| is_chat_hidden(s, info.id.as_str()))
+        .map(|info| (info.id.to_string(), info.title.to_string()))
+        .collect();
+    if hidden.is_empty() {
+        return None;
+    }
+    let mut section = col().key("teams-hidden-section").w_full().gap(2.0).pt(8.0)
+        .child(row().key("teams-hidden-header").w_full().h(24.0).px(8.0).center_y()
+            .child(text("Hidden chats").font(CAPTION).color(p.muted)));
+    for (sid, title) in hidden {
+        let target = sid.clone();
+        section = section.child(row().key(format!("teams-hidden-{sid}")).w_full().min_h(30.0).px(8.0).py(3.0).gap(8.0).center_y()
+            .child(text(title).font(CAPTION).color(p.muted).grow(1.0).shrink().truncate())
+            .child(row().key(format!("teams-unhide-{sid}")).role("button").label("Unhide chat").px(7.0).py(2.0).radius(5.0)
+                .fill(p.layer1).hover(p.hover)
+                .on_press(move |s: &mut App, tx: &mut Tx| {
+                    unhide_chat(s, &target);
+                    tx.instant();
+                })
+                .child(text("Unhide").font(CAPTION).color(p.info))));
+    }
+    Some(section)
+}
+
+pub fn total_unread(s: &App) -> usize {
+    s.sessions.iter()
+        .filter(|info| !is_chat_hidden(s, info.id.as_str()) && !is_chat_muted(s, info.id.as_str()))
+        .map(|info| unread_count(s, info.id.as_str()))
+        .sum()
+}
+
+pub fn sync_badge(s: &mut App) {
+    let count = total_unread(s);
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    if slot.badge_count == Some(count) {
+        return;
+    }
+    slot.badge_count = Some(count);
+    if synthetic_teams_dir().is_some() {
+        if std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_DOCK_BADGE").is_some()
+            && let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND")
+        {
+            teams_core::client::record_dock_badge(&path, count);
+        }
+    } else {
+        teams_core::notify::set_badge(count);
+    }
+}
 
 pub fn unread_version(s: &App) -> u64 {
     s.kernel.slots.get(&TEAMS).unread_version
@@ -106,6 +203,8 @@ pub fn sidebar_filter_bar(s: &App, p: &Pal) -> El {
         .child(input.grow(1.0).shrink())
         .child(super::sections::new_section_button(p))
         .children(super::saved::button(s, p))
+        .children(super::contacts::button(s, p))
+        .children(super::activity::button(s, p))
         .children(has_text.then(|| {
             row()
                 .key("teams-sidebar-filter-clear")

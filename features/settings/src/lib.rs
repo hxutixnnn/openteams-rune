@@ -172,9 +172,8 @@ pub struct Settings {
     /// Disable the local "This computer" OpenCode server (`rune.settings`: `disableLocalServer`).
     pub disable_local_server: bool,
     pub teams_read_receipts: bool,
-    pub teams_notify: bool,
-    pub teams_notify_preview: bool,
-    pub teams_notify_sound: bool,
+    pub teams_notify: bool, pub teams_notify_preview: bool, pub teams_notify_sound: bool,
+    pub teams_notify_mentions: bool, pub teams_notify_reactions: bool, pub teams_notify_channels: bool,
     /// The dictionaries a text field's Spellcheck Languages menu chose (Desktop's
     /// `spellcheckLanguages`); none follows the system languages.
     pub spellcheck_languages: Vec<String>,
@@ -265,9 +264,8 @@ impl Default for Settings {
             background_notice_shown: false,
             disable_local_server: false,
             teams_read_receipts: true,
-            teams_notify: true,
-            teams_notify_preview: true,
-            teams_notify_sound: true,
+            teams_notify: true, teams_notify_preview: true, teams_notify_sound: true,
+            teams_notify_mentions: true, teams_notify_reactions: true, teams_notify_channels: true,
             spellcheck_languages: Vec::new(),
             // The Review plugin's store starts wrapping (`gui-plugins/src/review/index.ts:46-48`).
             mobile_diff_wrap: true,
@@ -355,9 +353,11 @@ impl Settings {
         m.insert("pinchZoom".into(), json!(self.pinch_zoom));
         m.insert("spellcheck".into(), json!(self.spellcheck));
         m.insert("teamsReadReceipts".into(), json!(self.teams_read_receipts));
-        m.insert("teamsNotify".into(), json!(self.teams_notify));
-        m.insert("teamsNotifyPreview".into(), json!(self.teams_notify_preview));
-        m.insert("teamsNotifySound".into(), json!(self.teams_notify_sound));
+        for (key, value) in [("teamsNotify", self.teams_notify), ("teamsNotifyPreview", self.teams_notify_preview),
+            ("teamsNotifySound", self.teams_notify_sound), ("teamsNotifyMentions", self.teams_notify_mentions),
+            ("teamsNotifyReactions", self.teams_notify_reactions), ("teamsNotifyChannels", self.teams_notify_channels)] {
+            m.insert(key.into(), json!(value));
+        }
         m.insert("spellcheckLanguages".into(), json!(self.spellcheck_languages));
         m.insert("mobileDiffWrap".into(), json!(self.mobile_diff_wrap));
         m.insert("mobileTitlebarPosition".into(), json!(self.mobile_titlebar.name()));
@@ -461,6 +461,9 @@ impl Settings {
             teams_notify: v["teamsNotify"].as_bool().unwrap_or(d.teams_notify),
             teams_notify_preview: v["teamsNotifyPreview"].as_bool().unwrap_or(d.teams_notify_preview),
             teams_notify_sound: v["teamsNotifySound"].as_bool().unwrap_or(d.teams_notify_sound),
+            teams_notify_mentions: v["teamsNotifyMentions"].as_bool().unwrap_or(d.teams_notify_mentions),
+            teams_notify_reactions: v["teamsNotifyReactions"].as_bool().unwrap_or(d.teams_notify_reactions),
+            teams_notify_channels: v["teamsNotifyChannels"].as_bool().unwrap_or(d.teams_notify_channels),
             mobile_diff_wrap: v["mobileDiffWrap"].as_bool().unwrap_or(d.mobile_diff_wrap),
             mobile_titlebar: TitlebarPosition::parse(v["mobileTitlebarPosition"].as_str()),
             spellcheck_languages: strings(&v["spellcheckLanguages"]),

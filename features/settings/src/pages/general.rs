@@ -230,6 +230,18 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
         .keywords("teams notifications sound audio alert")
         .visible(|_, s| s.teams_mode())
         .omit_search_description(),
+    gen_switch("settings-teams-notify-mentions", "teams-notify-mentions-switch", key!("rune.settings.general.row.teamsNotifyMentions.title"), key!("rune.settings.general.row.teamsNotifyMentions.description"), |s| s.teams_notify_mentions, |x, on| x.teams_notify_mentions = on)
+        .keywords("teams notifications mentions replies")
+        .visible(|_, s| s.teams_mode())
+        .omit_search_description(),
+    gen_switch("settings-teams-notify-reactions", "teams-notify-reactions-switch", key!("rune.settings.general.row.teamsNotifyReactions.title"), key!("rune.settings.general.row.teamsNotifyReactions.description"), |s| s.teams_notify_reactions, |x, on| x.teams_notify_reactions = on)
+        .keywords("teams notifications reactions")
+        .visible(|_, s| s.teams_mode())
+        .omit_search_description(),
+    gen_switch("settings-teams-notify-channels", "teams-notify-channels-switch", key!("rune.settings.general.row.teamsNotifyChannels.title"), key!("rune.settings.general.row.teamsNotifyChannels.description"), |s| s.teams_notify_channels, |x, on| x.teams_notify_channels = on)
+        .keywords("teams notifications channels followed threads")
+        .visible(|_, s| s.teams_mode())
+        .omit_search_description(),
 ];
 
 /// Platform-specific terminal switch rendered below the segmented `terminal-placement` row.

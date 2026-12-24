@@ -43,6 +43,9 @@ pub(crate) mod uploads;
 mod inspector;
 mod auth;
 mod links;
+mod watch;
+mod contacts;
+mod activity;
 
 pub use util::*;
 pub use images::*;
@@ -58,6 +61,8 @@ pub use importance::{delivery_options, sidebar_importance};
 pub use composer::*;
 pub use new_chat::*;
 pub use saved::{SAVED_OVERLAY_ID, close_saved, saved_dialog};
+pub use contacts::{CONTACTS_OVERLAY_ID, close_contacts, contacts_dialog};
+pub use activity::{ACTIVITY_OVERLAY_ID, close_activity, activity_dialog};
 pub use own_status::{STATUS_OVERLAY_ID, close_status, profile_button, status_dialog, status_banner};
 pub use profile_card::{PROFILE_CARD_OVERLAY_ID, close_profile_card, profile_card_dialog};
 pub use inspector::*;
@@ -137,6 +142,11 @@ pub struct TeamsSlot {
     status: own_status::State,
     profile_card: profile_card::State,
     left_chats: std::collections::HashSet<String>,
+    hidden_chats: std::collections::HashSet<String>,
+    pub badge_count: Option<usize>,
+    watch: watch::State,
+    contacts: contacts::State,
+    activity: activity::State,
     uploads: HashMap<String, Vec<uploads::Upload>>,
 }
 

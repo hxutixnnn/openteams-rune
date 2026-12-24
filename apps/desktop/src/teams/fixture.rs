@@ -256,7 +256,9 @@ pub(crate) fn fixture_json(
                     "version": first.version,
                     "messageType": first.message_type,
                     "translated": translation.is_some(),
-                    "hasTranslation": first.translation.is_some()
+                    "hasTranslation": first.translation.is_some(),
+                    "mentionsMe": first.mentions_me,
+                    "isReply": first.reply_to.is_some()
                 }));
                 if first_mine {
                     items.push(serde_json::json!({
@@ -329,12 +331,15 @@ pub(crate) fn fixture_json(
             .collect();
         out_messages.insert(sid.clone(), serde_json::Value::Array(items));
         let unread_count = if chat.unread_count > 0 { chat.unread_count } else if chat.unread { 1 } else { 0 };
+        let meeting = chat.thread_type.to_ascii_lowercase().contains("meeting")
+            || chat.id.to_ascii_lowercase().starts_with("19:meeting_");
         teams_ext.insert(
             sid.clone(),
             serde_json::json!({
                 "people": people,
                 "roster": chat.members,
                 "chatType": chat.thread_type,
+                "meeting": meeting,
                 "preview": chat.preview,
                 "lastId": chat.last_id,
                 "lastTime": teams_core::client::arrival_ms(&chat.ts),
