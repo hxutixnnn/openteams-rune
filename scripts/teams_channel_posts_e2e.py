@@ -61,9 +61,33 @@ def open_channel(t=0.9):
     ]
 
 
-def update_posts(syn, posts, delay):
+def read_follows(cache):
+    path = cache / "teams_channel_follows.json"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text())["payload"]
+    except (ValueError, KeyError):
+        return None
+
+
+def update_posts(syn, cache, posts, thread=None, muted=False, timeout=10.0):
+    def ready():
+        state = read_follows(cache)
+        if not state:
+            return False
+        if thread:
+            return thread in state.get("threads", {})
+        if not state.get("channels", {}).get(CHANNEL):
+            return False
+        return not muted or CHANNEL in state.get("muted", [])
+
     def run():
-        time.sleep(delay)
+        start = time.monotonic()
+        while time.monotonic() - start < timeout:
+            if ready():
+                break
+            time.sleep(0.05)
         fx.graph_fixture(syn, f"posts-{CHANNEL}", {"value": posts})
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
@@ -176,7 +200,7 @@ def main():
         syn, cache, outbound = fixture(pathlib.Path(td))
         outbound.write_text("")
         updated = [post("post-1", "Sam Sample", "<p>Launch plan</p>"), post("post-2", "Sam Sample", "<p>New post</p>")]
-        worker = update_posts(syn, updated, 4.2)
+        worker = update_posts(syn, cache, updated)
         tree = fx.run_case(
             "05-follow-channel",
             open_channel() + [
@@ -199,7 +223,7 @@ def main():
         syn, cache, outbound = fixture(pathlib.Path(td))
         outbound.write_text("")
         updated = [post("post-1", "Sam Sample", "<p>Launch plan</p>"), post("post-2", "Sam Sample", "<p>New post</p>")]
-        worker = update_posts(syn, updated, 4.6)
+        worker = update_posts(syn, cache, updated, muted=True)
         tree = fx.run_case(
             "06-muted-channel",
             open_channel() + [
@@ -223,7 +247,7 @@ def main():
             reply("reply-1", "Ada Example", "<p>Looks good</p>"),
             reply("reply-new", "Ada Example", "<p>New reply</p>"),
         ])]
-        worker = update_posts(syn, updated, 4.4)
+        worker = update_posts(syn, cache, updated, thread=f"{CHANNEL}::post-1")
         fx.run_case(
             "07-follow-thread",
             open_channel() + [
@@ -246,7 +270,7 @@ def main():
         syn, cache, outbound = fixture(pathlib.Path(td))
         outbound.write_text("")
         updated = [post("post-1", "Sam Sample", "<p>Launch plan</p>"), post("post-2", "Sam Sample", "<p>New post</p>")]
-        worker = update_posts(syn, updated, 7.8)
+        worker = update_posts(syn, cache, updated)
         actions = [
             {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
             {"t": 0.9, "type": "type", "text": "/settings"},
