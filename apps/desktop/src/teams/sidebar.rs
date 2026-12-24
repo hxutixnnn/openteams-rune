@@ -182,47 +182,62 @@ pub fn sidebar_filter_bar(s: &App, p: &Pal) -> El {
         .key("teams-sidebar-filter-input")
         .radius(6.0)
         .fill(p.layer1);
-    row()
+    col()
         .key("teams-sidebar-filter-bar")
         .w_full()
-        .px(8.0)
-        .pt(6.0)
-        .pb(2.0)
-        .gap(6.0)
-        .center_y()
-        .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
-            if ev.key == rune::Key::Escape && !s.kernel.slots.get(&TEAMS).sidebar_filter.text.is_empty() {
-                let slot = s.kernel.slots.get_mut(&TEAMS);
-                slot.sidebar_filter.replace_text("");
-                slot.unread_version = slot.unread_version.wrapping_add(1);
-                tx.instant();
-                return true;
-            }
-            false
-        })
-        .child(input.grow(1.0).shrink())
-        .child(super::sections::new_section_button(p))
-        .children(super::saved::button(s, p))
-        .children(super::contacts::button(s, p))
-        .children(super::activity::button(s, p))
-        .children(has_text.then(|| {
+        .gap(3.0)
+        .child(
             row()
-                .key("teams-sidebar-filter-clear")
-                .role("button")
-                .label("Clear filter")
-                .px(6.0)
-                .py(3.0)
-                .radius(4.0)
-                .fill(p.layer1)
-                .hover(p.hover)
-                .on_press(|s: &mut App, tx: &mut Tx| {
-                    let slot = s.kernel.slots.get_mut(&TEAMS);
-                    slot.sidebar_filter.replace_text("");
-                    slot.unread_version = slot.unread_version.wrapping_add(1);
-                    tx.instant();
+                .key("teams-sidebar-filter-row")
+                .w_full()
+                .px(8.0)
+                .pt(6.0)
+                .pb(2.0)
+                .gap(6.0)
+                .center_y()
+                .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| {
+                    if ev.key == rune::Key::Escape && !s.kernel.slots.get(&TEAMS).sidebar_filter.text.is_empty() {
+                        let slot = s.kernel.slots.get_mut(&TEAMS);
+                        slot.sidebar_filter.replace_text("");
+                        slot.unread_version = slot.unread_version.wrapping_add(1);
+                        tx.instant();
+                        return true;
+                    }
+                    false
                 })
-                .child(text("Clear").font(CAPTION).color(p.muted))
-        }))
+                .child(input.grow(1.0).shrink())
+                .child(super::sections::new_section_button(p))
+                .children(has_text.then(|| {
+                    row()
+                        .key("teams-sidebar-filter-clear")
+                        .role("button")
+                        .label("Clear filter")
+                        .px(6.0)
+                        .py(3.0)
+                        .radius(4.0)
+                        .fill(p.layer1)
+                        .hover(p.hover)
+                        .on_press(|s: &mut App, tx: &mut Tx| {
+                            let slot = s.kernel.slots.get_mut(&TEAMS);
+                            slot.sidebar_filter.replace_text("");
+                            slot.unread_version = slot.unread_version.wrapping_add(1);
+                            tx.instant();
+                        })
+                        .child(text("Clear").font(CAPTION).color(p.muted))
+                })),
+        )
+        .child(
+            row()
+                .key("teams-sidebar-tools")
+                .w_full()
+                .px(8.0)
+                .py(2.0)
+                .gap(4.0)
+                .center_y()
+                .children(super::saved::button(s, p))
+                .children(super::contacts::button(s, p))
+                .children(super::activity::button(s, p)),
+        )
 }
 
 pub fn sidebar_filter_empty(p: &Pal) -> El {
