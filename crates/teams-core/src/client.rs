@@ -577,7 +577,7 @@ fn prepare_message(
     client_id: &str, uploads: &[Uploaded], formatted: Option<&str>, preview: Option<&preview::Preview>,
     importance: Importance,
 ) -> Result<Value, String> {
-    if text.trim().is_empty() && uploads.is_empty() {
+    if text.trim().is_empty() && uploads.is_empty() && formatted.is_none_or(|html| html.trim().is_empty()) {
         return Err("empty message".to_string());
     }
     let mentions_json: Vec<Value> = mentions
@@ -607,7 +607,7 @@ fn prepare_message(
     });
     let html_paragraphs = || -> String {
         if text.is_empty() {
-            return String::new();
+            return formatted.map(str::to_owned).unwrap_or_default();
         }
         let base = formatted.map(str::to_owned).or_else(|| emoji_paragraphs(text)).unwrap_or_else(|| {
             text.split('\n')
@@ -788,6 +788,8 @@ mod channels;
 pub use channels::*;
 mod contacts;
 pub use contacts::*;
+pub mod profile;
+pub mod file_preview;
 mod time;
 pub use time::*;
 pub mod links;

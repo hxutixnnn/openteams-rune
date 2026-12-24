@@ -15,7 +15,7 @@ pub(crate) use files::{file_cards, share_files};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Uploaded {
-    Image { id: String, url: String },
+    Image { id: String, url: String, alt: String },
     File(Box<FileUpload>),
     Gif(super::gif::Gif),
 }
@@ -26,12 +26,14 @@ pub(crate) fn append_uploads<'a>(html: &mut String, uploads: &'a [Uploaded]) -> 
         if let Uploaded::Gif(gif) = upload {
             gif.append(html);
         }
-        if let Uploaded::Image { id, url } = upload {
+        if let Uploaded::Image { id, url, alt } = upload {
             references.push(id.as_str());
             let id = super::escape_html(id);
             let url = super::escape_html(url);
+            let alt = super::escape_html(alt);
+            let alt = if alt.is_empty() { String::new() } else { format!(r#" alt="{alt}""#) };
             html.push_str(&format!(
-                r#"<p><img id="{id}" itemid="{id}" href="{url}" target-src="{url}" src="{url}" itemtype="http://schema.skype.com/AMSImage"></p>"#
+                r#"<p><img id="{id}" itemid="{id}" href="{url}" target-src="{url}" src="{url}"{alt} itemtype="http://schema.skype.com/AMSImage"></p>"#
             ));
         }
     }
@@ -150,5 +152,5 @@ pub fn upload_image(
     if !(200..300).contains(&status) {
         return Err(format!("Upload failed (HTTP {status})"));
     }
-    Ok(Uploaded::Image { id: id.into(), url: format!("{view}/v1/objects/{id}/views/imgo") })
+    Ok(Uploaded::Image { id: id.into(), url: format!("{view}/v1/objects/{id}/views/imgo"), alt: String::new() })
 }

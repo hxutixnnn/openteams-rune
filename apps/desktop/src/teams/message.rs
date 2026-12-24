@@ -472,6 +472,8 @@ fn attachment_and_link_cards(s: &App, p: &Pal, id: &str, meta: &serde_json::Valu
                 (true, true) => "Shared file".to_string(),
             };
             let target_id = id.to_string();
+            let preview_name = name.clone();
+            let preview_url = att["url"].as_str().unwrap_or("").to_string();
             let open = att["url"].as_str().filter(|url| url.starts_with("https://")).map(|url| {
                 let url = url.to_owned();
                 row().key("teams-open-attachment").role("button").label(format!("Open {name}"))
@@ -492,6 +494,10 @@ fn attachment_and_link_cards(s: &App, p: &Pal, id: &str, meta: &serde_json::Valu
                     .fill(p.bg_base)
                     .hover(p.hover)
                     .on_press(move |s: &mut App, tx: &mut Tx| {
+                        if teams_core::client::file_preview::is_previewable(&preview_name) && preview_url.starts_with("https://") {
+                            super::file_preview::open(s, tx, preview_name.clone(), preview_url.clone());
+                            return;
+                        }
                         let slot = s.kernel.slots.get_mut(&TEAMS);
                         slot.inspector_visible = Some(true);
                         slot.inspector_tab = "shared".to_string();

@@ -238,4 +238,8 @@ impl Cache {
         }
         std::fs::rename(&tmp, &dst).map_err(|e| e.to_string())
     }
+
+    pub fn remove_image(&self, url: &str) {
+        let _ = std::fs::remove_file(self.image_path(url));
+    }
 }

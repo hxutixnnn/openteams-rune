@@ -537,7 +537,7 @@ impl ComposerHost for App {
     }
     fn composer_has_extra_payload(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if crate::teams::enabled() { return crate::teams::uploads::has_uploads(self); }
+        if crate::teams::enabled() { return crate::teams::uploads::has_uploads(self) || crate::teams::formatting::table_present(self); }
         self.kernel.slots.get(&crate::quote::QUOTE).any()
     }
     fn composer_submission_blocked(&self) -> bool {

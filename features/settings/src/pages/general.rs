@@ -242,6 +242,10 @@ pub(crate) const MAIN_PREFERENCES: &[PreferenceRow] = &[
         .keywords("teams notifications channels followed threads")
         .visible(|_, s| s.teams_mode())
         .omit_search_description(),
+    gen_switch("settings-teams-auto-start", "teams-auto-start-switch", key!("rune.settings.general.row.teamsAutoStart.title"), key!("rune.settings.general.row.teamsAutoStart.description"), |s| s.teams_auto_start, |x, on| x.teams_auto_start = on)
+        .keywords("teams auto start login launch")
+        .visible(|_, s| s.teams_mode() && cfg!(target_os = "macos"))
+        .omit_search_description(),
 ];
 
 /// Platform-specific terminal switch rendered below the segmented `terminal-placement` row.

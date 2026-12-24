@@ -173,7 +173,7 @@ pub struct Settings {
     pub disable_local_server: bool,
     pub teams_read_receipts: bool,
     pub teams_notify: bool, pub teams_notify_preview: bool, pub teams_notify_sound: bool,
-    pub teams_notify_mentions: bool, pub teams_notify_reactions: bool, pub teams_notify_channels: bool,
+    pub teams_notify_mentions: bool, pub teams_notify_reactions: bool, pub teams_notify_channels: bool, pub teams_auto_start: bool,
     /// The dictionaries a text field's Spellcheck Languages menu chose (Desktop's
     /// `spellcheckLanguages`); none follows the system languages.
     pub spellcheck_languages: Vec<String>,
@@ -265,7 +265,7 @@ impl Default for Settings {
             disable_local_server: false,
             teams_read_receipts: true,
             teams_notify: true, teams_notify_preview: true, teams_notify_sound: true,
-            teams_notify_mentions: true, teams_notify_reactions: true, teams_notify_channels: true,
+            teams_notify_mentions: true, teams_notify_reactions: true, teams_notify_channels: true, teams_auto_start: false,
             spellcheck_languages: Vec::new(),
             // The Review plugin's store starts wrapping (`gui-plugins/src/review/index.ts:46-48`).
             mobile_diff_wrap: true,
@@ -355,7 +355,7 @@ impl Settings {
         m.insert("teamsReadReceipts".into(), json!(self.teams_read_receipts));
         for (key, value) in [("teamsNotify", self.teams_notify), ("teamsNotifyPreview", self.teams_notify_preview),
             ("teamsNotifySound", self.teams_notify_sound), ("teamsNotifyMentions", self.teams_notify_mentions),
-            ("teamsNotifyReactions", self.teams_notify_reactions), ("teamsNotifyChannels", self.teams_notify_channels)] {
+            ("teamsNotifyReactions", self.teams_notify_reactions), ("teamsNotifyChannels", self.teams_notify_channels), ("teamsAutoStart", self.teams_auto_start)] {
             m.insert(key.into(), json!(value));
         }
         m.insert("spellcheckLanguages".into(), json!(self.spellcheck_languages));
@@ -464,6 +464,7 @@ impl Settings {
             teams_notify_mentions: v["teamsNotifyMentions"].as_bool().unwrap_or(d.teams_notify_mentions),
             teams_notify_reactions: v["teamsNotifyReactions"].as_bool().unwrap_or(d.teams_notify_reactions),
             teams_notify_channels: v["teamsNotifyChannels"].as_bool().unwrap_or(d.teams_notify_channels),
+            teams_auto_start: v["teamsAutoStart"].as_bool().unwrap_or(d.teams_auto_start),
             mobile_diff_wrap: v["mobileDiffWrap"].as_bool().unwrap_or(d.mobile_diff_wrap),
             mobile_titlebar: TitlebarPosition::parse(v["mobileTitlebarPosition"].as_str()),
             spellcheck_languages: strings(&v["spellcheckLanguages"]),

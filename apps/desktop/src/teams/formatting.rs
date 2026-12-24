@@ -17,6 +17,13 @@ pub(super) struct Draft {
     pub paragraph: bool,
 }
 
+#[derive(Clone, Default)]
+pub(super) struct TableDraft {
+    pub html: String,
+    pub rows: usize,
+    pub cols: usize,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub languages: Vec<String>,
@@ -24,7 +31,13 @@ pub(super) struct State {
     pub edited: HashMap<String, String>,
     pub inflight: Option<String>,
     pub form: Option<toolbar::Form>,
+    pub table: Option<TableDraft>,
+    pub table_form: Option<toolbar::TableForm>,
     expanded: bool,
+}
+
+pub(crate) fn table_present(s: &App) -> bool {
+    s.kernel.slots.get(&TEAMS).formatting.table.is_some()
 }
 
 pub(crate) fn expanded(s: &App) -> bool {
@@ -50,6 +63,8 @@ pub(super) fn restore(s: &mut App) {
     slot.formatting.languages = draft.languages;
     slot.formatting.paragraph = draft.paragraph;
     slot.formatting.form = None;
+    slot.formatting.table = None;
+    slot.formatting.table_form = None;
     let focused = s.composer.focused;
     *s.composer = draft.edit.rich().with_return_inserts_newline(slot.formatting.expanded);
     s.composer.focused = focused;
@@ -89,6 +104,8 @@ pub(super) fn start_edit(s: &mut App, tx: &mut Tx, sid: &str, id: &str) {
     slot.formatting.languages = source.map(languages).unwrap_or_default();
     slot.formatting.paragraph = source.is_some_and(rich_message);
     slot.formatting.form = None;
+    slot.formatting.table = None;
+    slot.formatting.table_form = None;
     slot.formatting.expanded = false;
     slot.previews.edit = slot.previews.edited.get(id).cloned().unwrap_or_else(||
         serde_json::from_value(meta["previewCard"].clone()).ok()).map(super::previews::Draft::existing);
@@ -101,7 +118,7 @@ pub(super) fn start_edit(s: &mut App, tx: &mut Tx, sid: &str, id: &str) {
 }
 
 pub(super) fn html(edit: &TextEdit, state: &State) -> Option<String> {
-    if !state.paragraph && edit.marks().is_empty() && edit.blocks().iter().all(|b| *b == Block::Paragraph) {
+    if !state.paragraph && edit.marks().is_empty() && edit.blocks().iter().all(|b| *b == Block::Paragraph) && state.table.is_none() {
         return None;
     }
     let raw = edit.to_html()
@@ -122,6 +139,12 @@ pub(super) fn html(edit: &TextEdit, state: &State) -> Option<String> {
         rest = after;
     }
     result.push_str(rest);
+    if let Some(table) = &state.table {
+        if edit.text.trim().is_empty() && edit.marks().is_empty() && edit.blocks().iter().all(|b| *b == Block::Paragraph) {
+            return Some(table.html.clone());
+        }
+        result.push_str(&table.html);
+    }
     Some(result)
 }
 

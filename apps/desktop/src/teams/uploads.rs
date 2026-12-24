@@ -28,6 +28,7 @@ pub(super) struct Upload {
     file: Attachment,
     state: State,
     attempt: usize,
+    alt: rune::TextEdit,
 }
 
 fn current(s: &App) -> &[Upload] {
@@ -46,6 +47,11 @@ pub(crate) fn blocked(s: &App) -> bool {
 pub(super) fn ready(s: &App, sid: &str) -> Option<Vec<Uploaded>> {
     s.kernel.slots.get(&TEAMS).uploads.get(sid).into_iter().flatten().map(|upload| {
         match &upload.state {
+            State::Ready(Uploaded::Image { id, url, .. }) => Some(Uploaded::Image {
+                id: id.clone(),
+                url: url.clone(),
+                alt: upload.alt.text.trim().to_string(),
+            }),
             State::Ready(attachment) => Some(attachment.clone()),
             _ => None,
         }
@@ -118,7 +124,7 @@ fn start(s: &mut App, sid: &str, file: Attachment, attempt: usize, index: usize)
     ) else { return };
     let synthetic = synthetic_teams_dir();
     let (sender, receiver) = channel();
-    slot.uploads.entry(sid.to_owned()).or_default().insert(index, Upload { file: file.clone(), state: State::Running(receiver, 0), attempt });
+    slot.uploads.entry(sid.to_owned()).or_default().insert(index, Upload { file: file.clone(), state: State::Running(receiver, 0), attempt, alt: rune::TextEdit::new("") });
     std::thread::spawn(move || {
         let progress = |percent| sender.send(Event::Progress(percent)).is_ok();
         let result = if file.is_image() {
@@ -176,7 +182,7 @@ pub(crate) fn chips(s: &App, p: &Pal) -> Vec<El> {
     current(s).iter().enumerate().map(|(index, upload)| {
         let file = &upload.file;
         let id = session_view::images::identity(file);
-        let mut chip = row().key(format!("teams-attachment-{index}")).h(58.0).px(8.0)
+        let mut chip = row().key(format!("teams-attachment-{index}")).h(if file.is_image() { 78.0 } else { 58.0 }).px(8.0)
             .radius(6.0).center_y().gap(8.0).fill(p.layer2);
         if file.is_image() && let Some(image) = s.composer_ext.attach.store.image_sized(file, 128.0).filter(|img| img.error().is_none()) {
             chip = chip.child(el().key("teams-upload-thumb").size(58.0, 42.0).radius(4.0).pixels_fit(image.pixels(), SurfaceFit::Fill));
@@ -186,9 +192,29 @@ pub(crate) fn chips(s: &App, p: &Pal) -> Vec<El> {
             State::Ready(_) => ("Ready to send".into(), "Remove"),
             State::Failed(error) => (error.clone(), "Remove"),
         };
-        chip = chip.child(col().w(146.0).gap(4.0)
+        let mut details = col().w(146.0).gap(4.0)
             .child(text(file.name.clone()).font(BODY_MED).color(p.text).truncate())
-            .child(text(status).font(CAPTION).color(p.muted).truncate()));
+            .child(text(status).font(CAPTION).color(p.muted).truncate());
+        if file.is_image() {
+            let alt_index = index;
+            let alt = rune_kit::TextInput::new(&upload.alt)
+                .placeholder("Alt text")
+                .label("Alt text")
+                .spellcheck(false)
+                .width(None)
+                .height(24.0)
+                .plain()
+                .on_edit_opt(move |s: &mut App| {
+                    let sid = active_session_id(s)?.to_string();
+                    Some(&mut s.kernel.slots.get_mut(&TEAMS).uploads.get_mut(&sid)?.get_mut(alt_index)?.alt)
+                })
+                .build(&opencode_ui::palette::kit(p))
+                .key(format!("teams-upload-alt-{index}"))
+                .radius(4.0)
+                .fill(p.bg_base);
+            details = details.child(alt);
+        }
+        chip = chip.child(details);
         if matches!(upload.state, State::Failed(_)) {
             let retry_id = id.clone();
             chip = chip.child(row().key(format!("teams-upload-retry-{index}")).role("button").label("Retry upload")

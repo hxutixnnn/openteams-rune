@@ -365,7 +365,8 @@ pub fn status_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         .child(row().w_full().center_y().gap(10.0)
             .child(text("Your status").font(BODY_MED).color(p.text).grow(1.0))
             .child(button(p, "teams-status-close", "Close", false).on_press(close_status)))
-        .child(tabs);
+        .child(tabs)
+        .child(super::profile_photo::row_control(s, p));
     let (submit, reset) = match draft.page {
         Page::Availability => {
             if state.me.forced && let Some(until) = state.me.until {

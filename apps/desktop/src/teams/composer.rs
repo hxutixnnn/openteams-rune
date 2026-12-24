@@ -539,7 +539,7 @@ pub(super) fn submit(s: &mut App, tx: &mut Tx, send_at: Option<i64>) -> bool {
     let Some(sid) = active_session_id(s).map(str::to_owned) else { return false };
     let slot = s.kernel.slots.get(&TEAMS);
     if slot.session.is_none() { return false; }
-    if slot.active_draft_session.as_ref() != Some(&sid) || slot.formatting.form.is_some() {
+    if slot.active_draft_session.as_ref() != Some(&sid) || slot.formatting.form.is_some() || slot.formatting.table_form.is_some() {
         crate::status_toast::fail(s, "Message not sent", "Check the active conversation and finish formatting.");
         return true;
     }
@@ -550,7 +550,7 @@ pub(super) fn submit(s: &mut App, tx: &mut Tx, send_at: Option<i64>) -> bool {
     let editing = slot.editing.is_some();
     if editing && send_at.is_some() { return true; }
     let text = s.composer.text.clone();
-    if (text.trim().is_empty() && (editing || !super::uploads::has_uploads(s))) || super::uploads::blocked(s) {
+    if (text.trim().is_empty() && (editing || !super::uploads::has_uploads(s)) && slot.formatting.table.is_none()) || super::uploads::blocked(s) {
         return true;
     }
     let (edit, preview) = super::previews::snapshot(s);

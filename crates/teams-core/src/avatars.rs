@@ -114,3 +114,11 @@ pub fn record_failure(index: &mut AvatarIndex, key: &str, now: i64) {
         },
     );
 }
+
+pub fn forget(cache: &Cache, key: &str) {
+    let mut index = load_index(cache);
+    if index.remove(key).is_some() {
+        let _ = save_index(cache, &index);
+    }
+    cache.remove_image(key);
+}

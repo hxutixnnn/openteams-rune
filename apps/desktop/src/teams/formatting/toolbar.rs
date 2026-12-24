@@ -8,7 +8,7 @@ use crate::teams::{BODY_MED, CAPTION, TEAMS, composer::active_session_id, reply_
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
-    Bold, Italic, Underline, Strike, Bullet, Numbered, Quote, Heading(u8), Paragraph, Link, Code, CodeBlock,
+    Bold, Italic, Underline, Strike, Bullet, Numbered, Quote, Heading(u8), Paragraph, Link, Code, CodeBlock, Table,
 }
 
 use Action::*;
@@ -28,6 +28,7 @@ const COMMANDS: &[(Action, &str, &str, &str, &str)] = &[
     (Link, "link", "Link", "Insert link", "⌘K"),
     (Code, "inline-code", "</>", "Inline code", "⇧⌘C"),
     (CodeBlock, "code-block", "Code block", "Code block", "⇧⌘B"),
+    (Table, "table", "Table", "Insert table", ""),
 ];
 
 impl Action {
@@ -59,6 +60,12 @@ pub(crate) struct Form {
     label: Option<TextEdit>,
     value: TextEdit,
     range: (usize, usize),
+    error: Option<&'static str>,
+}
+
+pub(crate) struct TableForm {
+    rows: TextEdit,
+    cols: TextEdit,
     error: Option<&'static str>,
 }
 
@@ -110,6 +117,13 @@ fn apply(s: &mut App, tx: &mut Tx, action: Action) {
     if slot.active_draft_session != current { return; }
     let state = &mut slot.formatting;
     state.form = None;
+    state.table_form = None;
+    if action == Table {
+        state.table_form = Some(TableForm { rows: TextEdit::new("2"), cols: TextEdit::new("2"), error: None });
+        tx.focus("format-table-rows", false);
+        tx.instant();
+        return;
+    }
     if action == Link || action == CodeBlock {
         let range = s.composer.range();
         let label = (action == Link).then(|| TextEdit::new(&s.composer.text[range.0..range.1]));
@@ -133,6 +147,44 @@ fn apply(s: &mut App, tx: &mut Tx, action: Action) {
         }
         s.composer.toggle_block(block);
     }
+    focus(s, tx);
+}
+
+fn confirm_table(s: &mut App, tx: &mut Tx) {
+    let current = active_session_id(s).map(str::to_owned);
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    if current != slot.active_draft_session { return; }
+    let state = &mut slot.formatting;
+    let Some(form) = &mut state.table_form else { return };
+    let rows = match form.rows.text.trim().parse::<usize>() {
+        Ok(value) if (1..=10).contains(&value) => value,
+        _ => {
+            form.error = Some("Choose 1 to 10 rows.");
+            return;
+        }
+    };
+    let cols = match form.cols.text.trim().parse::<usize>() {
+        Ok(value) if (1..=8).contains(&value) => value,
+        _ => {
+            form.error = Some("Choose 1 to 8 columns.");
+            return;
+        }
+    };
+    let mut html = String::from("<table><tr>");
+    for col in 1..=cols {
+        html.push_str(&format!("<th>Column {col}</th>"));
+    }
+    html.push_str("</tr>");
+    for _ in 0..rows {
+        html.push_str("<tr>");
+        for _ in 0..cols {
+            html.push_str("<td>Cell</td>");
+        }
+        html.push_str("</tr>");
+    }
+    html.push_str("</table>");
+    state.table = Some(super::TableDraft { html, rows, cols });
+    state.table_form = None;
     focus(s, tx);
 }
 
@@ -179,9 +231,11 @@ fn confirm(s: &mut App, tx: &mut Tx) {
 }
 
 pub(crate) fn shortcut(s: &mut App, ev: &KeyEvent, ch: Option<char>, tx: &mut Tx) -> bool {
-    if s.kernel.slots.get(&TEAMS).formatting.form.is_some() {
+    if s.kernel.slots.get(&TEAMS).formatting.form.is_some() || s.kernel.slots.get(&TEAMS).formatting.table_form.is_some() {
         if ev.key == Key::Escape {
-            s.kernel.slots.get_mut(&TEAMS).formatting.form = None;
+            let state = &mut s.kernel.slots.get_mut(&TEAMS).formatting;
+            state.form = None;
+            state.table_form = None;
             focus(s, tx);
             return true;
         }
@@ -236,9 +290,37 @@ pub(crate) fn panel(s: &App, p: &Pal) -> Option<El> {
     if let Some(card) = crate::teams::previews::compose(s, p) {
         banner = Some(col().w_full().gap(5.0).children(banner).child(card));
     }
-    if !state.expanded && state.form.is_none() { return banner; }
+    if !state.expanded && state.form.is_none() && state.table_form.is_none() && state.table.is_none() { return banner; }
     let mut panel = col().key("format-panel").w_full().gap(5.0).children(banner);
-    if let Some(form) = &state.form {
+    if let Some(table) = &state.table {
+        panel = panel.child(row().key("format-table-chip").w_full().center_y().gap(6.0).px(8.0).h(28.0).radius(5.0).fill(p.layer1)
+            .child(text(format!("Table {}×{}", table.rows, table.cols)).font(CAPTION).color(p.text).grow(1.0))
+            .child(row().key("format-table-remove").role("button").label("Remove table").px(6.0).py(2.0).radius(4.0).hover(p.hover)
+                .child(text("Remove").font(CAPTION).color(p.muted))
+                .on_press(|s: &mut App, tx: &mut Tx| {
+                    s.kernel.slots.get_mut(&TEAMS).formatting.table = None;
+                    focus(s, tx);
+                })));
+    }
+    if let Some(form) = &state.table_form {
+        let kit = opencode_ui::palette::kit(p);
+        let fields = row().w_full().gap(6.0).center_y()
+            .child(TextInput::new(&form.rows).width(None).label("Rows").placeholder("Rows")
+                .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).formatting.table_form.as_mut()?.rows))
+                .build(&kit).key("format-table-rows").w(0.0).grow(1.0))
+            .child(TextInput::new(&form.cols).width(None).label("Columns").placeholder("Columns")
+                .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).formatting.table_form.as_mut()?.cols))
+                .build(&kit).key("format-table-cols").w(0.0).grow(1.0))
+            .child(row().key("format-table-cancel").role("button").label("Cancel").px(8.0).h(28.0).center()
+                .child(text("Cancel").font(CAPTION).color(p.muted)).on_press(|s: &mut App, tx: &mut Tx| {
+                    s.kernel.slots.get_mut(&TEAMS).formatting.table_form = None;
+                    focus(s, tx);
+                }))
+            .child(row().key("format-table-apply").role("button").label("Insert table").px(10.0).h(28.0).center().radius(6.0)
+                .fill(p.info.alpha(0.18)).hover(p.hover).child(text("Insert").font(BODY_MED).color(p.text)).on_press(confirm_table));
+        panel = panel.child(fields);
+        if let Some(error) = form.error { panel = panel.child(text(error).font(CAPTION).color(p.danger)); }
+    } else if let Some(form) = &state.form {
         let kit = opencode_ui::palette::kit(p);
         let link = form.label.is_some();
         let mut fields = row().w_full().gap(6.0).center_y();
@@ -260,7 +342,7 @@ pub(crate) fn panel(s: &App, p: &Pal) -> Option<El> {
                 .fill(p.info.alpha(0.18)).hover(p.hover).child(text("Insert").font(BODY_MED).color(p.text)).on_press(confirm));
         panel = panel.child(fields);
         if let Some(error) = form.error { panel = panel.child(text(error).font(CAPTION).color(p.danger)); }
-    } else {
+    } else if state.expanded {
         let mut bar = row().w_full().wrap().gap(3.0);
         for &(action, id, title, label, keys) in COMMANDS {
             let active = action.mark().is_some_and(|mark| s.composer.has_mark(&mark))

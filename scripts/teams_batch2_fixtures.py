@@ -100,7 +100,7 @@ def records(path):
     return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
 
 
-def run_case(name, actions, syn, cache, outbound, out, push_payload=None, push_prepare=None, delay=0.0, extra_env=None):
+def run_case(name, actions, syn, cache, outbound, out, push_payload=None, push_prepare=None, delay=0.0, extra_env=None, extra_args=()):
     keyed = [action["t"] for action in actions if action.get("key")]
     lead = max(0.0, 0.9 - min(keyed)) if keyed else 0.0
     actions = [{**action, "t": action["t"] + lead} for action in actions]
@@ -137,7 +137,7 @@ def run_case(name, actions, syn, cache, outbound, out, push_payload=None, push_p
         result = subprocess.run(
             [BIN, "--teams", "--no-local-server", "--scene", "session", "--settle", "--realtime",
              "--size", "1440x900", "--scale", "1", "--script", str(script),
-             "--snap", str(snap), "--tree", str(tree_path)],
+             "--snap", str(snap), "--tree", str(tree_path), *extra_args],
             env=env, text=True, capture_output=True, timeout=120,
         )
         if worker is not None:
