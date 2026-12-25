@@ -4,12 +4,13 @@ use std::time::Duration;
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
-use rune::{Cx, El, TextEdit, Tx, el, row, text};
+use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit::TextInput;
 use serde::{Deserialize, Serialize};
 use teams_core::client::{now_ms, reminders, status::local_input};
+use teams_core::domain::Session;
 
-use super::{BODY, BODY_MED, CAPTION, TEAMS, TeamsSlot, lanes::synthetic_teams_dir, util::message_id_for};
+use super::{BODY, BODY_MED, CAPTION, TEAMS, TeamsSlot, lanes::synthetic_teams_dir, util::{message_id_for, session_id_for}};
 use crate::App;
 use crate::palette::Pal;
 
@@ -25,6 +26,8 @@ struct Reminder {
     preview: String,
     #[serde(default)]
     fired: bool,
+    #[serde(default)]
+    identifier: String,
 }
 
 struct Write {
@@ -53,6 +56,11 @@ fn key(reminder: &Reminder) -> String {
     message_id_for(&reminder.chat, &reminder.id)
 }
 
+fn identifier(session: &Session, reminder: &Reminder) -> String {
+    let digest = teams_core::cache::digest_of(&[&reminder.chat, &reminder.id]);
+    format!("teams-reminder-{}-{}", session.account_id, &digest[..24])
+}
+
 fn save(slot: &TeamsSlot) {
     if let Some(cache) = &slot.cache {
         let items: Vec<_> = slot.reminders.items.values().collect();
@@ -60,10 +68,37 @@ fn save(slot: &TeamsSlot) {
     }
 }
 
+fn schedule_item(item: &Reminder, preview: bool, sound: bool, synthetic: bool, outbound: Option<&std::ffi::OsStr>, delay: f64) {
+    let body = if preview { item.preview.clone() } else { "Reminder due".to_string() };
+    if synthetic {
+        if let Some(path) = outbound {
+            reminders::record_schedule(path, &item.identifier, &item.chat, &item.id, item.due, "Teams · Reminder", &body, sound);
+        }
+    } else {
+        teams_core::notify::schedule("Teams · Reminder", &body, &item.chat, &item.identifier, delay, sound);
+    }
+}
+
+fn cancel_item(item: &Reminder, synthetic: bool, outbound: Option<&std::ffi::OsStr>) {
+    if item.identifier.is_empty() { return; }
+    if synthetic {
+        if let Some(path) = outbound {
+            reminders::record_cancel(path, &item.identifier, &item.chat, &item.id);
+        }
+    } else {
+        teams_core::notify::cancel(&item.identifier);
+    }
+}
+
 pub(super) fn reset(s: &mut App) {
     let old = std::mem::take(&mut s.kernel.slots.get_mut(&TEAMS).reminders);
     if old.editor.is_some() {
         s.on_overlay_closed(OVERLAY);
+    }
+    let synthetic = synthetic_teams_dir().is_some();
+    let outbound = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND");
+    for item in old.items.values() {
+        cancel_item(item, synthetic, outbound.as_deref());
     }
 }
 
@@ -107,6 +142,7 @@ pub(super) fn choose(s: &mut App, tx: &mut Tx, sid: &str, mid: &str, action: &st
             preview: slot.edited_text.get(mid).cloned()
                 .unwrap_or_else(|| meta["preview"].as_str().unwrap_or_default().to_string()),
             fired: false,
+            identifier: String::new(),
         });
         (key, reminder)
     };
@@ -186,17 +222,89 @@ fn confirm(s: &mut App, tx: &mut Tx) {
     start(s, tx, prepared.0, prepared.1, false);
 }
 
+fn jump(s: &mut App, tx: &mut Tx, key: &str) {
+    let Some(item) = s.kernel.slots.get(&TEAMS).reminders.items.get(key).cloned() else { return };
+    let sid = session_id_for(&item.chat);
+    if !s.sessions.iter().any(|info| info.id.as_str() == sid) {
+        crate::status_toast::fail(s, "Could not open this chat.", "Teams has not listed it yet.");
+        return;
+    }
+    if !s.route.is_session(&sid) {
+        s.open(&sid, tx);
+    }
+    let mid = message_id_for(&item.chat, &item.id);
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    slot.highlighted_message = Some(mid.clone());
+    slot.reaction_version = slot.reaction_version.wrapping_add(1);
+    crate::plugin_host::services::timeline::scroll_to_message(s, sid, mid, true, tx);
+    tx.instant();
+}
+
+pub fn due_section(s: &App, p: &Pal) -> Option<El> {
+    if !cfg!(unix) { return None; }
+    let slot = s.kernel.slots.get(&TEAMS);
+    let time = now();
+    let items: Vec<(String, Reminder)> = slot.reminders.items.iter()
+        .filter(|(_, item)| item.due <= time)
+        .map(|(key, item)| (key.clone(), item.clone()))
+        .collect();
+    if items.is_empty() { return None; }
+    let mut section = col().key("teams-reminders-due").w_full().gap(2.0).pt(8.0)
+        .child(row().key("teams-reminders-due-header").w_full().h(24.0).px(8.0).center_y()
+            .child(text("Reminders due").font(CAPTION).color(p.muted)));
+    for (key, item) in items {
+        let target = key.clone();
+        let title = s.sessions.iter().find(|info| info.id.as_str() == session_id_for(&item.chat))
+            .map_or_else(|| item.chat.clone(), |info| info.title.to_string());
+        section = section.child(row().key(format!("teams-reminder-due-{key}")).role("button")
+            .label(format!("Open reminder in {}", title)).w_full().min_h(30.0).px(8.0).py(3.0).gap(8.0).center_y()
+            .radius(6.0).hover(p.hover)
+            .on_press(move |s: &mut App, tx: &mut Tx| jump(s, tx, &target))
+            .child(text(format!("{title} · {}", item.preview)).font(CAPTION).color(p.text).grow(1.0).shrink().truncate()));
+    }
+    Some(section)
+}
+
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     if !cfg!(unix) { return false; }
+    let preview = s.settings.teams_notify_preview;
+    let sound = s.settings.teams_notify_sound;
+    let synthetic = synthetic_teams_dir().is_some();
+    let outbound = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND");
     let slot = s.kernel.slots.get_mut(&TEAMS);
-    if slot.session.is_none() { return false; }
+    let Some(session) = slot.session.clone() else { return false };
     let mut changed = false;
+    let time = now();
     if !slot.reminders.loaded {
         let items = slot.cache.as_ref().and_then(|cache| cache.load_json::<Vec<Reminder>>(STORE)).unwrap_or_default();
         slot.reminders.items = items.into_iter().map(|item| (key(&item), item)).collect();
         slot.reminders.loaded = true;
         changed = true;
         slot.reaction_version = slot.reaction_version.wrapping_add(1);
+        let keys: Vec<String> = slot.reminders.items.keys().cloned().collect();
+        let mut dirty = false;
+        for key in keys {
+            let Some(item) = slot.reminders.items.get_mut(&key) else { continue };
+            if item.identifier.is_empty() {
+                item.identifier = identifier(&session, item);
+                dirty = true;
+            }
+            if item.fired { continue; }
+            if item.due <= time {
+                item.fired = true;
+                dirty = true;
+                cancel_item(item, synthetic, outbound.as_deref());
+                if synthetic && let Some(path) = outbound.as_deref() {
+                    reminders::record_reconciled(path, &item.chat, &item.id, item.due);
+                }
+            } else {
+                let item = item.clone();
+                schedule_item(&item, preview, sound, synthetic, outbound.as_deref(), ((item.due - time) as f64 / 1000.0).max(1.0));
+            }
+        }
+        if dirty {
+            save(slot);
+        }
     }
     let mut toast = None;
     if slot.reminders.write.is_some() {
@@ -212,10 +320,21 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         let write = slot.reminders.write.take().unwrap();
         match result {
             Ok(()) => {
-                if write.clear {
-                    slot.reminders.items.remove(&write.key);
+                let old = if write.clear {
+                    slot.reminders.items.remove(&write.key)
                 } else {
-                    slot.reminders.items.insert(write.key.clone(), write.reminder.clone());
+                    slot.reminders.items.get(&write.key).cloned()
+                };
+                if let Some(old) = &old {
+                    cancel_item(old, synthetic, outbound.as_deref());
+                }
+                if !write.clear {
+                    let mut reminder = write.reminder.clone();
+                    if reminder.identifier.is_empty() {
+                        reminder.identifier = identifier(&session, &reminder);
+                    }
+                    schedule_item(&reminder, preview, sound, synthetic, outbound.as_deref(), ((reminder.due - time) as f64 / 1000.0).max(1.0));
+                    slot.reminders.items.insert(write.key.clone(), reminder);
                 }
                 save(slot);
                 slot.reaction_version = slot.reaction_version.wrapping_add(1);
@@ -236,13 +355,14 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     };
     if !deleted.is_empty() {
         for key in deleted {
-            slot.reminders.items.remove(&key);
+            if let Some(item) = slot.reminders.items.remove(&key) {
+                cancel_item(&item, synthetic, outbound.as_deref());
+            }
         }
         save(slot);
         changed = true;
         slot.reaction_version = slot.reaction_version.wrapping_add(1);
     }
-    let time = now();
     let mut due = Vec::new();
     for item in slot.reminders.items.values_mut() {
         if item.fired { continue; }
@@ -266,14 +386,13 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     }
     if due.is_empty() { return changed; }
     for item in due {
-        if synthetic_teams_dir().is_some() {
-            if let Some(path) = std::env::var_os("OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND") {
+        if synthetic {
+            if let Some(path) = outbound.as_deref() {
                 reminders::record_due(&path, &item.chat, &item.id, time);
             }
-        } else if !crate::windows::app_focused(s) {
-            teams_core::notify::post("Teams · Reminder due", &item.preview, &item.chat, &key(&item), s.settings.teams_notify_sound);
         }
-        crate::status_toast::say(s, "Reminder due", &item.preview);
+        let body = if preview { item.preview.clone() } else { "Reminder due".to_string() };
+        crate::status_toast::say(s, "Reminder due", &body);
     }
     true
 }

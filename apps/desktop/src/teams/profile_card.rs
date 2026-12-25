@@ -4,7 +4,7 @@ use std::time::Duration;
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
 use rune::{Cx, El, Tx, col, row, text};
-use teams_core::client::{oid_of, search::{self, Filters, PersonCard, Query, Scope}};
+use teams_core::client::{oid_of, profile, search::{self, Filters, PersonCard, Query, Scope}};
 use teams_core::domain::Person;
 
 use super::images::{avatar, person_photo_key};
@@ -41,7 +41,6 @@ fn open(s: &mut App, tx: &mut Tx, person: Person) {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let Some(session) = slot.session.clone() else { return };
     let state = &mut slot.profile_card;
-    if state.task.is_some() { return; }
     let (send, recv) = channel();
     let dir = synthetic_teams_dir();
     let was_open = state.open;
@@ -53,10 +52,20 @@ fn open(s: &mut App, tx: &mut Tx, person: Person) {
     state.task = Some(recv);
     if !was_open { s.on_overlay_opened(PROFILE_CARD_OVERLAY_ID, tx.focused().map(str::to_owned)); }
     std::thread::spawn(move || {
+        let target = match oid_of(&person.id) {
+            Some(target) => target,
+            None => {
+                let _ = send.send(Err("Unsupported Teams member.".into()));
+                return;
+            }
+        };
+        if let Ok(Some(card)) = profile::fetch_user(&session, &person.id, dir.as_deref()) {
+            let _ = send.send(Ok(Some(card)));
+            return;
+        }
         let result = Query::new(person.name.trim(), &Filters::default(), &session.account_id)
             .and_then(|query| search::search(&session, &query, Scope::People, dir.as_deref()))
             .and_then(|results| {
-                let target = oid_of(&person.id).ok_or("Unsupported Teams member.")?;
                 Ok(results.cards.into_iter().find(|card| {
                     oid_of(&card.person.id).as_deref() == Some(target.as_str())
                 }))
@@ -119,14 +128,16 @@ pub fn profile_card_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let state = &s.kernel.slots.get(&TEAMS).profile_card;
     if !state.open { return Vec::new(); }
     let Some(person) = &state.person else { return Vec::new() };
+    let display_name = state.card.as_ref().map(|card| card.person.name.as_str())
+        .filter(|name| !name.trim().is_empty()).unwrap_or(person.name.as_str());
     let presence = super::own_status::presence(s, &person.id);
     let availability = presence.and_then(|value| presence_info(p, &value.availability));
     let mut dialog = widgets::dialog_card(p, widgets::DialogKind::Form)
         .key("teams-profile-card").label("Profile card").modal_tx(true, close_profile_card).padding(18.0).gap(12.0)
         .child(row().w_full().center_y().gap(12.0)
-            .child(avatar(s, p, person_photo_key(&person.id).as_deref(), &person.name, 48.0))
+            .child(avatar(s, p, person_photo_key(&person.id).as_deref(), display_name, 48.0))
             .child(col().grow(1.0).shrink().min_w(0.0).gap(3.0)
-                .child(text(person.name.clone()).key("teams-profile-card-name").font(BODY_MED).color(p.text).truncate())
+                .child(text(display_name.to_string()).key("teams-profile-card-name").font(BODY_MED).color(p.text).truncate())
                 .children(availability.map(|(label, color)| {
                     text(label.to_owned()).key("teams-profile-card-presence").font(CAPTION).color(color)
                 })))

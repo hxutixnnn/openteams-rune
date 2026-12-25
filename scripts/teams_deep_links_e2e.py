@@ -142,6 +142,8 @@ def run_case(name, actions, syn, cache, outbound):
         script = root / f"{name}.json"
         script.write_text(json.dumps(actions))
         outbound.write_text("")
+        external = OUT / f"{name}.external.jsonl"
+        external.write_text("")
         env = os.environ.copy()
         env["HOME"] = str(home)
         env["RUNE_DIRS_ROOT"] = str(dirs)
@@ -149,6 +151,7 @@ def run_case(name, actions, syn, cache, outbound):
         env["OPENTEAMS_RUNE_SYNTHETIC_TEAMS"] = str(syn)
         env["OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND"] = str(outbound)
         env["OPENTEAMS_RUNE_SYNTHETIC_LATENCY_MS"] = "50"
+        env["HARNESS_OPEN_EXTERNAL_LOG"] = str(external)
         env["TZ"] = "UTC"
         snap = OUT / f"{name}.png"
         tree = OUT / f"{name}.tree.json"
@@ -184,6 +187,13 @@ def requests(wire):
 
 def loads(wire):
     return [entry for entry in requests(wire) if entry.get("type") == "search_target"]
+
+
+def opens(name):
+    path = OUT / f"{name}.external.jsonl"
+    if not path.exists():
+        return []
+    return [{"kind": row.get("kind"), "url": row.get("url")} for row in map(json.loads, [line for line in path.read_text().splitlines() if line.strip()])]
 
 
 def plist_case(tmp):
@@ -324,7 +334,115 @@ def main():
         assert loads(wire) == [], loads(wire)
         print("PASS a chat Teams never lists fails with a toast after the bounded wait")
 
-    print("ALL DEEP LINK E2E CHECKS PASSED (9/9)")
+        thread = "19:meeting_synthetic@thread.v2"
+        context = quote('{"Tid":"synthetic"}', safe="-._~")
+        join = f"{HOST}/l/meetup-join/{esc(thread)}/0?context={context}"
+        tree, err = run_case("10-meeting-join-ask", [
+            {"t": 0.3, "open_url": join},
+            {"t": 1.1, "type": "mark", "name": "asking"},
+        ], syn, cache, wire)
+        keys = keys_of(tree)
+        by_key = {e.get("key"): e.get("text") for e in tree["elements"] if e.get("key")}
+        assert "teams-link-dialog" in keys and by_key.get("teams-link-destination") == "Meeting join", by_key
+        assert by_key.get("teams-link-url") == join, by_key
+        assert opens("10-meeting-join-ask") == [], opens("10-meeting-join-ask")
+        assert f"teams-menu-{start_row}" in keys
+        assert "ignored a link it doesn't open" not in err, err[-400:]
+        print("PASS a meeting join link shows its typed destination and canonical URL before opening")
+
+        tree, err = run_case("11-meeting-join-cancel", [
+            {"t": 0.3, "open_url": join},
+            {"t": 1.0, "type": "tap", "key": "teams-link-cancel", "wait_s": 10},
+            {"t": 1.8, "type": "mark", "name": "cancelled"},
+        ], syn, cache, wire)
+        keys = keys_of(tree)
+        assert "teams-link-dialog" not in keys and f"teams-menu-{start_row}" in keys, keys
+        assert opens("11-meeting-join-cancel") == [], opens("11-meeting-join-cancel")
+        print("PASS cancelling the handoff leaves the active chat unchanged")
+
+        tree, err = run_case("12-meeting-join-open", [
+            {"t": 0.3, "open_url": join},
+            {"t": 1.0, "type": "tap", "key": "teams-link-open", "wait_s": 10},
+            {"t": 1.9, "type": "mark", "name": "opened"},
+        ], syn, cache, wire)
+        keys = keys_of(tree)
+        assert "teams-link-dialog" not in keys and f"teams-menu-{start_row}" in keys, keys
+        assert opens("12-meeting-join-open") == [{"kind": "openExternal", "url": join}], opens("12-meeting-join-open")
+        assert "ignored a link it doesn't open" not in err, err[-400:]
+        print("PASS confirming a meeting join link opens its canonical Teams HTTPS URL")
+
+        msteams_join = f"msteams:/l/meetup-join/{esc(thread)}/0?context={context}"
+        tree, err = run_case("13-meeting-join-msteams", [
+            {"t": 0.3, "open_url": msteams_join},
+            {"t": 1.0, "type": "tap", "key": "teams-link-open", "wait_s": 10},
+            {"t": 1.9, "type": "mark", "name": "opened"},
+        ], syn, cache, wire)
+        assert opens("13-meeting-join-msteams") == [{"kind": "openExternal", "url": join}], opens("13-meeting-join-msteams")
+        print("PASS msteams meeting join links hand off to the canonical HTTPS URL")
+
+        create = f"{HOST}/l/meeting/new?subject={quote('Launch plan', safe='-._~')}"
+        tree, err = run_case("14-meeting-create-ask", [
+            {"t": 0.3, "open_url": create},
+            {"t": 1.1, "type": "mark", "name": "asking"},
+        ], syn, cache, wire)
+        by_key = {e.get("key"): e.get("text") for e in tree["elements"] if e.get("key")}
+        assert by_key.get("teams-link-destination") == "Meeting creation" and by_key.get("teams-link-url") == create, by_key
+        assert opens("14-meeting-create-ask") == []
+        print("PASS a meeting creation link is typed and shows its canonical URL")
+
+        tree, err = run_case("15-meeting-create-open", [
+            {"t": 0.3, "open_url": create},
+            {"t": 1.0, "type": "tap", "key": "teams-link-open", "wait_s": 10},
+            {"t": 1.9, "type": "mark", "name": "opened"},
+        ], syn, cache, wire)
+        assert opens("15-meeting-create-open") == [{"kind": "openExternal", "url": create}], opens("15-meeting-create-open")
+        print("PASS confirming a meeting creation link opens the Teams HTTPS URL")
+
+        app_id = "00000000-0000-0000-0000-0000000000e1"
+        app_link = f"{HOST}/l/app/{app_id}"
+        tree, err = run_case("16-app-ask", [
+            {"t": 0.3, "open_url": f"msteams://teams.microsoft.com/l/app/{app_id}"},
+            {"t": 1.1, "type": "mark", "name": "asking"},
+        ], syn, cache, wire)
+        by_key = {e.get("key"): e.get("text") for e in tree["elements"] if e.get("key")}
+        assert by_key.get("teams-link-destination") == "App link" and by_key.get("teams-link-url") == app_link, by_key
+        assert opens("16-app-ask") == []
+        assert "ignored a link it doesn't open" not in err, err[-400:]
+        print("PASS an app deep link shows its typed destination before opening")
+
+        entity = f"{HOST}/l/entity/{app_id}/{esc('tab/board')}?webUrl={esc('https://example.test/doc')}"
+        tree, err = run_case("17-entity-ask", [
+            {"t": 0.3, "open_url": entity},
+            {"t": 1.1, "type": "mark", "name": "asking"},
+        ], syn, cache, wire)
+        by_key = {e.get("key"): e.get("text") for e in tree["elements"] if e.get("key")}
+        assert by_key.get("teams-link-destination") == "Entity link" and by_key.get("teams-link-url") == entity, by_key
+        assert opens("17-entity-ask") == []
+        print("PASS an entity deep link is typed and shows only the canonical Teams URL")
+
+        tree, err = run_case("18-entity-open", [
+            {"t": 0.3, "open_url": entity},
+            {"t": 1.0, "type": "tap", "key": "teams-link-open", "wait_s": 10},
+            {"t": 1.9, "type": "mark", "name": "opened"},
+        ], syn, cache, wire)
+        assert opens("18-entity-open") == [{"kind": "openExternal", "url": entity}], opens("18-entity-open")
+        print("PASS confirming an entity link opens the canonical Teams URL")
+
+        for name, bad in (
+            ("19-bad-origin", "https://teams.evil.test/l/meeting/new"),
+            ("20-bad-encoding", f"{HOST}/l/meetup-join/19%3Ameeting%ZZ/0"),
+            ("21-nested-url", f"msteams:https://teams.microsoft.com/l/app/{app_id}"),
+        ):
+            tree, err = run_case(name, [
+                {"t": 0.3, "open_url": bad},
+                {"t": 1.4, "type": "mark", "name": "ignored"},
+            ], syn, cache, wire)
+            keys = keys_of(tree)
+            assert "teams-link-dialog" not in keys and f"teams-menu-{start_row}" in keys, keys
+            assert opens(name) == [] and "ignored a link it doesn't open" in err, (opens(name), err[-400:])
+        print("PASS invalid origins, encodings and nested URLs never show a handoff")
+
+    print("ALL DEEP LINK E2E CHECKS PASSED (21/21)")
 
 
 if __name__ == "__main__":

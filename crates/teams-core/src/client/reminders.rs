@@ -136,3 +136,16 @@ fn next_week(now: i64) -> i64 {
 pub fn record_due(path: &std::ffi::OsStr, chat: &str, id: &str, at: i64) {
     write_synthetic_outbound(path, &json!({"type":"reminder_due", "chat":chat, "messageId":id, "at":at}));
 }
+
+pub fn record_schedule(path: &std::ffi::OsStr, identifier: &str, chat: &str, id: &str, due: i64, title: &str, body: &str, sound: bool) {
+    write_synthetic_outbound(path, &json!({"type":"reminder_schedule", "identifier":identifier, "chat":chat, "messageId":id, "due":due, "title":title, "body":body, "sound":sound}));
+}
+
+pub fn record_cancel(path: &std::ffi::OsStr, identifier: &str, chat: &str, id: &str) {
+    write_synthetic_outbound(path, &json!({"type":"reminder_cancel", "identifier":identifier, "chat":chat, "messageId":id}));
+}
+
+pub fn record_reconciled(path: &std::ffi::OsStr, chat: &str, id: &str, due: i64) {
+    write_synthetic_outbound(path, &json!({"type":"reminder_reconciled", "chat":chat, "messageId":id, "due":due}));
+}
+

@@ -5,6 +5,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import threading
 import time
 
 sys.dont_write_bytecode = True
@@ -16,8 +17,11 @@ from teams_search_e2e import all_text, keys_of
 
 OUT = pathlib.Path(os.environ.get("PROFILE_CARD_PROOF_OUT", "target/profile-card-proof"))
 URL = "https://substrate.office.com/searchservice/api/v2/query"
+GRAPH = "https://graph.microsoft.com/v1.0/users/"
+SELECT = "id,displayName,mail,userPrincipalName,jobTitle,department,companyName,officeLocation,businessPhones,mobilePhone"
 LETTERS_ADA = "8:orgid:00000000-0000-0000-0000-00000000000a"
 PRESENCE_URL = "https://teams.cloud.microsoft/api/ups/emea/v1/presence/getpresence/"
+OLD_GROUP = "19:previous@thread.v2"
 ALLOWED_RECORDS = {
     ("chat_settings", None, None),
     ("reaction_window", None, None),
@@ -25,7 +29,20 @@ ALLOWED_RECORDS = {
     ("own_status", "POST", PRESENCE_URL),
     ("server_search", "POST", URL),
 }
-CASES = ("message", "inspector", "normalized", "partial", "missing", "error", "invalid", "reopen", "close")
+CASES = ("message", "inspector", "normalized", "partial", "missing", "error", "invalid", "reopen", "close",
+         "graph-success", "restricted", "wrong-id", "fallback", "retry", "stale")
+EXPECTED = {
+    "invalid": (0, 0), "reopen": (0, 2), "graph-success": (1, 0), "restricted": (1, 0),
+    "wrong-id": (1, 1), "fallback": (1, 1), "retry": (0, 2),
+}
+
+
+def oid(person):
+    return person.removeprefix("8:orgid:")
+
+
+def graph_url(person):
+    return GRAPH + oid(person) + "?$select=" + SELECT
 
 
 def correct():
@@ -50,10 +67,22 @@ def wrong():
     }
 
 
+def graph_body(person=ADA, name="Ada Graph", title="Graph Lead"):
+    return {
+        "id": oid(person), "displayName": name, "mail": "ada.graph@example.test",
+        "jobTitle": title, "department": "Platform", "companyName": "Graph Co",
+        "officeLocation": "Remote", "businessPhones": ["+1 555 0100"], "mobilePhone": "+1 555 0101",
+    }
+
+
 def response(sources):
     return {"EntitySets": [{"EntityType": "People", "ResultSets": [{
         "Results": [{"Id": f"People-{index}", "Source": source} for index, source in enumerate(sources)],
     }]}]}
+
+
+def graph_fixture(syn, body=None, status_code=200):
+    (syn / "profile-user.json").write_text(json.dumps({"status": status_code, "body": body or {}}))
 
 
 def prepare(syn, cache, case):
@@ -71,6 +100,26 @@ def prepare(syn, cache, case):
     (images / hashlib.sha256(photo_key.encode()).hexdigest()).write_bytes(png_bytes())
     if case == "error":
         (syn / "search-People-0.json").write_text("{}")
+        return
+    if case == "graph-success":
+        graph_fixture(syn, graph_body())
+        return
+    if case == "restricted":
+        graph_fixture(syn, {"id": oid(ADA), "displayName": "Ada Restricted"})
+        return
+    if case == "wrong-id":
+        graph_fixture(syn, graph_body(SAM, "Ada Example", "Wrong Person"))
+        (syn / "search-People-0.json").write_text(json.dumps(response([correct()])))
+        return
+    if case == "fallback":
+        graph_fixture(syn, status_code=403)
+        (syn / "search-People-0.json").write_text(json.dumps(response([correct()])))
+        return
+    if case == "retry":
+        (syn / "search-People-0.json").write_text("{}")
+        return
+    if case == "stale":
+        graph_fixture(syn, graph_body(ADA, "Ada Example", "Stale Ada"))
         return
     if case == "message":
         sources = [wrong(), correct()]
@@ -92,6 +141,22 @@ def actions(case):
         key = "teams-person-avatar-Synthetic User"
     else:
         key = "teams-avatar"
+    if case == "retry":
+        return [
+            {"t": 1.0, "type": "click", "key": key, "wait_s": 10},
+            {"t": 1.9, "type": "click", "key": "teams-profile-card-close", "wait_s": 10},
+            {"t": 2.7, "type": "click", "key": key, "wait_s": 10},
+            {"t": 4.1, "type": "mark", "name": case},
+        ]
+    if case == "stale":
+        sid = "ib-ses_teams" + hashlib.sha256(OLD_GROUP.encode()).hexdigest()[:24]
+        return [
+            {"t": 1.0, "type": "click", "key": key, "wait_s": 10},
+            {"t": 1.4, "type": "click", "key": "teams-profile-card-close", "wait_s": 10},
+            {"t": 1.9, "type": "tap", "key": sid, "wait_s": 10},
+            {"t": 2.8, "type": "click", "key": key, "wait_s": 10},
+            {"t": 7.0, "type": "mark", "name": case},
+        ]
     events = [{"t": 1.0, "type": "click", "key": key, "wait_s": 10}]
     if case in ("close", "reopen"):
         events.append({"t": 2.2, "type": "click", "key": "teams-profile-card-close", "wait_s": 10})
@@ -101,12 +166,18 @@ def actions(case):
     return events
 
 
-def check_request(records, expected):
+def check_request(records, expected_graph, expected_search, graph_person=ADA):
     for record in records:
         signature = (record.get("type"), record.get("method"), record.get("url"))
+        if signature[0] == "graph":
+            assert signature == ("graph", "GET", graph_url(graph_person)), record
+            assert record.get("authorization") == "Bearer synthetic-graph", record
+            continue
         assert signature in ALLOWED_RECORDS, record
+    graphs = [record for record in records if record.get("type") == "graph"]
+    assert len(graphs) == expected_graph, graphs
     calls = [record for record in records if record.get("type") == "server_search"]
-    assert len(calls) == expected, calls
+    assert len(calls) == expected_search, calls
     for call in calls:
         assert call["method"] == "POST" and call["url"] == URL, call
         entity, = call["body"]["entityRequests"]
@@ -117,16 +188,46 @@ def check_request(records, expected):
 
 
 def run(case):
+    timer = None
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td)
         syn, cache = root / "server", root / "cache"
         prepare(syn, cache, case)
+        if case == "retry":
+            def fix():
+                (syn / "search-People-0.json").write_text(json.dumps(response([correct()])))
+            timer = threading.Timer(1.6, fix)
+            timer.start()
+        if case == "stale":
+            def switch():
+                graph_fixture(syn, graph_body(SAM, "Sam Sample", "Sam New"))
+            timer = threading.Timer(3.5, switch)
+            timer.start()
         outbound = OUT / f"{case}.jsonl"
         outbound.write_text("")
-        tree = harness.run_case(case, actions(case), syn, cache, outbound)
+        if case == "stale":
+            os.environ["OPENTEAMS_RUNE_SYNTHETIC_GRAPH_DELAY_MS"] = "2000"
+        try:
+            tree = harness.run_case(case, actions(case), syn, cache, outbound)
+        finally:
+            if case == "stale":
+                os.environ.pop("OPENTEAMS_RUNE_SYNTHETIC_GRAPH_DELAY_MS", None)
+        if timer is not None:
+            timer.join(timeout=5)
         records = [json.loads(line) for line in outbound.read_text().splitlines() if line.strip()]
-        expected_requests = 0 if case == "invalid" else 2 if case == "reopen" else 1
-        check_request(records, expected_requests)
+        expected_graph, expected_search = EXPECTED.get(case, (0, 1))
+        if case == "stale":
+            graphs = [record for record in records if record.get("type") == "graph"]
+            assert len(graphs) == 2, graphs
+            assert graphs[0]["url"] == graph_url(ADA) and graphs[1]["url"] == graph_url(SAM), graphs
+            for record in records:
+                if record.get("type") == "graph":
+                    assert record.get("authorization") == "Bearer synthetic-graph", record
+                else:
+                    assert (record.get("type"), record.get("method"), record.get("url")) in ALLOWED_RECORDS, record
+            assert [r for r in records if r.get("type") == "server_search"] == []
+        else:
+            check_request(records, expected_graph, expected_search)
         keys, text = keys_of(tree), all_text(tree)
         by_key = {element.get("key"): element.get("text") for element in tree["elements"] if element.get("key")}
         if case == "invalid":
@@ -144,6 +245,44 @@ def run(case):
             print(f"PASS {case}: read-only profile card", flush=True)
             return
         assert "teams-profile-card" in keys, keys
+        if case == "stale":
+            assert by_key.get("teams-profile-card-name") == "Sam Sample", by_key
+            assert by_key.get("teams-profile-card-title") == "Sam New", by_key
+            assert "Stale Ada" not in text, text
+            print(f"PASS {case}: a stale response after switching person does not replace the new card", flush=True)
+            return
+        if case == "graph-success":
+            assert by_key.get("teams-profile-card-name") == "Ada Graph", by_key
+            assert by_key.get("teams-profile-card-title") == "Graph Lead", by_key
+            assert by_key.get("teams-profile-card-department") == "Platform", by_key
+            assert by_key.get("teams-profile-card-company") == "Graph Co", by_key
+            assert by_key.get("teams-profile-card-location") == "Remote", by_key
+            assert by_key.get("teams-profile-card-email") == "ada.graph@example.test", by_key
+            assert by_key.get("teams-profile-card-phones") == "+1 555 0100, +1 555 0101", by_key
+            assert by_key.get("teams-profile-card-presence") == "Do not disturb", by_key
+            print(f"PASS {case}: Graph user lookup maps identity, mail, role, org and phones", flush=True)
+            return
+        if case == "restricted":
+            assert by_key.get("teams-profile-card-name") == "Ada Restricted", by_key
+            assert "teams-profile-card-title" not in keys and "teams-profile-card-email" not in keys, keys
+            assert "teams-profile-card-error" not in keys and "teams-profile-card-empty" not in keys, keys
+            print(f"PASS {case}: restricted Graph fields leave absent rows empty", flush=True)
+            return
+        if case == "wrong-id":
+            assert by_key.get("teams-profile-card-title") == "Design Lead", by_key
+            assert "Wrong Person" not in text, text
+            print(f"PASS {case}: a wrong Graph id falls back to the exact-MRI person card", flush=True)
+            return
+        if case == "fallback":
+            assert by_key.get("teams-profile-card-title") == "Design Lead", by_key
+            assert "teams-profile-card-error" not in keys, keys
+            print(f"PASS {case}: a forbidden Graph lookup falls back to exact-MRI search", flush=True)
+            return
+        if case == "retry":
+            assert by_key.get("teams-profile-card-title") == "Design Lead", by_key
+            assert "teams-profile-card-error" not in keys, keys
+            print(f"PASS {case}: a failed lookup retries and shows the card", flush=True)
+            return
         assert by_key.get("teams-profile-card-name") == "Ada Example", by_key
         assert by_key.get("teams-profile-card-presence") == "Do not disturb", by_key
         assert "teams-status-dialog" not in keys, keys
@@ -189,4 +328,4 @@ if __name__ == "__main__":
     harness.OUT = OUT
     for case in CASES:
         run(case)
-    print("ALL PROFILE CARD E2E CHECKS PASSED (9/9)")
+    print(f"ALL PROFILE CARD E2E CHECKS PASSED ({len(CASES)}/{len(CASES)})")

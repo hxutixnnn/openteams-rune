@@ -1,9 +1,9 @@
 #[cfg(target_os = "macos")]
 mod mac {
-    use objc2_foundation::{NSError, NSString};
+    use objc2_foundation::{NSArray, NSError, NSString};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound,
-        UNUserNotificationCenter,
+        UNTimeIntervalNotificationTrigger, UNUserNotificationCenter,
     };
 
     pub fn request_authorization() {
@@ -15,13 +15,11 @@ mod mac {
         );
     }
 
-    pub fn post(title: &str, body: &str, thread: &str, identifier: &str, sound: bool) {
-        let center = UNUserNotificationCenter::currentNotificationCenter();
+    fn content(title: &str, body: &str, thread: &str, sound: bool) -> objc2::rc::Retained<UNMutableNotificationContent> {
         let content = UNMutableNotificationContent::new();
         let title_ns = NSString::from_str(title);
         let body_ns = NSString::from_str(body);
         let thread_ns = NSString::from_str(thread);
-        let id_ns = NSString::from_str(identifier);
         content.setTitle(&title_ns);
         content.setBody(&body_ns);
         content.setThreadIdentifier(&thread_ns);
@@ -31,8 +29,32 @@ mod mac {
         } else {
             content.setSound(None);
         }
+        content
+    }
+
+    pub fn post(title: &str, body: &str, thread: &str, identifier: &str, sound: bool) {
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        let content = content(title, body, thread, sound);
+        let id_ns = NSString::from_str(identifier);
         let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&id_ns, &content, None);
         center.addNotificationRequest_withCompletionHandler(&req, None);
+    }
+
+    pub fn schedule(title: &str, body: &str, thread: &str, identifier: &str, after_secs: f64, sound: bool) {
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        let content = content(title, body, thread, sound);
+        let id_ns = NSString::from_str(identifier);
+        let trigger = UNTimeIntervalNotificationTrigger::triggerWithTimeInterval_repeats(after_secs.max(1.0), false);
+        let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&id_ns, &content, Some(&trigger));
+        center.addNotificationRequest_withCompletionHandler(&req, None);
+    }
+
+    pub fn cancel(identifier: &str) {
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        let id_ns = NSString::from_str(identifier);
+        let ids = NSArray::from_slice(&[&*id_ns]);
+        center.removePendingNotificationRequestsWithIdentifiers(&ids);
+        center.removeDeliveredNotificationsWithIdentifiers(&ids);
     }
 
     pub fn set_badge(count: usize) {
@@ -64,10 +86,23 @@ pub fn post(title: &str, body: &str, thread: &str, identifier: &str, sound: bool
     let _ = (title, body, thread, identifier, sound);
 }
 
+pub fn schedule(title: &str, body: &str, thread: &str, identifier: &str, after_secs: f64, sound: bool) {
+    #[cfg(target_os = "macos")]
+    mac::schedule(title, body, thread, identifier, after_secs, sound);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (title, body, thread, identifier, after_secs, sound);
+}
+
+pub fn cancel(identifier: &str) {
+    #[cfg(target_os = "macos")]
+    mac::cancel(identifier);
+    #[cfg(not(target_os = "macos"))]
+    let _ = identifier;
+}
+
 pub fn set_badge(count: usize) {
     #[cfg(target_os = "macos")]
     mac::set_badge(count);
     #[cfg(not(target_os = "macos"))]
     let _ = count;
 }
-

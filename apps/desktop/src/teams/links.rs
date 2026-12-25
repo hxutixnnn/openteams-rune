@@ -1,20 +1,30 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use rune::Tx;
+use opencode_kernel::AppOverlays;
+use opencode_ui::widgets;
+use rune::{Cx, El, Tx, col, el, row, text};
 use teams_core::client::links::TeamsLink;
 use teams_core::client::search::{self, Hit};
 use teams_core::domain::Message;
 
 use crate::App;
+use crate::palette::Pal;
 
 use super::lanes::synthetic_teams_dir;
 use super::util::session_id_for;
-use super::TEAMS;
+use super::{BODY, BODY_MED, CAPTION, TEAMS};
 
 const WAIT: Duration = Duration::from_secs(10);
 
 const TICK: Duration = Duration::from_millis(40);
+
+pub(crate) const HANDOFF_OVERLAY_ID: &str = "dialog.teams_link_handoff";
+
+struct Confirm {
+    destination: &'static str,
+    url: String,
+}
 
 enum Stage {
     Chat { chat_id: String, due: Instant },
@@ -25,6 +35,7 @@ enum Stage {
 #[derive(Default)]
 pub(super) struct Links {
     stage: Option<Stage>,
+    confirm: Option<Confirm>,
 }
 
 fn open(s: &mut App, chat_id: &str, tx: &mut Tx) {
@@ -80,6 +91,19 @@ fn channel_link(s: &mut App, team_id: &str, channel_id: &str, tx: &mut Tx) {
     tx.wake_after(TICK);
 }
 
+fn handoff(s: &mut App, tx: &mut Tx, link: TeamsLink) {
+    let Some(url) = link.handoff_url().map(str::to_owned) else { return };
+    let was_open = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        let was_open = slot.links.confirm.is_some();
+        slot.links.confirm = Some(Confirm { destination: link.destination(), url });
+        was_open
+    };
+    if !was_open {
+        s.on_overlay_opened(HANDOFF_OVERLAY_ID, tx.focused().map(str::to_owned));
+    }
+}
+
 pub(crate) fn inbound(s: &mut App, url: &str, tx: &mut Tx) -> bool {
     if !super::enabled() {
         return false;
@@ -91,6 +115,9 @@ pub(crate) fn inbound(s: &mut App, url: &str, tx: &mut Tx) -> bool {
         TeamsLink::Chat { chat_id } => chat(s, &chat_id, tx),
         TeamsLink::Message { chat_id, message_id } => message(s, &chat_id, &message_id),
         TeamsLink::Channel { team_id, channel_id } => channel_link(s, &team_id, &channel_id, tx),
+        link @ (TeamsLink::MeetingJoin { .. } | TeamsLink::MeetingCreate { .. } | TeamsLink::App { .. }) => {
+            handoff(s, tx, link);
+        }
     }
     tx.instant();
     true
@@ -153,4 +180,43 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             }
         },
     }
+}
+
+pub(crate) fn close_handoff(s: &mut App, tx: &mut Tx) {
+    s.kernel.slots.get_mut(&TEAMS).links.confirm = None;
+    s.on_overlay_closed(HANDOFF_OVERLAY_ID);
+    tx.instant();
+}
+
+fn confirm_open(s: &mut App, tx: &mut Tx) {
+    let url = {
+        let slot = s.kernel.slots.get_mut(&TEAMS);
+        slot.links.confirm.take().map(|confirm| confirm.url)
+    };
+    s.on_overlay_closed(HANDOFF_OVERLAY_ID);
+    if let Some(url) = url {
+        crate::open_in::open_external(tx, &url);
+    }
+    tx.instant();
+}
+
+fn control(p: &Pal, key: &str, label: &str) -> El {
+    row().key(key.to_owned()).role("button").label(label.to_owned()).center().h(28.0)
+        .radius(6.0).px(9.0).fill(p.layer1).hover(p.hover)
+        .child(text(label.to_owned()).font(CAPTION).color(p.text))
+}
+
+pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
+    let Some(confirm) = &s.kernel.slots.get(&TEAMS).links.confirm else { return Vec::new() };
+    let card = widgets::dialog_card(p, widgets::DialogKind::Form)
+        .key("teams-link-dialog").label("Open in Microsoft Teams").modal_tx(true, close_handoff)
+        .padding(16.0).gap(12.0)
+        .child(text("Open in Microsoft Teams").font(BODY_MED).color(p.text))
+        .child(text(confirm.destination).key("teams-link-destination").font(CAPTION).color(p.muted))
+        .child(text(confirm.url.clone()).key("teams-link-url").font(BODY).color(p.text).wrap())
+        .child(row().w_full().gap(8.0).center_y().child(el().grow(1.0))
+            .child(control(p, "teams-link-cancel", "Cancel").on_press(close_handoff))
+            .child(control(p, "teams-link-open", "Open in Teams").fill(p.info.alpha(0.2)).on_press(confirm_open)));
+    widgets::sized_modal("teams-link-handoff", p, widgets::DialogSize::Normal, widgets::Fit::Anchored,
+        widgets::dialog_window(cx, s.effective_zoom()), card)
 }

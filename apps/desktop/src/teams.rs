@@ -42,7 +42,7 @@ mod profile_card;
 pub(crate) mod uploads;
 mod inspector;
 mod auth;
-mod links;
+pub(crate) mod links;
 mod watch;
 mod contacts;
 mod activity;
@@ -71,6 +71,7 @@ pub use file_preview::{FILE_PREVIEW_OVERLAY_ID, close_file_preview, file_preview
 pub use channels::{CHANNEL_OVERLAY_ID, close_channel, channel_dialog};
 pub use own_status::{STATUS_OVERLAY_ID, close_status, profile_button, status_dialog, status_banner};
 pub use profile_card::{PROFILE_CARD_OVERLAY_ID, close_profile_card, profile_card_dialog};
+pub use reminders::due_section as reminder_due_section;
 pub use inspector::*;
 pub use auth::*;
 pub(crate) use links::inbound;
