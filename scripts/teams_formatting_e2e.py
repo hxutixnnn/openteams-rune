@@ -78,7 +78,7 @@ def run(name, steps, original=None, sender_name=None):
             local.write_text(json.dumps({**json.loads(local.read_text()), "payload": [message]}))
         path = OUT / f"{name}.jsonl"
         path.write_text("")
-        steps.t += 0.55
+        steps.t += 2.2
         steps.add("mark", name=name)
         tree = harness.run_case(name, steps.actions, syn, cache, path)
         events = [json.loads(line) for line in path.read_text().splitlines()]
