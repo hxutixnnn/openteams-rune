@@ -141,6 +141,9 @@ def run(name):
                 chats = json.loads((syn / "chats.json").read_text())
                 chats[0]["members"] += [{"id": f"id-{i}", "name": f"Person {i}"} for i in range(19)]
                 store(syn / "chats.json", chats)
+                cache_chats = json.loads((cache / "chats.json").read_text())
+                cache_chats["payload"] = chats
+                store(cache / "chats.json", cache_chats)
                 steps.t = 4.0
             steps.tap(PICKER)
         elif name in ("important", "urgent", "manual-reset", "reset", "draft", "warning", "retry"):

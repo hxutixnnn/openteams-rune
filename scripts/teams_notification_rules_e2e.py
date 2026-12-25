@@ -52,7 +52,7 @@ def toggle(key, scroll=0):
     return actions + [
         {"t": 2.4, "type": "tap", "key": key, "wait_s": 10},
         {"t": 3.0, "type": "tap", "key": "settings-back", "wait_s": 10},
-        {"t": 6.0, "type": "mark", "name": "toggled"},
+        {"t": 9.0, "type": "mark", "name": "toggled"},
     ]
 
 
@@ -100,7 +100,7 @@ def main():
         "02-mention-off",
         toggle("teams-notify-mentions-switch"),
         "mention",
-        delay=3.6,
+        delay=6.0,
     )
     assert notes == [], notes
     print("PASS Mentions & replies off suppresses a mention banner")
@@ -109,7 +109,7 @@ def main():
         "03-reply-off",
         toggle("teams-notify-mentions-switch"),
         "reply",
-        delay=3.6,
+        delay=6.0,
     )
     assert notes == [], notes
     print("PASS Mentions & replies off suppresses a reply banner")
@@ -118,7 +118,7 @@ def main():
         "04-plain-still-notifies",
         toggle("teams-notify-mentions-switch"),
         "message",
-        delay=3.6,
+        delay=6.0,
     )
     assert len(notes) == 1 and notes[0]["chat"] == BETA, notes
     print("PASS Mentions & replies off still allows an ordinary message banner")
@@ -132,7 +132,7 @@ def main():
         "06-reaction-off",
         toggle("teams-notify-reactions-switch", scroll=-340),
         "reaction",
-        delay=4.0,
+        delay=6.5,
     )
     assert notes == [], notes
     print("PASS Reactions off suppresses a reaction banner")

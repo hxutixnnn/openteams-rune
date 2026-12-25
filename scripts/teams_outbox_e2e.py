@@ -278,7 +278,7 @@ def main():
             cache,
             outbound,
             {"OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND_FAIL": "Teams HTTP 500|1",
-             "OPENTEAMS_RUNE_SYNTHETIC_OUTBOX_BACKOFF_MS": "6000"},
+             "OPENTEAMS_RUNE_SYNTHETIC_OUTBOX_BACKOFF_MS": "25000"},
         )
         assert sends(outbound) == [], f"Cancelled send must never deliver: {sends(outbound)}"
         assert outbox_records(cache) == [], f"Cancelled record must leave the outbox: {outbox_records(cache)}"

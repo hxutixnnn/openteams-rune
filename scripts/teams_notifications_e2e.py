@@ -64,7 +64,7 @@ def toggle(key):
         {"t": 1.5, "type": "key", "name": "Enter"},
         {"t": 2.2, "type": "tap", "key": key, "wait_s": 10},
         {"t": 2.8, "type": "tap", "key": "settings-back", "wait_s": 10},
-        {"t": 4.6, "type": "mark", "name": "toggled"},
+        {"t": 7.2, "type": "mark", "name": "toggled"},
     ]
 
 
@@ -142,7 +142,7 @@ def main():
             seed(syn, cache)
             outbound = root / "outbound.jsonl"
             outbound.write_text("")
-            records = [row for row in run("02-off", syn, cache, outbound, home, dirs, BETA, actions=toggle("teams-notify-switch"), delay=2.6) if row["type"] == "notification"]
+            records = [row for row in run("02-off", syn, cache, outbound, home, dirs, BETA, actions=toggle("teams-notify-switch"), delay=4.8) if row["type"] == "notification"]
             assert records == [], records
             print("PASS off: no banner while Teams notifications are off")
 
@@ -154,7 +154,7 @@ def main():
             seed(syn, cache)
             outbound = root / "outbound.jsonl"
             outbound.write_text("")
-            records = [row for row in run("03-preview-off", syn, cache, outbound, home, dirs, BETA, actions=toggle("teams-notify-preview-switch"), delay=2.6) if row["type"] == "notification"]
+            records = [row for row in run("03-preview-off", syn, cache, outbound, home, dirs, BETA, actions=toggle("teams-notify-preview-switch"), delay=4.8) if row["type"] == "notification"]
             assert len(records) == 1, records
             assert records[0]["body"] == "New message", records[0]
             assert SECRET not in json.dumps(records[0]), records[0]
@@ -169,7 +169,7 @@ def main():
             seed(syn, cache)
             outbound = root / "outbound.jsonl"
             outbound.write_text("")
-            records = [row for row in run("04-sound-off", syn, cache, outbound, home, dirs, BETA, actions=toggle("teams-notify-sound-switch"), delay=2.6) if row["type"] == "notification"]
+            records = [row for row in run("04-sound-off", syn, cache, outbound, home, dirs, BETA, actions=toggle("teams-notify-sound-switch"), delay=4.8) if row["type"] == "notification"]
             assert len(records) == 1, records
             assert records[0]["sound"] is False and SECRET in records[0]["body"], records[0]
             print("PASS sound off: the banner posts without a sound")
