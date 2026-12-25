@@ -113,6 +113,7 @@ fn adopt_session(s: &mut App, sess: Session, via_sheet: bool) -> bool {
     super::contacts::reset(s);
     super::activity::reset(s);
     super::calls::reset(s);
+    super::chat_tabs::reset(s);
     super::profile_photo::reset(s);
     super::file_preview::reset(s);
     super::channels::reset(s);
@@ -369,6 +370,8 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let profile_photo_changed = super::profile_photo::poll(s, _tx);
     let file_preview_changed = super::file_preview::poll(s, _tx);
     let channels_changed = super::channels::poll(s, _tx);
+    let chat_tabs_changed = super::chat_tabs::poll(s, _tx);
+    let calls_changed = super::calls::poll(s, _tx);
     let emoji_changed = super::custom_emoji::poll(s, _tx);
     let draft_changed = sync_draft(s);
     let schedule_changed = super::schedule::poll(s, _tx);
@@ -379,7 +382,7 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let sections_changed = super::sections::poll(s, _tx);
     let importance_changed = super::importance::poll(s, _tx);
     let changed = poll_chat(s) || live_changed || controls_changed || sections_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
-        || search_changed || saved_changed || status_changed || profile_card_changed || watch_changed || contacts_changed || profile_photo_changed || file_preview_changed || channels_changed || emoji_changed || gif_changed || schedule_changed || reminders_changed || translate_changed || links_changed;
+        || search_changed || saved_changed || status_changed || profile_card_changed || watch_changed || contacts_changed || profile_photo_changed || file_preview_changed || channels_changed || chat_tabs_changed || calls_changed || emoji_changed || gif_changed || schedule_changed || reminders_changed || translate_changed || links_changed;
     super::sidebar::sync_badge(s);
     super::auto_start::sync(s);
     if synthetic_teams_dir().is_some() {

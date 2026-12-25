@@ -48,6 +48,7 @@ mod priority;
 mod contacts;
 mod activity;
 mod calls;
+mod chat_tabs;
 mod profile_photo;
 mod file_preview;
 mod auto_start;
@@ -71,6 +72,7 @@ pub use saved::{SAVED_OVERLAY_ID, close_saved, saved_dialog};
 pub use contacts::{CONTACTS_OVERLAY_ID, close_contacts, contacts_dialog};
 pub use activity::{ACTIVITY_OVERLAY_ID, close_activity, activity_dialog};
 pub use calls::{CALLS_OVERLAY_ID, close_calls, calls_dialog};
+pub use chat_tabs::{CHAT_TABS_OVERLAY_ID, chat_tabs_dialog, close_chat_tabs, header_add_tab};
 pub use file_preview::{FILE_PREVIEW_OVERLAY_ID, close_file_preview, file_preview_dialog};
 pub use channels::{CHANNEL_OVERLAY_ID, close_channel, channel_dialog};
 pub use own_status::{STATUS_OVERLAY_ID, close_status, profile_button, status_dialog, status_banner};
@@ -160,6 +162,7 @@ pub struct TeamsSlot {
     contacts: contacts::State,
     activity: activity::State,
     calls: calls::State,
+    chat_tabs: chat_tabs::State,
     profile_photo: profile_photo::State,
     file_preview: file_preview::State,
     auto_start_applied: Option<bool>,

@@ -246,6 +246,7 @@ fn header_in_with_toggle(
         .children(crate::teams::enabled().then(|| info.and_then(|i| crate::teams::header_presence_badge(s, p, &i.id))).flatten())
         .children(crate::teams::enabled().then(|| info.and_then(|i| crate::teams::header_muted_badge(s, p, &i.id))).flatten())
         .children(crate::teams::enabled().then(|| info.and_then(|i| crate::teams::header_rename_group(s, p, &i.id))).flatten())
+        .children(crate::teams::enabled().then(|| info.and_then(|i| crate::teams::header_add_tab(s, p, &i.id))).flatten())
         .children(crate::teams::enabled().then(|| info.map(|i| crate::teams::header_pin_button(s, p, &i.id))).flatten())
         .children(crate::teams::enabled().then(|| info.map(|i| crate::teams::header_mute_button(s, p, &i.id))).flatten())
         .children(crate::teams::enabled().then(|| info.map(|_| crate::teams::header_density_button(s, p))).flatten())

@@ -536,6 +536,7 @@ fn register_core_systems(b: &mut KernelBuilder<App>) {
             .with_dismiss(crate::teams::close_activity),
     );
     b.register_overlay(OverlayRegistration::<App>::new(crate::teams::CALLS_OVERLAY_ID).with_render(crate::overlays::layer::DIALOG, |s, cx| crate::teams::calls_dialog(s, &crate::palette::pal(s.dark(cx)), cx)).with_dismiss(crate::teams::close_calls));
+    b.register_overlay(OverlayRegistration::<App>::new(crate::teams::CHAT_TABS_OVERLAY_ID).with_render(crate::overlays::layer::DIALOG, |s, cx| crate::teams::chat_tabs_dialog(s, &crate::palette::pal(s.dark(cx)), cx)).with_dismiss(crate::teams::close_chat_tabs));
     b.register_overlay(OverlayRegistration::<App>::new(crate::teams::CHANNEL_OVERLAY_ID).with_render(crate::overlays::layer::DIALOG, |s, cx| crate::teams::channel_dialog(s, &crate::palette::pal(s.dark(cx)), cx)).with_dismiss(crate::teams::close_channel));
     b.register_overlay(OverlayRegistration::<App>::new(crate::teams::FILE_PREVIEW_OVERLAY_ID).with_render(crate::overlays::layer::DIALOG, |s, cx| crate::teams::file_preview_dialog(s, &crate::palette::pal(s.dark(cx)), cx)).with_dismiss(crate::teams::close_file_preview));
     b.register_overlay(OverlayRegistration::<App>::new(crate::teams::links::HANDOFF_OVERLAY_ID).with_render(crate::overlays::layer::DIALOG, |s, cx| crate::teams::links::dialog(s, &crate::palette::pal(s.dark(cx)), cx)).with_dismiss(crate::teams::links::close_handoff));

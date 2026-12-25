@@ -196,6 +196,8 @@ def run(case):
         root = pathlib.Path(td)
         syn, cache = root / "server", root / "cache"
         prepare(syn, cache, case)
+        outbound = OUT / f"{case}.jsonl"
+        outbound.write_text("")
         if case == "retry":
             def fix():
                 (syn / "search-People-0.json").write_text(json.dumps(response([correct()])))
@@ -203,13 +205,17 @@ def run(case):
             timer.start()
         if case == "stale":
             def switch():
+                deadline = time.time() + 15
+                while time.time() < deadline:
+                    if outbound.exists() and "\"type\":\"graph\"" in outbound.read_text():
+                        break
+                    time.sleep(0.02)
+                time.sleep(3.3)
                 graph_fixture(syn, graph_body(SAM, "Sam Sample", "Sam New"))
-            timer = threading.Timer(3.5, switch)
+            timer = threading.Timer(0.1, switch)
             timer.start()
-        outbound = OUT / f"{case}.jsonl"
-        outbound.write_text("")
         if case == "stale":
-            os.environ["OPENTEAMS_RUNE_SYNTHETIC_GRAPH_DELAY_MS"] = "2000"
+            os.environ["OPENTEAMS_RUNE_SYNTHETIC_GRAPH_DELAY_MS"] = "3000"
         try:
             tree = harness.run_case(case, actions(case), syn, cache, outbound)
         finally:

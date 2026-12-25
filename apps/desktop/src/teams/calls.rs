@@ -1,11 +1,16 @@
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
+
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit::{ScrollBar, TextInput};
 
 use teams_core::client::links::phone_uri;
+use teams_core::client::meetings::{Meeting, create_meeting};
 
 use super::util::{message_id_for, session_id_for};
+use super::lanes::synthetic_teams_dir;
 use super::{BODY, BODY_MED, CAPTION, TEAMS};
 use crate::App;
 use crate::palette::Pal;
@@ -19,6 +24,9 @@ pub(super) struct State {
     number: TextEdit,
     error: Option<String>,
     review: Option<String>,
+    meeting: Option<Meeting>,
+    meeting_task: Option<Receiver<Result<Meeting, String>>>,
+    meeting_error: Option<String>,
 }
 
 struct CallEntry {
@@ -32,6 +40,7 @@ struct CallEntry {
 
 pub(super) fn reset(s: &mut App) {
     let state = &mut s.kernel.slots.get_mut(&TEAMS).calls;
+    state.meeting_task = None;
     if std::mem::take(&mut state.open) {
         s.on_overlay_closed(CALLS_OVERLAY_ID);
     }
@@ -123,6 +132,49 @@ fn cancel_review(s: &mut App, tx: &mut Tx) {
     tx.instant();
 }
 
+fn start_meeting(s: &mut App, tx: &mut Tx) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let Some(session) = slot.session.clone() else { return };
+    if slot.calls.meeting_task.is_some() {
+        return;
+    }
+    let (send, recv) = channel();
+    let dir = synthetic_teams_dir();
+    slot.calls.meeting_task = Some(recv);
+    slot.calls.meeting = None;
+    slot.calls.meeting_error = None;
+    std::thread::spawn(move || {
+        let _ = send.send(create_meeting(&session, "Meet now", teams_core::client::now_ms().max(0) as u64, 60, dir.as_deref()));
+    });
+    tx.wake_after(Duration::from_millis(40));
+    tx.instant();
+}
+
+pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let result = {
+        let Some(rx) = &slot.calls.meeting_task else { return false };
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => {
+                tx.wake_after(Duration::from_millis(40));
+                return false;
+            }
+            Err(TryRecvError::Disconnected) => Some(Err("Meeting request interrupted.".to_string())),
+            Ok(result) => Some(result),
+        }
+    };
+    let state = &mut slot.calls;
+    state.meeting_task = None;
+    match result.unwrap_or_else(|| Err("Meeting request interrupted.".to_string())) {
+        Ok(meeting) => {
+            state.meeting = Some(meeting);
+            state.meeting_error = None;
+        }
+        Err(error) => state.meeting_error = Some(error),
+    }
+    true
+}
+
 fn open_call(s: &mut App, tx: &mut Tx, sid: &str, mid: &str) {
     close_calls(s, tx);
     if !s.route.is_session(sid) {
@@ -156,6 +208,33 @@ pub fn calls_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 tx.instant();
             }))
             .child(control(p, "teams-calls-close", "Close").on_press(close_calls)));
+    let busy = state.meeting_task.is_some();
+    let mut meet = col().key("teams-meet-now-section").w_full().gap(6.0)
+        .child(text("Meet now").font(CAPTION).color(p.muted))
+        .child(row().w_full().center_y().gap(8.0)
+            .child(control(p, "teams-meet-now", if busy { "Starting…" } else { "Meet now" }).on_press(start_meeting)));
+    if let Some(error) = &state.meeting_error {
+        meet = meet.child(text(error.clone()).key("teams-meet-now-error").font(CAPTION).color(p.danger).wrap());
+    }
+    if let Some(meeting) = &state.meeting {
+        let url = meeting.join_web_url.clone();
+        let open_url = meeting.join_web_url.clone();
+        meet = meet.child(col().key("teams-meet-now-result").w_full().gap(4.0).padding(8.0).radius(6.0).fill(p.layer1)
+            .child(text(meeting.subject.clone()).key("teams-meet-now-subject").font(BODY_MED).color(p.text))
+            .child(text(meeting.join_web_url.clone()).key("teams-meet-now-link").font(CAPTION).color(p.muted).wrap())
+            .child(row().gap(8.0).center_y()
+                .child(control(p, "teams-meet-now-copy", "Copy link").on_press(move |s: &mut App, tx: &mut Tx| {
+                    harness_log::record("copy", &[("url", &url)]);
+                    tx.copy(url.clone());
+                    crate::status_toast::succeed(s, "Meeting link copied", "");
+                    tx.instant();
+                }))
+                .child(control(p, "teams-meet-now-open", "Join").fill(p.info.alpha(0.2)).on_press(move |_: &mut App, tx: &mut Tx| {
+                    harness_log::open_url(tx, &open_url);
+                    tx.instant();
+                }))));
+    }
+    card = card.child(meet);
     let mut dial = col().key("teams-dialpad").w_full().gap(6.0)
         .child(text("Dial pad").font(CAPTION).color(p.muted))
         .child(input)

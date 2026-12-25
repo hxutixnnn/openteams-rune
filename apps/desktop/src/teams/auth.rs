@@ -43,6 +43,7 @@ pub fn sign_out(s: &mut App) {
     super::own_status::reset(s);
     super::profile_card::reset(s);
     super::calls::reset(s);
+    super::chat_tabs::reset(s);
     super::reminders::reset(s);
     super::formatting::reset(s);
     teams_core::signin::silent_stop();

@@ -4,7 +4,6 @@
 //! behaviour is unverified until a real sign-in pass on this Mac.
 
 use std::collections::HashSet;
-
 use serde_json::Value;
 
 use crate::domain::{Attachment, ChannelRef, Chat, Folder, Importance, Mention, Message, Person, Reaction, ReplyRef, Session, SharedItem, TeamSection};
@@ -796,3 +795,5 @@ pub mod links;
 pub mod custom_emoji;
 pub mod work_location;
 pub mod invitations;
+pub mod chat_tabs;
+pub mod meetings;
