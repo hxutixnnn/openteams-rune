@@ -69,7 +69,7 @@ def main():
                 {"t": 0.8, "type": "mark", "name": "loading"},
             ],
             syn, cache, outbound, OUT,
-            extra_env={"OPENTEAMS_RUNE_SYNTHETIC_GRAPH_DELAY_MS": "2000"},
+            extra_env={"OPENTEAMS_RUNE_SYNTHETIC_GRAPH_DELAY_MS": "8000"},
         )
         tree = json.loads((OUT / "01-loading.tree.json").read_text())
         assert "teams-channels-loading" in fx.keys_of(tree), fx.keys_of(tree)
