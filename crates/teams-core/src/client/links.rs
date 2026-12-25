@@ -112,6 +112,14 @@ fn canonical(url: &Url) -> Option<String> {
 }
 
 pub fn phone_uri(input: &str) -> Result<String, &'static str> {
+    phone_digits(input).map(|digits| format!("tel:+{digits}"))
+}
+
+pub fn sms_uri(input: &str) -> Result<String, &'static str> {
+    phone_digits(input).map(|digits| format!("sms:+{digits}"))
+}
+
+fn phone_digits(input: &str) -> Result<String, &'static str> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("Enter a phone number.");
@@ -126,7 +134,7 @@ pub fn phone_uri(input: &str) -> Result<String, &'static str> {
     if !(7..=15).contains(&digits.len()) {
         return Err("Enter a phone number with 7 to 15 digits.");
     }
-    Ok(format!("tel:+{digits}"))
+    Ok(digits)
 }
 
 impl TeamsLink {

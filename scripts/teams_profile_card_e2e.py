@@ -82,7 +82,10 @@ def response(sources):
 
 
 def graph_fixture(syn, body=None, status_code=200):
-    (syn / "profile-user.json").write_text(json.dumps({"status": status_code, "body": body or {}}))
+    path = syn / "profile-user.json"
+    tmp = syn / "profile-user.json.tmp"
+    tmp.write_text(json.dumps({"status": status_code, "body": body or {}}))
+    os.replace(tmp, path)
 
 
 def prepare(syn, cache, case):

@@ -61,6 +61,26 @@ def main():
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td)
         syn, cache, outbound = fixture(root)
+        ext = root / "sms.external.jsonl"
+        fx.run_case(
+            "01b-sms-handoff",
+            [
+                {"t": 0.5, "type": "tap", "key": "teams-calls", "wait_s": 10},
+                {"t": 1.2, "type": "click", "key": "teams-dial-number", "wait_s": 10},
+                {"t": 1.5, "type": "type", "text": "+44 20 7946 0958", "every": 0.01},
+                {"t": 2.8, "type": "tap", "key": "teams-dial-review", "wait_s": 10},
+                {"t": 3.5, "type": "tap", "key": "teams-dial-sms", "wait_s": 10},
+                {"t": 4.2, "type": "mark", "name": "texted"},
+            ],
+            syn, cache, outbound, OUT,
+            extra_env={"HARNESS_OPEN_EXTERNAL_LOG": str(ext)},
+        )
+        assert external_of(root, "sms") == [{"kind": "openExternal", "url": "sms:+442079460958"}], external_of(root, "sms")
+        print("PASS the reviewed phone number also hands off to the system SMS handler", flush=True)
+
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        syn, cache, outbound = fixture(root)
         ext = root / "cancel.external.jsonl"
         tree = fx.run_case(
             "02-dialpad-cancel",
@@ -154,7 +174,7 @@ def main():
         assert "Call started" in text and "Missed call" in text and "Call ended · 1m 30s" in text, text[:500]
         print("PASS the calls view lists started, missed and ended events from cached messages", flush=True)
 
-    print("ALL CALLS E2E CHECKS PASSED (8/8)")
+    print("ALL CALLS E2E CHECKS PASSED (7/7)")
 
 
 if __name__ == "__main__":

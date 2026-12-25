@@ -107,6 +107,17 @@ fn confirm_call(s: &mut App, tx: &mut Tx) {
     tx.instant();
 }
 
+fn confirm_sms(s: &mut App, tx: &mut Tx) {
+    let uri = {
+        let state = &mut s.kernel.slots.get_mut(&TEAMS).calls;
+        let Some(uri) = state.review.take() else { return };
+        state.error = None;
+        uri.replacen("tel:", "sms:", 1)
+    };
+    harness_log::open_url(tx, &uri);
+    tx.instant();
+}
+
 fn cancel_review(s: &mut App, tx: &mut Tx) {
     s.kernel.slots.get_mut(&TEAMS).calls.review = None;
     tx.instant();
@@ -160,6 +171,7 @@ pub fn calls_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         dial = dial.child(text(uri.clone()).key("teams-dial-target").font(BODY).color(p.text))
             .child(row().gap(8.0).center_y()
                 .child(control(p, "teams-dial-cancel", "Cancel").on_press(cancel_review))
+                .child(control(p, "teams-dial-sms", "Text").on_press(confirm_sms))
                 .child(control(p, "teams-dial-call", "Call").fill(p.info.alpha(0.2)).on_press(confirm_call)));
     }
     card = card.child(dial);
