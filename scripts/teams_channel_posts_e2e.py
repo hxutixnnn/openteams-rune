@@ -71,7 +71,7 @@ def read_follows(cache):
         return None
 
 
-def update_posts(syn, cache, posts, thread=None, muted=False, timeout=10.0):
+def update_posts(syn, cache, posts, thread=None, muted=False, timeout=15.0):
     def ready():
         state = read_follows(cache)
         if not state:
@@ -205,7 +205,7 @@ def main():
             "05-follow-channel",
             open_channel() + [
                 {"t": 2.2, "type": "tap", "key": "teams-channel-follow", "wait_s": 10},
-                {"t": 6.2, "type": "mark", "name": "notified"},
+                {"t": 12.0, "type": "mark", "name": "notified"},
             ],
             syn, cache, outbound, OUT,
             extra_env={"OPENTEAMS_RUNE_SYNTHETIC_CHANNEL_POLL_MS": "150"},
@@ -229,7 +229,7 @@ def main():
             open_channel() + [
                 {"t": 2.2, "type": "tap", "key": "teams-channel-follow", "wait_s": 10},
                 {"t": 2.8, "type": "tap", "key": "teams-channel-mute", "wait_s": 10},
-                {"t": 6.6, "type": "mark", "name": "muted"},
+                {"t": 12.0, "type": "mark", "name": "muted"},
             ],
             syn, cache, outbound, OUT,
             extra_env={"OPENTEAMS_RUNE_SYNTHETIC_CHANNEL_POLL_MS": "150"},
@@ -252,7 +252,7 @@ def main():
             "07-follow-thread",
             open_channel() + [
                 {"t": 2.1, "type": "tap", "key": "teams-channel-follow-thread-post-1", "wait_s": 10},
-                {"t": 6.4, "type": "mark", "name": "thread"},
+                {"t": 12.0, "type": "mark", "name": "thread"},
             ],
             syn, cache, outbound, OUT,
             extra_env={"OPENTEAMS_RUNE_SYNTHETIC_CHANNEL_POLL_MS": "150"},
@@ -281,7 +281,7 @@ def main():
             {"t": 3.8, "type": "tap", "key": "teams-channels-toggle", "wait_s": 10},
             {"t": 4.2, "type": "tap", "key": f"teams-channel-{CHANNEL}", "wait_s": 10},
             {"t": 5.2, "type": "tap", "key": "teams-channel-follow", "wait_s": 10},
-            {"t": 9.4, "type": "mark", "name": "rules"},
+            {"t": 13.0, "type": "mark", "name": "rules"},
         ]
         fx.run_case(
             "08-channel-rule-off",

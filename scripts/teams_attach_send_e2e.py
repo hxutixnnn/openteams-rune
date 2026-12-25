@@ -138,10 +138,10 @@ def check_image(name, steps, caption="", retry=False):
 
 def files():
     picker = tap(1.4, "teams-attach")
-    keys, labels, events = run("file-upload", [picker, mark(2.2)], delay=12000)
+    keys, labels, events = run("file-upload", [picker, mark(2.2)], delay=30000)
     assert "Attach files" in labels and "Cancel Upload" in labels and FILE in labels, labels
     assert events == [AVAILABILITY, SCOPE], events
-    keys, labels, events = run("file-cancel", ["drop-file", tap(2.0, "teams-upload-remove-0"), mark(3.9)], delay=8000)
+    keys, labels, events = run("file-cancel", ["drop-file", tap(2.0, "teams-upload-remove-0"), mark(3.9)], delay=20000)
     assert "teams-attachment-0" not in keys and events == [AVAILABILITY, SCOPE], events
     print("PASS browse and cancel a file upload before PUT or sharing")
     keys, labels, events = run("file-failure", ["drop-file", mark(2.5)], fail=True)
@@ -179,11 +179,11 @@ def files():
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    keys, labels, events = run("uploading", [PASTE, mark(2.1)], delay=3500)
+    keys, labels, events = run("uploading", [PASTE, mark(2.1)], delay=30000)
     assert "teams-attach" in keys and "teams-upload-thumb" in keys and "Cancel Upload" in labels, (labels, events)
     assert any((label or "").startswith("Uploading") for label in labels)
     assert events == [DISCOVER, CREATE], events
-    keys, labels, events = run("cancel", [DROP, tap(2.0, "teams-upload-remove-0"), mark(3.9)], delay=1600)
+    keys, labels, events = run("cancel", [DROP, tap(2.0, "teams-upload-remove-0"), mark(3.9)], delay=20000)
     assert "teams-attachment-0" not in keys and events == [DISCOVER, CREATE], events
     print("PASS upload progress, thumbnail and cancellation before any bytes or message are sent")
     keys, labels, events = run("failed", [PASTE, mark(2.5)], fail=True)

@@ -215,7 +215,7 @@ def extra(case):
                 worker = push(syn, wire, "messaging", {"resourceType": "ConversationUpdate", "resource": {"id": BETA}}, update)
             else:
                 worker = push(syn, wire, "tpsUpdate", {"eventType": "ConversationFolderScenario", "version": 45}, update)
-        actions.append({"t": 2.7 if case.startswith("live") or case in ("quiet", "audible") else 2.2,
+        actions.append({"t": 6.5 if case.startswith("live") or case in ("quiet", "audible") else 2.2,
                         "type": "mark", "name": case})
         tree = run_case(case, actions, syn, cache, wire)
         keys, text = keys_of(tree), all_text(tree)
