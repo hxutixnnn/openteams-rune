@@ -22,6 +22,7 @@ mod lanes;
 mod sync;
 mod realtime;
 mod controls;
+mod chat_delete;
 mod sections;
 mod importance;
 pub(crate) mod gif;
@@ -45,6 +46,7 @@ mod auth;
 pub(crate) mod links;
 mod watch;
 mod priority;
+mod block_contacts;
 mod contacts;
 mod activity;
 mod calls;
@@ -64,6 +66,8 @@ pub use lanes::*;
 pub use sync::*;
 pub use sidebar::*;
 pub use controls::{is_chat_muted, is_chat_pinned, move_chat, neighbor, pin_rank, toggle_chat_mute, toggle_chat_pin};
+pub use chat_delete::delete_chat;
+pub(crate) use chat_delete::poll as delete_chat_poll;
 pub(crate) use sections::{folder_id_for_session, move_chat_to_section, new_section_button, section_folders, section_header, section_menu};
 pub use importance::{delivery_options, sidebar_importance};
 pub use composer::*;
@@ -159,6 +163,7 @@ pub struct TeamsSlot {
     pub badge_count: Option<usize>,
     watch: watch::State,
     priority: priority::State,
+    blocked_contacts: block_contacts::State,
     contacts: contacts::State,
     activity: activity::State,
     calls: calls::State,
@@ -169,6 +174,7 @@ pub struct TeamsSlot {
     pub(super) channels: channels::State,
     custom_emoji: custom_emoji::State,
     uploads: HashMap<String, Vec<uploads::Upload>>,
+    pub delete_chat: Option<(String, std::sync::mpsc::Receiver<Result<(), String>>)>,
 }
 
 impl TeamsSlot {

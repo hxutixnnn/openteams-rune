@@ -1,6 +1,7 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use opencode_i18n::t;
 use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::TextInput;
 use teams_core::client::{self, Recipient, search::{self, Dates, Filters, Hit, Query, Results, Scope}};
@@ -264,7 +265,7 @@ fn chip(p: &Pal, key: &str, label: &str, active: bool, press: impl Fn(&mut App, 
 fn filters(s: &App, p: &Pal) -> El {
     let state = &s.kernel.slots.get(&TEAMS).search;
     let filters = &state.filters;
-    let label = filters.from.as_ref().map(|person| format!("From: {} ×", person.name)).unwrap_or_else(|| "From".into());
+    let label = filters.from.as_ref().map(|person| t!("rune.teams.fromWith", name = person.name)).unwrap_or_else(|| t!("rune.teams.fromLabel").into());
     let mut list = col().key("teams-search-filters").w_full().px(10.0).gap(6.0)
         .child(chip(p, "from", &label, filters.from.is_some() || state.sender.is_some(), |s, tx| {
             let state = &mut s.kernel.slots.get_mut(&TEAMS).search;
@@ -279,8 +280,8 @@ fn filters(s: &App, p: &Pal) -> El {
             }
         }));
     let mut chips = row().key("teams-search-dates").w_full().gap(5.0);
-    for (key, label, dates) in [("week","Last 7 days",Dates::Week), ("month","Last month",Dates::LastMonth),
-        ("custom","Custom",Dates::Custom(String::new(),String::new()))] {
+    for (key, label, dates) in [("week",t!("rune.teams.last7Days"),Dates::Week), ("month",t!("rune.teams.lastMonth"),Dates::LastMonth),
+        ("custom",t!("rune.teams.custom"),Dates::Custom(String::new(),String::new()))] {
         let active = std::mem::discriminant(&filters.dates) == std::mem::discriminant(&dates);
         chips = chips.child(chip(p, key, label, active, move |s, tx| {
             s.kernel.slots.get_mut(&TEAMS).search.filters.dates = if active { Dates::Any } else { dates.clone() };
@@ -289,17 +290,17 @@ fn filters(s: &App, p: &Pal) -> El {
     }
     list = list.child(chips);
     let flags = row().key("teams-search-flags").w_full().gap(5.0)
-        .child(chip(p, "attachment", "Has attachment", filters.attachment, |s, tx| {
+        .child(chip(p, "attachment", t!("rune.teams.hasAttachment"), filters.attachment, |s, tx| {
             s.kernel.slots.get_mut(&TEAMS).search.filters.attachment ^= true;
             filter_changed(s, tx);
-        })).child(chip(p, "mentions", "Mentions me", filters.mentions, |s, tx| {
+        })).child(chip(p, "mentions", t!("rune.teams.mentionsMe"), filters.mentions, |s, tx| {
             s.kernel.slots.get_mut(&TEAMS).search.filters.mentions ^= true;
             filter_changed(s, tx);
         }));
     list = list.child(flags);
     let kit = opencode_ui::palette::kit(p);
     if let Some(sender) = &state.sender {
-        list = list.child(TextInput::new(sender).width(None).label("From").placeholder("Find a person")
+        list = list.child(TextInput::new(sender).width(None).label(t!("rune.teams.fromLabel")).placeholder(t!("rune.teams.findPerson"))
             .on_edit_opt(|s: &mut App| s.kernel.slots.get_mut(&TEAMS).search.sender.as_mut())
             .on_change(sender_changed).build(&kit).key("teams-search-sender"));
         let candidates = if sender.text.is_empty() { &state.results.people } else { &state.candidates };
@@ -313,10 +314,10 @@ fn filters(s: &App, p: &Pal) -> El {
     }
     if matches!(filters.dates, Dates::Custom(..)) {
         list = list.child(row().key("teams-search-range").w_full().gap(5.0)
-            .child(TextInput::new(&state.start).width(None).label("Start date").placeholder("YYYY-MM-DD")
+            .child(TextInput::new(&state.start).width(None).label(t!("rune.teams.startDate")).placeholder("YYYY-MM-DD")
                 .on_edit(|s: &mut App| &mut s.kernel.slots.get_mut(&TEAMS).search.start).on_change(filter_changed)
                 .build(&kit).key("teams-search-start").grow(1.0).shrink())
-            .child(TextInput::new(&state.end).width(None).label("End date").placeholder("YYYY-MM-DD")
+            .child(TextInput::new(&state.end).width(None).label(t!("rune.teams.endDate")).placeholder("YYYY-MM-DD")
                 .on_edit(|s: &mut App| &mut s.kernel.slots.get_mut(&TEAMS).search.end).on_change(filter_changed)
                 .build(&kit).key("teams-search-end").grow(1.0).shrink()));
     }
@@ -338,44 +339,44 @@ pub(super) fn view(s: &App, p: &Pal) -> El {
     if let Some(error) = &state.error {
         list = list.child(text(error.clone()).key("teams-search-error").px(10.0).font(BODY).color(p.danger).wrap());
     } else if !matches!(state.stage, Stage::Idle) {
-        let label = if matches!(state.stage, Stage::Opening(..)) { "Opening message…" } else { "Searching…" };
+        let label = if matches!(state.stage, Stage::Opening(..)) { t!("rune.teams.openingMessage") } else { t!("rune.teams.searching") };
         list = list.child(text(label).key("teams-search-loading").px(10.0).font(BODY).color(p.muted));
     } else if results.messages.is_empty() && results.people.is_empty() && results.files.is_empty() {
-        list = list.child(text("No results found").key("teams-search-empty").px(10.0).font(BODY).color(p.muted));
+        list = list.child(text(t!("rune.teams.noResultsFound")).key("teams-search-empty").px(10.0).font(BODY).color(p.muted));
     }
-    list = list.child(heading("Messages",results.messages.len()));
+    list = list.child(heading(t!("rune.teams.messages"),results.messages.len()));
     for hit in &results.messages {
         let target = hit.clone();
         let key = message_id_for(&hit.chat, &hit.id);
         let detail = if hit.sender == hit.title { hit.sender.clone() } else { format!("{} · {}",hit.sender,hit.title) };
-        list = list.child(line(&format!("msg-{key}"), &hit.preview, &detail).role("button").label("Go to message")
+        list = list.child(line(&format!("msg-{key}"), &hit.preview, &detail).role("button").label(t!("rune.teams.goToMessage"))
             .on_press(move |s: &mut App, tx: &mut Tx| open(s, tx, &target)));
     }
     if let Some(offset) = results.next && matches!(state.stage, Stage::Idle) {
-        list = list.child(row().key("teams-search-paging").px(10.0).child(chip(p,"more","More messages",false,move |s, tx| {
+        list = list.child(row().key("teams-search-paging").px(10.0).child(chip(p,"more",t!("rune.teams.moreMessages"),false,move |s, tx| {
             let slot = s.kernel.slots.get_mut(&TEAMS);
             if matches!(slot.search.stage, Stage::Idle) && slot.search.results.next == Some(offset) {
                 schedule(slot, tx, Scope::Messages(offset));
             }
         })));
     }
-    list = list.child(heading("People",results.people.len()));
+    list = list.child(heading(t!("rune.teams.people"),results.people.len()));
     for (i, person) in results.people.iter().enumerate() {
         let item = line(&format!("person-{i}"), &person.person.name, &person.email);
         let recipient = person.clone();
         list = list.child(if client::oid_of(&person.person.id).is_some() {
-            item.role("button").label("Start chat").on_press(move |s: &mut App, tx: &mut Tx| {
+            item.role("button").label(t!("rune.teams.startChat")).on_press(move |s: &mut App, tx: &mut Tx| {
                 open_new_chat(s, tx);
                 change_recipient(s, tx, &recipient);
             })
         } else { item });
     }
-    list = list.child(heading("Files",results.files.len()));
+    list = list.child(heading(t!("desktop.dialog.files"),results.files.len()));
     for (i,(name,url)) in results.files.iter().enumerate() {
         let item = line(&format!("file-{i}"), name, "");
         let url = url.clone();
         list = list.child(if url.is_empty() { item } else {
-            item.role("button").label("Open file").on_press(move |_: &mut App, tx: &mut Tx| { crate::open_in::open_external(tx, &url); })
+            item.role("button").label(t!("rune.teams.openFile")).on_press(move |_: &mut App, tx: &mut Tx| { crate::open_in::open_external(tx, &url); })
         });
     }
     list

@@ -1,6 +1,7 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
+use opencode_i18n::t;
 use rune::{El, TextEdit, Tx, el, row, text};
 use teams_core::domain::Folder;
 use teams_core::lanes::FolderChange;
@@ -84,7 +85,7 @@ pub(crate) fn new_section_button(p: &Pal) -> El {
     row()
         .key("teams-new-section")
         .role("button")
-        .label("New section")
+        .label(t!("rune.teams.newSection"))
         .px(7.0)
         .py(3.0)
         .radius(6.0)
@@ -100,7 +101,7 @@ pub(crate) fn section_menu(s: &App, session_id: &str) -> Option<Menu> {
     }
     let current = custom_folder_id_for_session(s, session_id);
     let mut count = 0;
-    let mut menu = Menu::new("Move to section");
+    let mut menu = Menu::new(t!("rune.teams.moveToSection"));
     for folder in section_folders(s) {
         if current.as_ref() == Some(&folder.id) {
             continue;
@@ -109,7 +110,7 @@ pub(crate) fn section_menu(s: &App, session_id: &str) -> Option<Menu> {
         count += 1;
     }
     if current.is_some() {
-        menu = menu.item(Item::new("section:", "No section"));
+        menu = menu.item(Item::new("section:", t!("rune.teams.noSection")));
         count += 1;
     }
     (count > 0).then_some(menu)
@@ -125,9 +126,9 @@ pub(crate) fn move_chat_to_section(s: &mut App, session_id: &str, destination: O
 
 fn open_section_menu(s: &mut App, folder_id: &str, at: rune::PointerPress, tx: &mut Tx) {
     let id = folder_id.to_owned();
-    let menu = Menu::new("Section")
-        .item(Item::new("rename-section", "Rename section"))
-        .item(Item::new("delete-section", "Delete section"));
+    let menu = Menu::new(t!("rune.teams.section"))
+        .item(Item::new("rename-section", t!("rune.teams.renameSection")))
+        .item(Item::new("delete-section", t!("rune.teams.deleteSection")));
     tx.instant();
     popup::open(s, menu, at, tx, move |s: &mut App, picked, tx| {
         match picked {
@@ -152,7 +153,7 @@ fn open_editor(s: &mut App, folder_id: Option<String>, anchor: String, tx: &mut 
     tx.instant();
     popup::open_with_field(
         s,
-        "Section name",
+        t!("rune.teams.sectionName"),
         &initial,
         |_: &App, _: &Pal| el(),
         |s: &mut App, value: &str, tx: &mut Tx| {
@@ -163,9 +164,9 @@ fn open_editor(s: &mut App, folder_id: Option<String>, anchor: String, tx: &mut 
         },
         |_: &mut App, _: &str, _: &mut Tx| {},
         move |_: &App| {
-            let mut menu = Menu::new("Section").item(Item::new("save-section", "Save"));
+            let mut menu = Menu::new(t!("rune.teams.section")).item(Item::new("save-section", t!("common.save")));
             if rows_id.is_some() {
-                menu = menu.item(Item::new("delete-section", "Delete section"));
+                menu = menu.item(Item::new("delete-section", t!("rune.teams.deleteSection")));
             }
             menu
         },

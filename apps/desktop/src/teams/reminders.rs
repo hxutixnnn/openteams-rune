@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit::TextInput;
 use serde::{Deserialize, Serialize};
@@ -69,7 +70,7 @@ fn save(slot: &TeamsSlot) {
 }
 
 fn schedule_item(item: &Reminder, preview: bool, sound: bool, synthetic: bool, outbound: Option<&std::ffi::OsStr>, delay: f64) {
-    let body = if preview { item.preview.clone() } else { "Reminder due".to_string() };
+    let body = if preview { item.preview.clone() } else { t!("rune.teams.reminderDue").to_string() };
     if synthetic {
         if let Some(path) = outbound {
             reminders::record_schedule(path, &item.identifier, &item.chat, &item.id, item.due, "Teams · Reminder", &body, sound);
@@ -119,7 +120,7 @@ pub(super) fn mark(s: &App, p: &Pal, id: &str, meta: &serde_json::Value) -> Opti
     let chat = meta["chatId"].as_str()?;
     let mid = meta["messageId"].as_str()?;
     let item = s.kernel.slots.get(&TEAMS).reminders.items.get(&message_id_for(chat, mid))?;
-    let label = if item.fired { "Reminder due".to_string() } else { format!("Reminder · {}", local_input(item.due)) };
+    let label = if item.fired { t!("rune.teams.reminderDue").to_string() } else { format!("{} · {}", t!("rune.teams.reminder"), local_input(item.due)) };
     Some(text(label).key(format!("teams-reminder-{id}")).font(CAPTION).color(p.info))
 }
 
@@ -251,7 +252,7 @@ pub fn due_section(s: &App, p: &Pal) -> Option<El> {
     if items.is_empty() { return None; }
     let mut section = col().key("teams-reminders-due").w_full().gap(2.0).pt(8.0)
         .child(row().key("teams-reminders-due-header").w_full().h(24.0).px(8.0).center_y()
-            .child(text("Reminders due").font(CAPTION).color(p.muted)));
+            .child(text(t!("rune.teams.remindersDue")).font(CAPTION).color(p.muted)));
     for (key, item) in items {
         let target = key.clone();
         let title = s.sessions.iter().find(|info| info.id.as_str() == session_id_for(&item.chat))
@@ -338,7 +339,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 }
                 save(slot);
                 slot.reaction_version = slot.reaction_version.wrapping_add(1);
-                toast = Some((true, String::from(if write.clear { "Reminder removed" } else { "A reminder has been set." })));
+                toast = Some((true, String::from(if write.clear { t!("rune.teams.reminderRemoved") } else { t!("rune.teams.reminderSet") })));
             }
             Err(error) => {
                 slot.reaction_version = slot.reaction_version.wrapping_add(1);
@@ -391,8 +392,8 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 reminders::record_due(&path, &item.chat, &item.id, time);
             }
         }
-        let body = if preview { item.preview.clone() } else { "Reminder due".to_string() };
-        crate::status_toast::say(s, "Reminder due", &body);
+        let body = if preview { item.preview.clone() } else { t!("rune.teams.reminderDue").to_string() };
+        crate::status_toast::say(s, t!("rune.teams.reminderDue"), &body);
     }
     true
 }
@@ -406,18 +407,18 @@ pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let Some(editor) = &s.kernel.slots.get(&TEAMS).reminders.editor else { return Vec::new() };
     let kit = opencode_ui::palette::kit(p);
     let mut card = widgets::dialog_card(p, widgets::DialogKind::Form)
-        .key("reminder-card").label("Set your custom due date").modal_tx(true, close).padding(16.0).gap(12.0)
-        .child(text("Set your custom date and time").font(BODY_MED).color(p.text))
-        .child(text("Local date and time · YYYY-MM-DD HH:MM").font(CAPTION).color(p.muted))
-        .child(TextInput::new(&editor.when).width(None).large().label("Local date and time")
+        .key("reminder-card").label(t!("rune.teams.customDueTitle")).modal_tx(true, close).padding(16.0).gap(12.0)
+        .child(text(t!("rune.teams.customDateTime")).font(BODY_MED).color(p.text))
+        .child(text(t!("rune.teams.localTimeFormat")).font(CAPTION).color(p.muted))
+        .child(TextInput::new(&editor.when).width(None).large().label(t!("rune.teams.localDateTime"))
             .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).reminders.editor.as_mut()?.when))
             .on_submit(confirm).build(&kit).key("reminder-time"));
     if let Some(error) = &editor.error {
         card = card.child(text(error.clone()).key("reminder-error").font(BODY).color(p.danger));
     }
     card = card.child(row().gap(8.0).w_full().child(el().grow(1.0))
-        .child(control(p, "reminder-cancel", "Cancel").on_press(close))
-        .child(control(p, "reminder-confirm", "Set reminder").fill(p.info.alpha(0.2)).on_press(confirm)));
+        .child(control(p, "reminder-cancel", t!("common.cancel")).on_press(close))
+        .child(control(p, "reminder-confirm", t!("rune.teams.setReminder")).fill(p.info.alpha(0.2)).on_press(confirm)));
     widgets::sized_modal("reminder-custom", p, widgets::DialogSize::Normal, widgets::Fit::Anchored,
         widgets::dialog_window(cx, s.effective_zoom()), card)
 }

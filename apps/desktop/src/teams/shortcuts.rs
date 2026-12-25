@@ -1,3 +1,4 @@
+use opencode_i18n::t;
 use rune::{El, KeyEvent, col, row, text};
 
 use super::{BODY_MED, CAPTION, enabled, util::slug};
@@ -31,26 +32,28 @@ pub(crate) fn action(ev: &KeyEvent, ch: Option<char>) -> Option<Action> {
     None
 }
 
-pub(crate) const ROWS: &[(&str, &str)] = &[
-    ("Start new chat", "⌘T / Ctrl+T; ⌘N / Ctrl+N"),
-    ("Find in current chat or channel", "⌘F / Ctrl+F"),
-    ("Go to compose box", "⌘R / Ctrl+R"),
-    ("Expand compose box", "⇧⌘X / Ctrl+Shift+X"),
-    ("Reply to the last message", "⌥R / Alt+R; ⇧⌘R / Ctrl+Shift+R"),
-    ("React to the last message", "⌥⌘R / Ctrl+Alt+R"),
-    ("Edit last message", "↑"),
-    ("Cancel reply or edit", "Escape"),
-];
+fn rows() -> Vec<(String, &'static str)> {
+    vec![
+        (t!("rune.teams.shortcutStartChat").to_owned(), "⌘T / Ctrl+T; ⌘N / Ctrl+N"),
+        (t!("rune.teams.shortcutFind").to_owned(), "⌘F / Ctrl+F"),
+        (t!("rune.teams.shortcutCompose").to_owned(), "⌘R / Ctrl+R"),
+        (t!("rune.teams.shortcutExpand").to_owned(), "⇧⌘X / Ctrl+Shift+X"),
+        (t!("rune.teams.shortcutReply").to_owned(), "⌥R / Alt+R; ⇧⌘R / Ctrl+Shift+R"),
+        (t!("rune.teams.shortcutReact").to_owned(), "⌥⌘R / Ctrl+Alt+R"),
+        (t!("rune.teams.shortcutEdit").to_owned(), "↑"),
+        (t!("rune.teams.shortcutCancel").to_owned(), "Escape"),
+    ]
+}
 
 pub(crate) fn settings_section(_s: &App, p: &Pal, query: &str) -> Option<El> {
     if !enabled() {
         return None;
     }
     let needle = query.trim().to_ascii_lowercase();
-    let rows: Vec<_> = ROWS
-        .iter()
-        .copied()
-        .chain(super::formatting::rows())
+    let mut all = rows();
+    all.extend(super::formatting::rows());
+    let rows: Vec<_> = all
+        .into_iter()
         .filter(|(label, keys)| {
             needle.is_empty()
                 || label.to_ascii_lowercase().contains(&needle)
@@ -70,7 +73,7 @@ pub(crate) fn settings_section(_s: &App, p: &Pal, query: &str) -> Option<El> {
     for (label, keys) in rows {
         card = card.child(
             row()
-                .key(format!("setting-shortcut-teams-{}", slug(label)))
+                .key(format!("setting-shortcut-teams-{}", slug(&label)))
                 .w_full()
                 .center_y()
                 .gap(16.0)

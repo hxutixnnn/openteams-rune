@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
+use opencode_i18n::t;
 use opencode_kit::model::Attachment;
 use rune::{El, SurfaceFit, Tx, col, el, row, text};
 use session_view::composer::attachments;
@@ -60,7 +61,7 @@ pub(super) fn ready(s: &App, sid: &str) -> Option<Vec<Uploaded>> {
 
 pub(crate) fn button(p: &Pal) -> El {
     session_view::composer::attach_button::<App>(p).key("teams-attach")
-        .label("Attach files").help("Browse my computer")
+        .label(t!("rune.teams.attachFiles")).help(t!("rune.teams.browseComputer"))
 }
 
 pub(crate) fn pick(s: &mut App, tx: &mut Tx) {
@@ -73,7 +74,7 @@ pub(crate) fn pick(s: &mut App, tx: &mut Tx) {
         }
         return;
     }
-    let options = rune::FileDialogOptions { title: "Browse my computer".into(), ..Default::default() };
+    let options = rune::FileDialogOptions { title: t!("rune.teams.browseComputer").to_owned(), ..Default::default() };
     tx.open_file(options, move |s: &mut App, result, tx| {
         if active_session_id(s) != Some(&sid) { return; }
         match result {
@@ -188,9 +189,9 @@ pub(crate) fn chips(s: &App, p: &Pal) -> Vec<El> {
             chip = chip.child(el().key("teams-upload-thumb").size(58.0, 42.0).radius(4.0).pixels_fit(image.pixels(), SurfaceFit::Fill));
         }
         let (status, action) = match &upload.state {
-            State::Running(_, percent) => (format!("Uploading… {percent}%"), "Cancel Upload"),
-            State::Ready(_) => ("Ready to send".into(), "Remove"),
-            State::Failed(error) => (error.clone(), "Remove"),
+            State::Running(_, percent) => (t!("rune.teams.uploadingPercent", percent = percent), t!("rune.teams.cancelUpload").to_owned()),
+            State::Ready(_) => (t!("rune.teams.readyToSend").to_owned(), t!("rune.teams.remove").to_owned()),
+            State::Failed(error) => (error.clone(), t!("rune.teams.remove").to_owned()),
         };
         let mut details = col().w(146.0).gap(4.0)
             .child(text(file.name.clone()).font(BODY_MED).color(p.text).truncate())
@@ -198,8 +199,8 @@ pub(crate) fn chips(s: &App, p: &Pal) -> Vec<El> {
         if file.is_image() {
             let alt_index = index;
             let alt = rune_kit::TextInput::new(&upload.alt)
-                .placeholder("Alt text")
-                .label("Alt text")
+                .placeholder(t!("rune.teams.altText"))
+                .label(t!("rune.teams.altText"))
                 .spellcheck(false)
                 .width(None)
                 .height(24.0)
@@ -217,12 +218,12 @@ pub(crate) fn chips(s: &App, p: &Pal) -> Vec<El> {
         chip = chip.child(details);
         if matches!(upload.state, State::Failed(_)) {
             let retry_id = id.clone();
-            chip = chip.child(row().key(format!("teams-upload-retry-{index}")).role("button").label("Retry upload")
+            chip = chip.child(row().key(format!("teams-upload-retry-{index}")).role("button").label(t!("rune.teams.retryUpload"))
                 .h(28.0).px(6.0).center().radius(5.0).hover(p.hover)
                 .on_press(move |s: &mut App, _: &mut Tx| remove(s, &retry_id, true))
-                .child(text("Retry upload").font(CAPTION).color(p.info)));
+                .child(text(t!("rune.teams.retryUpload")).font(CAPTION).color(p.info)));
         }
-        chip.child(row().key(format!("teams-upload-remove-{index}")).role("button").label(action)
+        chip.child(row().key(format!("teams-upload-remove-{index}")).role("button").label(action.clone())
             .h(28.0).px(6.0).center().radius(5.0).hover(p.hover)
             .on_press(move |s: &mut App, _: &mut Tx| remove(s, &id, false))
             .child(text(action).font(CAPTION).color(p.text)))

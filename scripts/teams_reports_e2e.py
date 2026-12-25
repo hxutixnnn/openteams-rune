@@ -383,8 +383,9 @@ def run_suite(binary, out, base):
     for locale, (date, stamp) in expected.items():
         check(localized[locale][1:3] == (date, stamp),
               "Teams " + locale + " date and time follow the app language", str(localized[locale][1:3]))
-    check("New chat" in localized["fr"][3] and "People in this chat" in localized["fr"][3],
-          "Teams surface strings remain English under fr")
+    check("Nouvelle conversation" in localized["fr"][3] and "Personnes dans cette conversation" in localized["fr"][3]
+          and "New chat" not in localized["fr"][3] and "People in this chat" not in localized["fr"][3],
+          "Teams surface labels follow the app language under fr")
 
     tree = layout("prefs-reopen", "side")
     check("opencode.ai" not in tree, "Teams Settings links nowhere on opencode.ai",

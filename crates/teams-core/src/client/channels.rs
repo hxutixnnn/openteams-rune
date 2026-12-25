@@ -13,6 +13,8 @@ pub struct ChannelPost {
     pub sender: String,
     pub html: String,
     pub subject: String,
+    #[serde(default)]
+    pub announcement: bool,
     pub arrival: String,
     pub replies: Vec<ChannelPost>,
 }
@@ -179,13 +181,16 @@ fn parse_post(value: &Value, with_replies: bool) -> Option<ChannelPost> {
         .unwrap_or_default();
     let html = s(&value["body"], "content").unwrap_or_default();
     let subject = s(value, "subject").unwrap_or_default();
+    let announcement = value["attachments"].as_array().is_some_and(|items| items.iter().any(|item| {
+        item["contentType"].as_str() == Some("application/vnd.microsoft.teams.messaging-announcementBanner")
+    }));
     let arrival = s(value, "createdDateTime").unwrap_or_default();
     let replies = if with_replies {
         value["replies"].as_array().into_iter().flatten().filter_map(|reply| parse_post(reply, false)).collect()
     } else {
         Vec::new()
     };
-    Some(ChannelPost { id, sender, html, subject, arrival, replies })
+    Some(ChannelPost { id, sender, html, subject, announcement, arrival, replies })
 }
 
 pub fn channel_posts(session: &Session, team_id: &str, channel_id: &str, synthetic: Option<&Path>) -> Result<Vec<ChannelPost>, String> {
@@ -198,9 +203,22 @@ fn post_body(html: &str) -> Value {
     json!({"body": {"contentType": "html", "content": html}})
 }
 
-pub fn create_post(session: &Session, team_id: &str, channel_id: &str, html: &str, synthetic: Option<&Path>) -> Result<ChannelPost, String> {
+pub fn create_post_with(session: &Session, team_id: &str, channel_id: &str, html: &str, subject: &str, announcement: bool, synthetic: Option<&Path>) -> Result<ChannelPost, String> {
     let url = format!("{GRAPH_BETA}/teams/{}/channels/{}/messages", esc(team_id), esc(channel_id));
-    let body = post_body(html);
+    let mut body = post_body(html);
+    if !subject.is_empty() {
+        body["subject"] = json!(subject);
+    }
+    if announcement {
+        let id = &crate::cache::digest_of(&[&session.account_id, team_id, channel_id, html, subject])[..32];
+        body["subject"] = json!(subject);
+        body["body"]["content"] = json!(format!("<attachment id=\"{id}\"></attachment>{html}"));
+        body["attachments"] = json!([{
+            "id": id,
+            "contentType": "application/vnd.microsoft.teams.messaging-announcementBanner",
+            "content": json!({"title": subject}).to_string()
+        }]);
+    }
     let value = graph(session, "POST", &url, Some(&body), synthetic, "create-post")?;
     parse_post(&value, true).ok_or_else(|| "Missing created post".to_string())
 }

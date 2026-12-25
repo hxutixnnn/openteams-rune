@@ -1,6 +1,7 @@
 //! Views: the shell (sidebar + panel), the home page and the session page. Values follow
 //! OpenCode Desktop's v2 styles (`packages/app`, `packages/session-ui`, `packages/ui` tokens).
 
+use opencode_i18n::t;
 use crate::pickers::PickerHost as _;
 
 use rune::{
@@ -520,7 +521,7 @@ fn shell(s: &App, cx: &mut Cx<App>) -> El {
         .child(sidebar_region(s, p))
         .children(chat.map(|_| {
             let open = crate::teams::inspector_open(s);
-            let label = if open { "Hide chat details" } else { "Show chat details" };
+            let label = if open { t!("rune.teams.hideChatDetails") } else { t!("rune.teams.showChatDetails") };
             let glyph = |icon_ref, visible: bool| icon(icon_ref, 16.0).color(p.icon_muted).mirror_in_rtl()
                 .absolute(6.0, 6.0).opacity(if visible { 1.0 } else { 0.0 }).opacity_motion(crate::panels::view::SIDE_SPRING);
             el().key("teams-inspector-toggle").role("button").label(label).help(label).expanded(open)

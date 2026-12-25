@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use opencode_i18n::t;
 use rune::{Block, El, Mark, SurfaceFit, TextEdit, Tx, col, el, row, text};
 use teams_core::client::preview::{Card, Preview, Status, web_url};
 
@@ -164,11 +165,11 @@ pub(super) fn compose(s: &App, p: &Pal) -> Option<El> {
     let draft = current(s.kernel.slots.get(&TEAMS), active_session_id(s)?)?;
     let body = match &draft.preview.status {
         Status::Ready(data) => card(s, p, &draft.preview.url, data, "teams-compose-preview".into())?,
-        Status::Pending(_) if draft.due.is_none() => text("Loading link preview…").font(CAPTION).color(p.muted),
+        Status::Pending(_) if draft.due.is_none() => text(t!("rune.teams.loadingLinkPreview")).font(CAPTION).color(p.muted),
         _ => return None,
     };
     Some(row().w_full().center_y().gap(6.0).child(body.grow(1.0).shrink())
-        .child(row().key("teams-remove-preview").label("Remove URL Preview").help("Remove URL Preview")
+        .child(row().key("teams-remove-preview").label(t!("rune.teams.removeUrlPreview")).help(t!("rune.teams.removeUrlPreview"))
             .role("button").size(28.0, 28.0).min_w(28.0).radius(5.0).center().hover(p.hover)
             .child(text("×").font(BODY_MED).color(p.text)).on_press(remove)))
 }

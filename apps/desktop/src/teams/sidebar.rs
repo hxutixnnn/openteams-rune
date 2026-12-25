@@ -1,3 +1,4 @@
+use opencode_i18n::t;
 use rune::{El, Tx, col, el, row, text};
 
 use crate::App;
@@ -64,18 +65,18 @@ pub fn hidden_chats_section(s: &App, p: &Pal) -> Option<El> {
     }
     let mut section = col().key("teams-hidden-section").w_full().gap(2.0).pt(8.0)
         .child(row().key("teams-hidden-header").w_full().h(24.0).px(8.0).center_y()
-            .child(text("Hidden chats").font(CAPTION).color(p.muted)));
+            .child(text(t!("rune.teams.hiddenChats")).font(CAPTION).color(p.muted)));
     for (sid, title) in hidden {
         let target = sid.clone();
         section = section.child(row().key(format!("teams-hidden-{sid}")).w_full().min_h(30.0).px(8.0).py(3.0).gap(8.0).center_y()
             .child(text(title).font(CAPTION).color(p.muted).grow(1.0).shrink().truncate())
-            .child(row().key(format!("teams-unhide-{sid}")).role("button").label("Unhide chat").px(7.0).py(2.0).radius(5.0)
+            .child(row().key(format!("teams-unhide-{sid}")).role("button").label(t!("rune.teams.unhideChat")).px(7.0).py(2.0).radius(5.0)
                 .fill(p.layer1).hover(p.hover)
                 .on_press(move |s: &mut App, tx: &mut Tx| {
                     unhide_chat(s, &target);
                     tx.instant();
                 })
-                .child(text("Unhide").font(CAPTION).color(p.info))));
+                .child(text(t!("sidebar.recent.unhide")).font(CAPTION).color(p.info))));
     }
     Some(section)
 }
@@ -119,7 +120,7 @@ pub fn sidebar_filter_query(s: &App) -> String {
 
 pub fn sidebar_preview(s: &App, session_id: &str) -> Option<String> {
     if let Some(name) = s.kernel.slots.get(&TEAMS).realtime.typing(session_id) {
-        return Some(format!("{name} is typing..."));
+        return Some(t!("rune.teams.typing", name = name));
     }
     s.fixture_run.fixture["teams"]["chats"][session_id]["preview"].as_str()
         .filter(|line| !line.is_empty()).map(str::to_owned)
@@ -134,9 +135,9 @@ pub fn sidebar_activity(s: &App, p: &Pal, sid: &str) -> Option<El> {
     let meta = &teams["messages"][mid];
     if meta["deleted"] == true { return None; }
     let label = if meta["receipt"] == "sent" && slot.realtime.seen(sid, meta["at"].as_u64()?) {
-        "Seen"
+        t!("rune.teams.seen")
     } else if meta["reactions"].as_array().is_some_and(|reactions| !reactions.is_empty()) {
-        "Reacted"
+        t!("rune.teams.reacted")
     } else {
         return None;
     };
@@ -171,8 +172,8 @@ pub fn sidebar_filter_bar(s: &App, p: &Pal) -> El {
     let has_text = !query_state.text.is_empty();
     let k = &opencode_ui::palette::kit(p);
     let input = rune_kit::TextInput::new(query_state)
-        .placeholder("Filter chats")
-        .label("Filter chats")
+        .placeholder(t!("rune.teams.filterChats"))
+        .label(t!("rune.teams.filterChats"))
         .spellcheck(false)
         .width(None)
         .height(26.0)
@@ -211,7 +212,7 @@ pub fn sidebar_filter_bar(s: &App, p: &Pal) -> El {
                     row()
                         .key("teams-sidebar-filter-clear")
                         .role("button")
-                        .label("Clear filter")
+                        .label(t!("rune.teams.clearFilter"))
                         .px(6.0)
                         .py(3.0)
                         .radius(4.0)
@@ -223,7 +224,7 @@ pub fn sidebar_filter_bar(s: &App, p: &Pal) -> El {
                             slot.unread_version = slot.unread_version.wrapping_add(1);
                             tx.instant();
                         })
-                        .child(text("Clear").font(CAPTION).color(p.muted))
+                        .child(text(t!("common.clear")).font(CAPTION).color(p.muted))
                 })),
         )
         .child(
@@ -248,7 +249,7 @@ pub fn sidebar_filter_empty(p: &Pal) -> El {
         .px(10.0)
         .py(12.0)
         .justify_center()
-        .child(text("No matching chats").font(CAPTION).color(p.muted))
+        .child(text(t!("rune.teams.noMatchingChats")).font(CAPTION).color(p.muted))
 }
 
 pub fn unread_count(s: &App, session_id: &str) -> usize {
@@ -300,9 +301,9 @@ pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
         }
     }
     let filter_label = if total_unread > 0 {
-        format!("Unread ({total_unread})")
+        t!("rune.teams.unreadCount", count = total_unread)
     } else {
-        "Unread".to_string()
+        t!("rune.teams.unread").to_string()
     };
     let mut bar = row()
         .key("teams-unread-bar")
@@ -315,7 +316,7 @@ pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
             row()
                 .key("teams-unread-filter")
                 .role("button")
-                .label("Filter unread chats")
+                .label(t!("rune.teams.filterUnreadChats"))
                 .px(8.0)
                 .py(3.0)
                 .radius(6.0)
@@ -334,7 +335,7 @@ pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
             row()
                 .key("teams-mark-all-read")
                 .role("button")
-                .label("Mark all as read")
+                .label(t!("sidebar.view.markAllRead"))
                 .px(8.0)
                 .py(3.0)
                 .radius(6.0)
@@ -344,7 +345,7 @@ pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
                     super::controls::mark_all_read(s);
                     tx.instant();
                 })
-                .child(text("Mark all as read").font(CAPTION).color(p.muted)),
+                .child(text(t!("sidebar.view.markAllRead")).font(CAPTION).color(p.muted)),
         );
     }
     if let Some(target) = first_unread {
@@ -352,7 +353,7 @@ pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
             row()
                 .key("teams-jump-unread")
                 .role("button")
-                .label("Jump to unread")
+                .label(t!("rune.teams.jumpToUnread"))
                 .px(8.0)
                 .py(3.0)
                 .radius(6.0)
@@ -363,7 +364,7 @@ pub fn sidebar_unread_bar(s: &App, p: &Pal) -> El {
                     mark_read(s, &target);
                     tx.instant();
                 })
-                .child(text("Jump to unread").font(CAPTION).color(p.muted)),
+                .child(text(t!("rune.teams.jumpToUnread")).font(CAPTION).color(p.muted)),
         );
     }
     bar
@@ -378,7 +379,7 @@ pub fn pinned_banner(s: &App, p: &Pal, session_id: &str) -> Option<El> {
         row()
             .key("teams-pinned-banner")
             .role("button")
-            .label("Jump to pinned message")
+            .label(t!("rune.teams.jumpToPinned"))
             .w_full()
             .px(12.0)
             .py(6.0)
@@ -396,7 +397,7 @@ pub fn pinned_banner(s: &App, p: &Pal, session_id: &str) -> Option<El> {
                     .py(2.0)
                     .radius(4.0)
                     .fill(p.info.alpha(0.16))
-                    .child(text("Pinned").font(CAPTION).color(p.info)),
+                    .child(text(t!("sidebar.recent.pinned")).font(CAPTION).color(p.info)),
             )
             .child(text(label).font(CAPTION).color(p.text).grow(1.0).shrink().truncate()),
     )
@@ -404,12 +405,12 @@ pub fn pinned_banner(s: &App, p: &Pal, session_id: &str) -> Option<El> {
 
 pub(super) fn presence_info(p: &Pal, status: &str) -> Option<(&'static str, rune::Color)> {
     match status.trim().to_ascii_lowercase().as_str() {
-        "available" | "online" => Some(("Available", p.success)),
-        "busy" => Some(("Busy", p.danger)),
-        "dnd" | "donotdisturb" | "do not disturb" => Some(("Do not disturb", p.danger)),
-        "berightback" => Some(("Be right back", p.warning)),
-        "away" => Some(("Away", p.warning)),
-        "offline" => Some(("Offline", p.muted)),
+        "available" | "online" => Some((t!("rune.teams.presenceAvailable"), p.success)),
+        "busy" => Some((t!("rune.teams.presenceBusy"), p.danger)),
+        "dnd" | "donotdisturb" | "do not disturb" => Some((t!("rune.teams.presenceDnd"), p.danger)),
+        "berightback" => Some((t!("rune.teams.presenceBrb"), p.warning)),
+        "away" => Some((t!("rune.teams.presenceAway"), p.warning)),
+        "offline" => Some((t!("rune.teams.presenceOffline"), p.muted)),
         _ => None,
     }
 }
@@ -454,7 +455,7 @@ pub fn header_presence_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
 
 pub fn header_unread_button(s: &App, p: &Pal, session_id: &str) -> El {
     let is_unread = unread_count(s, session_id) > 0;
-    let label = if is_unread { "Mark as read" } else { "Mark as unread" };
+    let label = if is_unread { t!("session.markRead") } else { t!("session.markUnread") };
     let sid = session_id.to_string();
     row()
         .key("teams-toggle-unread")
@@ -484,7 +485,7 @@ pub fn sidebar_muted_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
             .radius(999.0)
             .fill(p.layer1)
             .center()
-            .child(text("Muted").font(CAPTION).color(p.muted)),
+            .child(text(t!("sidebar.recent.muted")).font(CAPTION).color(p.muted)),
     )
 }
 
@@ -540,7 +541,7 @@ pub fn sidebar_draft_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
             .radius(999.0)
             .fill(p.warning.alpha(0.18))
             .center()
-            .child(text("Draft").font(CAPTION).color(p.warning)),
+            .child(text(t!("rune.teams.draft")).font(CAPTION).color(p.warning)),
     )
 }
 
@@ -556,13 +557,13 @@ pub fn header_muted_badge(s: &App, p: &Pal, session_id: &str) -> Option<El> {
             .py(2.0)
             .radius(999.0)
             .fill(p.layer1)
-            .child(text("Muted").font(CAPTION).color(p.muted)),
+            .child(text(t!("sidebar.recent.muted")).font(CAPTION).color(p.muted)),
     )
 }
 
 pub fn header_pin_button(s: &App, p: &Pal, session_id: &str) -> El {
     let pinned = is_chat_pinned(s, session_id);
-    let label = if pinned { "Unpin chat" } else { "Pin chat" };
+    let label = if pinned { t!("rune.teams.unpinChat") } else { t!("rune.teams.pinChat") };
     let sid = session_id.to_string();
     row()
         .key("teams-toggle-pin-chat")
@@ -582,7 +583,7 @@ pub fn header_pin_button(s: &App, p: &Pal, session_id: &str) -> El {
 
 pub fn header_mute_button(s: &App, p: &Pal, session_id: &str) -> El {
     let muted = is_chat_muted(s, session_id);
-    let label = if muted { "Unmute" } else { "Mute" };
+    let label = if muted { t!("sidebar.recent.unmute") } else { t!("sidebar.recent.mute") };
     let sid = session_id.to_string();
     row()
         .key("teams-toggle-mute-chat")
@@ -612,7 +613,7 @@ pub fn toggle_compact_density(s: &mut App) {
 
 pub fn header_density_button(s: &App, p: &Pal) -> El {
     let compact = is_compact_density(s);
-    let label = if compact { "Compact" } else { "Comfortable" };
+    let label = if compact { t!("settings.timeline.preset.compact") } else { t!("settings.timeline.row.width.comfortable") };
     row()
         .key("teams-toggle-density")
         .role("button")

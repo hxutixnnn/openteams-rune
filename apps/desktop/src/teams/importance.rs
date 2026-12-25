@@ -3,6 +3,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use opencode_ui::popup::{Item, Menu, MenuButton as _};
+use opencode_i18n::t;
 use rune::{El, Tx, row, text};
 use serde_json::Value;
 use teams_core::client::{arrival_ms, deleted, group::same_person, importance::{acknowledge, acknowledged, record_reminder}, now_ms};
@@ -188,10 +189,10 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             }
         } else if !crate::windows::app_focused(s) && rune_notify::available() {
             let note = rune_notify::Notification::new(&mid, "Teams · URGENT")
-                .body("You have an unread urgent message.").sound(true).info("session", &session_id_for(&chat));
+                .body(t!("rune.teams.urgentNotificationBody")).sound(true).info("session", &session_id_for(&chat));
             if rune_notify::post(&note) { continue; }
         }
-        crate::status_toast::say(s, "URGENT", "You have an unread urgent message.");
+        crate::status_toast::say(s, t!("rune.teams.urgentBang"), t!("rune.teams.urgentNotificationBody"));
     }
     changed
 }
@@ -214,16 +215,16 @@ pub fn delivery_options(s: &App, p: &Pal) -> Option<El> {
     let (sid, choice) = selected(s)?;
     let sid = sid.to_owned();
     let urgent = urgent_allowed(s, &sid);
-    let menu = Menu::new("Delivery options").above().min_width(206.0)
-        .item(Item::new("standard", "Standard").radio(choice == Importance::Standard))
-        .item(Item::new("important", "Mark as important").radio(choice == Importance::Important))
-        .item(Item::new("urgent", if urgent { "Urgent" } else { "Urgent unavailable" })
+    let menu = Menu::new(t!("rune.teams.deliveryOptions")).above().min_width(206.0)
+        .item(Item::new("standard", t!("rune.teams.standard")).radio(choice == Importance::Standard))
+        .item(Item::new("important", t!("rune.teams.markImportant")).radio(choice == Importance::Important))
+        .item(Item::new("urgent", if urgent { t!("rune.teams.urgent") } else { t!("rune.teams.urgentUnavailable") })
             .enabled(urgent).radio(choice == Importance::Urgent));
     let key = "teams-delivery-options";
     let (glyph, help) = match choice {
-        Importance::Standard => ("!", "Delivery options · Standard"),
-        Importance::Important => ("!", "Delivery options · Important"),
-        Importance::Urgent => ("!!", "Delivery options · Urgent"),
+        Importance::Standard => ("!", t!("rune.teams.deliveryStandard")),
+        Importance::Important => ("!", t!("rune.teams.deliveryImportant")),
+        Importance::Urgent => ("!!", t!("rune.teams.deliveryUrgent")),
     };
     let color = if choice == Importance::Standard { p.muted } else { p.danger };
     Some(row().key(key).role("button").label(help).help(help).center().h(28.0).min_w(28.0)
@@ -250,11 +251,11 @@ pub fn delivery_options(s: &App, p: &Pal) -> Option<El> {
 fn banner(p: &Pal, importance: Importance, key: String, compose: bool) -> Option<El> {
     let (mark, label) = match importance {
         Importance::Standard => return None,
-        Importance::Important => ("!", "IMPORTANT!"),
-        Importance::Urgent => ("!!", "URGENT"),
+        Importance::Important => ("!", t!("rune.teams.importantBang")),
+        Importance::Urgent => ("!!", t!("rune.teams.urgentBang")),
     };
     let note = (compose && importance == Importance::Urgent).then(|| {
-        text("Notifies recipients every 2 minutes for 20 minutes or until read.").font(CAPTION).color(p.text).wrap().shrink()
+        text(t!("rune.teams.urgentWarning")).font(CAPTION).color(p.text).wrap().shrink()
     });
     Some(row().key(key).gap(7.0).center_y().px(8.0).py(4.0).radius(5.0).fill(p.danger.alpha(0.09))
         .child(text(mark).font(BODY_MED).color(p.danger))
@@ -283,8 +284,8 @@ pub fn sidebar_importance(s: &App, p: &Pal, sid: &str) -> Option<El> {
     }
     let (glyph, label) = match mark {
         Importance::Standard => return None,
-        Importance::Important => ("!", "Important"),
-        Importance::Urgent => ("!!", "Urgent"),
+        Importance::Important => ("!", t!("rune.teams.important")),
+        Importance::Urgent => ("!!", t!("rune.teams.urgent")),
     };
     Some(text(glyph).font(BODY_MED).color(p.danger).label(label).help(label).key(format!("teams-chat-importance-{sid}")))
 }

@@ -18,6 +18,7 @@ use opencode_plugin_spec::SlotName;
 use rune::{El, TextStyle, Tx, icon, row, text};
 
 use crate::App;
+use opencode_i18n::t;
 use crate::palette::Pal;
 use crate::plugin_host::{Life, Tier, commands, sources};
 use crate::view::INSTANT;
@@ -130,7 +131,7 @@ pub(super) fn header_actions(
             return vec![row()
                 .key("teams-header-signin")
                 .role("button")
-                .label("Sign in to Microsoft Teams")
+                .label(t!("rune.teams.signInTeams"))
                 .h(26.0)
                 .px(10.0)
                 .center()
@@ -138,7 +139,7 @@ pub(super) fn header_actions(
                 .fill(p.layer2)
                 .hover(p.hover)
                 .on_press(|s: &mut App, tx: &mut Tx| crate::teams::open_signin(s, tx))
-                .child(text("Sign in").font(font).color(p.text))];
+                .child(text(t!("rune.teams.signIn")).font(font).color(p.text))];
         }
         return Vec::new();
     }

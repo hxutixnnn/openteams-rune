@@ -144,7 +144,7 @@ pub fn side_region<H: PanelsHost + 'static>(
             .grow(1.0)
             .min_h(0.0);
         if host.teams_mode() {
-            card = card.key("teams-inspector-frame").label("Chat details").clip_soft(0.0);
+            card = card.key("teams-inspector-frame").label(opencode_i18n::t!("rune.teams.chatDetails")).clip_soft(0.0);
             if shown {
                 card = card.children(host.inspector_body(p));
             }

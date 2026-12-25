@@ -1,5 +1,6 @@
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::ScrollBar;
 
@@ -54,7 +55,7 @@ fn control(p: &Pal, key: &str, label: &str) -> El {
 
 pub(super) fn button(s: &App, p: &Pal) -> Option<El> {
     s.kernel.slots.get(&TEAMS).session.as_ref()?;
-    Some(control(p, "teams-activityfeed", "Activity").on_press(|s: &mut App, tx: &mut Tx| {
+    Some(control(p, "teams-activityfeed", t!("rune.teams.activity")).on_press(|s: &mut App, tx: &mut Tx| {
         s.kernel.slots.get_mut(&TEAMS).activity.open = true;
         s.on_overlay_opened(ACTIVITY_OVERLAY_ID, tx.focused().map(str::to_owned));
         tx.instant();
@@ -86,7 +87,7 @@ fn entries(s: &App) -> Vec<Entry> {
         out.push(Entry {
             mid: mid.clone(),
             sid,
-            sender: meta["sender"].as_str().unwrap_or("Unknown").to_string(),
+            sender: meta["sender"].as_str().unwrap_or(t!("rune.teams.unknown")).to_string(),
             preview: meta["preview"].as_str().unwrap_or("").to_string(),
             kind,
             at: meta["at"].as_i64().unwrap_or(0),
@@ -107,7 +108,7 @@ pub fn activity_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let items = entries(s);
     let mut card = widgets::dialog_card(p, widgets::DialogKind::List)
         .key("teams-activity-dialog")
-        .label("Teams activity")
+        .label(t!("rune.teams.teamsActivity"))
         .modal_tx(true, close_activity)
         .padding(16.0)
         .gap(12.0)
@@ -116,18 +117,18 @@ pub fn activity_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 .w_full()
                 .center_y()
                 .gap(8.0)
-                .child(text("Activity").font(BODY_MED).color(p.text).grow(1.0))
-                .child(control(p, "teams-activity-close", "Close").on_press(close_activity)),
+                .child(text(t!("rune.teams.activity")).font(BODY_MED).color(p.text).grow(1.0))
+                .child(control(p, "teams-activity-close", t!("common.close")).on_press(close_activity)),
         );
     if items.is_empty() {
-        card = card.child(text("No mentions, replies or reactions yet").key("teams-activity-empty").font(BODY).color(p.muted));
+        card = card.child(text(t!("rune.teams.activityEmpty")).key("teams-activity-empty").font(BODY).color(p.muted));
     } else {
         let mut rows = col().w_full().gap(6.0).max_h(440.0).shrink();
         for item in items {
             let kind_label = match item.kind {
-                "mention" => "Mentioned you",
-                "reply" => "Replied",
-                _ => "Reacted",
+                "mention" => t!("rune.teams.mentionedYou"),
+                "reply" => t!("rune.teams.replied"),
+                _ => t!("rune.teams.reacted"),
             };
             let mid = item.mid.clone();
             let sid = item.sid.clone();

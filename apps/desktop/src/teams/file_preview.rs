@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, Tx, col, row, text};
 
 use teams_core::client::file_preview::{FilePreview, PreviewBody, fetch_preview};
@@ -101,10 +102,10 @@ pub fn file_preview_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         .child(
             row().w_full().center_y().gap(8.0)
                 .child(text(state.name.clone()).font(BODY_MED).color(p.text).grow(1.0).truncate())
-                .child(action(p, "teams-file-preview-close", "Close").on_press(close_file_preview)),
+                .child(action(p, "teams-file-preview-close", t!("common.close")).on_press(close_file_preview)),
         );
     if state.loading {
-        card = card.child(text("Loading preview…").key("teams-file-preview-loading").font(BODY).color(p.muted));
+        card = card.child(text(t!("rune.teams.loadingPreview")).key("teams-file-preview-loading").font(BODY).color(p.muted));
     } else if let Some(error) = &state.error {
         card = card.child(text(error.clone()).key("teams-file-preview-error").font(BODY).color(p.danger).wrap());
     } else if let Some(preview) = &state.preview {
@@ -126,7 +127,7 @@ pub fn file_preview_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                     .filter(|image| image.error().is_none())
                     .map(|image| rune::el().key("teams-file-preview-image").size(480.0, 360.0).pixels_fit(image.pixels(), rune::SurfaceFit::Fit));
                 card = card.child(image.unwrap_or_else(|| {
-                    text("Could not decode the image.").key("teams-file-preview-error").font(BODY).color(p.danger)
+                    text(t!("rune.teams.couldNotDecodeImage")).key("teams-file-preview-error").font(BODY).color(p.danger)
                 }));
             }
         }

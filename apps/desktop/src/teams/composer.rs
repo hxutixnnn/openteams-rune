@@ -1,6 +1,7 @@
 use rune::{El, Tx, col, el, row, text};
 
 use crate::App;
+use opencode_i18n::t;
 use crate::palette::Pal;
 
 use super::{CAPTION, TEAMS, enabled};
@@ -202,7 +203,7 @@ fn reply_latest_incoming(s: &mut App, tx: &mut Tx) -> bool {
                 Some(teams_core::client::ReplyQuote {
                     message_id: mid.to_string(),
                     sender_id: meta["senderId"].as_str().unwrap_or("").to_string(),
-                    sender_name: meta["sender"].as_str().unwrap_or("Unknown").to_string(),
+                    sender_name: meta["sender"].as_str().unwrap_or(t!("rune.teams.unknown")).to_string(),
                     arrival_ms: meta["at"].as_i64().unwrap_or(0),
                     preview: meta["preview"].as_str().unwrap_or("").to_string(),
                 })
@@ -398,12 +399,12 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
                     .py(6.0)
                     .radius(6.0)
                     .fill(p.layer1)
-                    .child(text("Editing message").font(CAPTION).color(p.text).grow(1.0).shrink().truncate())
+                    .child(text(t!("rune.teams.editingMessage")).font(CAPTION).color(p.text).grow(1.0).shrink().truncate())
                     .child(
                         row()
                             .key("teams-edit-cancel")
                             .role("button")
-                            .label("Cancel edit")
+                            .label(t!("rune.teams.cancelEdit"))
                             .px(6.0)
                             .py(2.0)
                             .radius(4.0)
@@ -411,7 +412,7 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
                                 s.kernel.slots.get_mut(&TEAMS).editing = None;
                                 super::formatting::restore(s);
                             })
-                            .child(text("Cancel").font(CAPTION).color(p.muted)),
+                            .child(text(t!("common.cancel")).font(CAPTION).color(p.muted)),
                     ),
             );
         }
@@ -419,9 +420,9 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
     if let Some((sid, quote)) = slot.reply_to.as_ref() {
         if sid == active {
             let summary = if quote.preview.is_empty() {
-                format!("Replying to {}", quote.sender_name)
+                t!("rune.teams.replyingTo", name = quote.sender_name)
             } else {
-                format!("Replying to {}: {}", quote.sender_name, quote.preview)
+                t!("rune.teams.replyingToPreview", name = quote.sender_name, preview = quote.preview)
             };
             return Some(
                 row()
@@ -438,14 +439,14 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
                         row()
                             .key("teams-reply-cancel")
                             .role("button")
-                            .label("Cancel reply")
+                            .label(t!("rune.teams.cancelReply"))
                             .px(6.0)
                             .py(2.0)
                             .radius(4.0)
                             .on_press(|s: &mut App, _tx: &mut Tx| {
                                 s.kernel.slots.get_mut(&TEAMS).reply_to = None;
                             })
-                            .child(text("Cancel").font(CAPTION).color(p.muted)),
+                            .child(text(t!("common.cancel")).font(CAPTION).color(p.muted)),
                     ),
             );
         }
@@ -465,7 +466,7 @@ pub fn reply_banner(s: &App, p: &Pal) -> Option<El> {
                     .px(10.0)
                     .py(4.0)
                     .child(el().size(6.0, 6.0).radius(3.0).fill(p.info))
-                    .child(text(format!("{who} is typing...")).font(CAPTION).color(p.muted)),
+                    .child(text(t!("rune.teams.typing", name = who)).font(CAPTION).color(p.muted)),
             );
         }
     }

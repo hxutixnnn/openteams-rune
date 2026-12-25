@@ -209,6 +209,26 @@ pub fn open_settings_window(_s: &App, _page: crate::settings::pages::Page, _serv
     false
 }
 
+pub fn pop_out_chat(s: &App, session_id: &str) -> bool {
+    if !s.persists() || s.window.id.is_empty() {
+        return false;
+    }
+    let digest = teams_core::cache::digest_of(&[session_id]);
+    let id: String = digest.chars().take(26).collect();
+    if let Some(handle) = super::OPEN.with(|o| {
+        o.borrow().iter().find(|w| w.id == id && w.life.saved()).map(|w| w.handle.clone())
+    }) {
+        handle.focus();
+        return true;
+    }
+    let route = Route::session(crate::servers::runtime::active(s).clone(), session_id.to_string());
+    let seed = Seed::from(s, Vec::new(), route);
+    let mut w = Window::new(id, false);
+    w.seed = Some(seed);
+    w.title = s.session(session_id).map(|info| info.title.trim().to_owned()).filter(|title| !title.is_empty());
+    open(s, w, None, false).is_some()
+}
+
 /// Opens (or focuses and navigates) the singleton popped-out Settings window
 /// (`packages/desktop/src/main/windows/index.ts` `openSettings`, `opencode#67759`).
 #[cfg(not(target_arch = "wasm32"))]
@@ -258,7 +278,7 @@ pub(super) fn open(s: &App, w: Window, frame: Option<Frame>, inactive: bool) -> 
 fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
     w.placement.set(super::placement::Placement::opening(frame.as_ref()));
     w.scale = display_scale(frame.as_ref()).unwrap_or(0.0);
-    let (id, life, is_settings) = (w.id.clone(), w.life, w.is_settings());
+    let (id, life, is_settings, title) = (w.id.clone(), w.life, w.is_settings(), w.title.clone().map(std::sync::Arc::new));
     // What this window's view read from layout when it last rested or closed: its first view
     // is given the same rects, and runs once when the layout agrees with them.
     let layout = life.saved().then(|| (store::load_layout(&id), id.clone()));
@@ -302,6 +322,7 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
     };
     let app = app
         .on_ready(move |_| {
+            let title = title.clone();
             // The first frame is up: the storage's second stage is taken off the UI thread.
             crate::storage::presented();
             // Stream batches wake the window for a quiet poll, which draws only what they change.
@@ -315,6 +336,8 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
                 s.workspace_panes.browser.host.set_message_waker(browser);
                 if s.window.is_settings() {
                     tx.set_title(crate::view::settings_window_title());
+                } else if let Some(title) = &title {
+                    tx.set_title(title.as_str());
                 }
                 crate::launch::ready(s, tx)
             })

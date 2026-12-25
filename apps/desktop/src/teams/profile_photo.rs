@@ -1,6 +1,7 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
+use opencode_i18n::t;
 use rune::{El, Tx, col, row, text};
 
 use super::images::{PHOTO_DIR, photo_scope};
@@ -66,7 +67,7 @@ fn pick(s: &mut App, tx: &mut Tx) {
 
 pub(super) fn row_control(s: &App, p: &Pal) -> El {
     let state = &s.kernel.slots.get(&TEAMS).profile_photo;
-    let label = if state.busy { "Updating profile picture…" } else { "Change profile picture" };
+    let label = if state.busy { t!("rune.teams.updatingProfilePicture") } else { t!("rune.teams.changeProfilePicture") };
     let mut card = col().w_full().gap(4.0).child(
         row().key("teams-profile-photo").role("button").label(label).h(28.0).px(9.0).radius(6.0)
             .fill(p.layer1).hover(p.hover).center()
@@ -76,7 +77,7 @@ pub(super) fn row_control(s: &App, p: &Pal) -> El {
     if let Some(error) = &state.error {
         card = card.child(text(error.clone()).key("teams-profile-photo-error").font(CAPTION).color(p.danger).wrap());
     } else if state.updated {
-        card = card.child(text("Profile picture updated").key("teams-profile-photo-status").font(CAPTION).color(p.info));
+        card = card.child(text(t!("rune.teams.profilePictureUpdated")).key("teams-profile-photo-status").font(CAPTION).color(p.info));
     }
     card
 }
@@ -107,11 +108,11 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
             if let Some(key) = key {
                 s.composer_ext.attach.store.markdown.forget(Some(&format!("{PHOTO_DIR}{scope}:{key}")), "avatar.jpg");
             }
-            crate::status_toast::succeed(s, "Profile picture updated", "");
+            crate::status_toast::succeed(s, t!("rune.teams.profilePictureUpdated"), "");
         }
         Err(error) => {
             slot.profile_photo.error = Some(error.clone());
-            crate::status_toast::fail(s, "Profile picture not updated", &error);
+            crate::status_toast::fail(s, t!("rune.teams.profilePictureNotUpdated"), &error);
         }
     }
     true

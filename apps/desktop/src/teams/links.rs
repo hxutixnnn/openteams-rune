@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, Tx, col, el, row, text};
 use teams_core::client::links::TeamsLink;
 use teams_core::client::search::{self, Hit};
@@ -209,14 +210,14 @@ fn control(p: &Pal, key: &str, label: &str) -> El {
 pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let Some(confirm) = &s.kernel.slots.get(&TEAMS).links.confirm else { return Vec::new() };
     let card = widgets::dialog_card(p, widgets::DialogKind::Form)
-        .key("teams-link-dialog").label("Open in Microsoft Teams").modal_tx(true, close_handoff)
+        .key("teams-link-dialog").label(t!("rune.teams.openInTeamsTitle")).modal_tx(true, close_handoff)
         .padding(16.0).gap(12.0)
-        .child(text("Open in Microsoft Teams").font(BODY_MED).color(p.text))
+        .child(text(t!("rune.teams.openInTeamsTitle")).font(BODY_MED).color(p.text))
         .child(text(confirm.destination).key("teams-link-destination").font(CAPTION).color(p.muted))
         .child(text(confirm.url.clone()).key("teams-link-url").font(BODY).color(p.text).wrap())
         .child(row().w_full().gap(8.0).center_y().child(el().grow(1.0))
-            .child(control(p, "teams-link-cancel", "Cancel").on_press(close_handoff))
-            .child(control(p, "teams-link-open", "Open in Teams").fill(p.info.alpha(0.2)).on_press(confirm_open)));
+            .child(control(p, "teams-link-cancel", t!("common.cancel")).on_press(close_handoff))
+            .child(control(p, "teams-link-open", t!("rune.teams.openInTeamsAction")).fill(p.info.alpha(0.2)).on_press(confirm_open)));
     widgets::sized_modal("teams-link-handoff", p, widgets::DialogSize::Normal, widgets::Fit::Anchored,
         widgets::dialog_window(cx, s.effective_zoom()), card)
 }

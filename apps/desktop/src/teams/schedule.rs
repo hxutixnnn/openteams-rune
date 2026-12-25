@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit::TextInput;
 use teams_core::client::{now_ms, schedule::{self, Action, Draft, Outcome}, status::local_input};
@@ -284,7 +285,7 @@ fn control(p: &Pal, key: &str, label: &str) -> El {
 }
 
 pub(crate) fn button(p: &Pal) -> El {
-    control(p, "teams-schedule", "Schedule").label("Schedule message").help("Schedule message")
+    control(p, "teams-schedule", t!("rune.teams.schedule")).label(t!("rune.teams.scheduleMessage")).help(t!("rune.teams.scheduleMessage"))
         .on_press(|s: &mut App, tx: &mut Tx| open(s, tx, Form::Create, None))
 }
 
@@ -294,13 +295,13 @@ pub(super) fn panel(s: &App, p: &Pal) -> Option<El> {
     let state = &slot.schedule;
     let mut panel = col().key("scheduled-panel").w_full().gap(3.0).padding(6.0).radius(8.0).fill(p.layer1);
     if let Some(write) = &state.write && write.draft.chat == *chat {
-        return Some(panel.child(text("Waiting for Teams…").font(BODY).color(p.muted)));
+        return Some(panel.child(text(t!("rune.teams.waitingForTeams")).font(BODY).color(p.muted)));
     }
     let error = state.error.as_ref().filter(|(owner, _)| owner == chat).map(|(_, msg)| &**msg)
         .or(state.unavailable.then_some("Could not load scheduled messages."));
     if let Some(error) = error {
         panel = panel.child(row().center_y().child(text(error.to_owned()).font(CAPTION).color(p.danger).shrink().wrap())
-            .child(control(p, "schedule-refresh", "Refresh").on_press(|s: &mut App, tx: &mut Tx| {
+            .child(control(p, "schedule-refresh", t!("rune.teams.refresh")).on_press(|s: &mut App, tx: &mut Tx| {
                 let state = &mut s.kernel.slots.get_mut(&TEAMS).schedule;
                 state.error = None;
                 state.refresh();
@@ -311,9 +312,9 @@ pub(super) fn panel(s: &App, p: &Pal) -> Option<El> {
     if items.is_empty() { return error.map(|_| panel); }
     let index = state.page % items.len();
     let item = items[index];
-    let status = if item.id.is_none() { "Not confirmed · Local copy" } else if item.failed { "Delivery failed" }
-        else if item.at <= now_ms() { "Awaiting delivery" } else { "Scheduled" };
-    let heading = format!("{status} · {} · Only you", local_input(item.at));
+    let status = if item.id.is_none() { t!("rune.teams.notConfirmedLocal") } else if item.failed { t!("rune.teams.deliveryFailed") }
+        else if item.at <= now_ms() { t!("rune.teams.awaitingDelivery") } else { t!("rune.teams.scheduled") };
+    let heading = format!("{status} · {} · {}", local_input(item.at), t!("rune.teams.onlyYou"));
     let mut top = row().w_full().center_y().child(text(heading).key("schedule-status").font(BODY_MED)
         .color(if item.failed || item.id.is_none() { p.danger } else { p.info }).shrink().truncate()).child(el().grow(1.0));
     if items.len() > 1 {
@@ -321,8 +322,8 @@ pub(super) fn panel(s: &App, p: &Pal) -> Option<El> {
             .on_press(move |s: &mut App, tx: &mut Tx| { s.kernel.slots.get_mut(&TEAMS).schedule.page = index + 1; tx.instant(); }));
     }
     let mut actions = row().w_full().gap(2.0).center_y();
-    for (form, key, label) in [(Form::Edit, "schedule-edit", "Edit"), (Form::Reschedule, "schedule-reschedule", "Reschedule"),
-        (Form::SendNow, "schedule-now", "Send now"), (Form::Delete, "schedule-delete", "Delete")] {
+    for (form, key, label) in [(Form::Edit, "schedule-edit", t!("common.edit")), (Form::Reschedule, "schedule-reschedule", t!("rune.teams.rescheduleAction")),
+        (Form::SendNow, "schedule-now", t!("rune.teams.sendNow")), (Form::Delete, "schedule-delete", t!("common.delete"))] {
         if form == Form::Edit && !item.editable() || form == Form::SendNow && item.id.is_none() { continue; }
         let draft = item.clone();
         actions = actions.child(control(p, key, label).on_press(move |s: &mut App, tx: &mut Tx| open(s, tx, form, Some(draft.clone()))));
@@ -334,17 +335,17 @@ pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let Some(editor) = &s.kernel.slots.get(&TEAMS).schedule.editor else { return Vec::new() };
     let kit = opencode_ui::palette::kit(p);
     let (title, commit) = match editor.form {
-        Form::Create => ("Schedule message", "Send at scheduled time"),
-        Form::Edit => ("Edit scheduled message", "Save changes"),
-        Form::Reschedule => ("Reschedule message", "Reschedule"),
-        Form::Delete => ("Delete this message?", "Delete"),
-        Form::SendNow => ("Send this scheduled message now?", "Send now"),
+        Form::Create => (t!("rune.teams.scheduleMessage"), t!("rune.teams.sendAtScheduled")),
+        Form::Edit => (t!("rune.teams.editScheduled"), t!("rune.teams.saveChanges")),
+        Form::Reschedule => (t!("rune.teams.reschedule"), t!("rune.teams.rescheduleAction")),
+        Form::Delete => (t!("rune.teams.deleteThisMessage"), t!("common.delete")),
+        Form::SendNow => (t!("rune.teams.sendNowQuestion"), t!("rune.teams.sendNow")),
     };
     let mut card = widgets::dialog_card(p, widgets::DialogKind::Form)
         .key("schedule-card").label(title).modal_tx(true, close).padding(16.0).gap(12.0)
         .child(text(title).font(BODY_MED).color(p.text));
     if editor.form == Form::Edit {
-        card = card.child(TextInput::new(&editor.message).width(None).large().label("Message")
+        card = card.child(TextInput::new(&editor.message).width(None).large().label(t!("rune.teams.messageLabel"))
             .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).schedule.editor.as_mut()?.message))
             .build(&kit).key("schedule-text"));
     } else {
@@ -352,12 +353,12 @@ pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         card = card.child(text(preview).key("schedule-preview").font(BODY).color(p.text).truncate());
     }
     if !matches!(editor.form, Form::Delete | Form::SendNow) {
-        card = card.child(text("Local date and time · YYYY-MM-DD HH:MM").font(CAPTION).color(p.muted))
-            .child(TextInput::new(&editor.when).width(None).large().label("Local date and time")
+        card = card.child(text(t!("rune.teams.localTimeFormat")).font(CAPTION).color(p.muted))
+            .child(TextInput::new(&editor.when).width(None).large().label(t!("rune.teams.localDateTime"))
                 .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).schedule.editor.as_mut()?.when))
                 .on_submit(confirm).build(&kit).key("schedule-time"));
         let mut choices = row().gap(6.0);
-        for (key, label, minutes) in [("hour", "In 1 hour", 60), ("day", "In 24 hours", 1440), ("week", "In 7 days", 10080)] {
+        for (key, label, minutes) in [("hour", t!("rune.teams.in1Hour"), 60), ("day", t!("rune.teams.in24Hours"), 1440), ("week", t!("rune.teams.in7Days"), 10080)] {
             choices = choices.child(control(p, &format!("schedule-{key}"), label).fill(p.layer1)
                 .on_press(move |s: &mut App, tx: &mut Tx| {
                     if let Some(editor) = &mut s.kernel.slots.get_mut(&TEAMS).schedule.editor {
@@ -367,11 +368,11 @@ pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                     }
                 }));
         }
-        card = card.child(choices).child(text("Only you can see it until Teams sends it.").font(CAPTION).color(p.muted));
+        card = card.child(choices).child(text(t!("rune.teams.scheduleHint")).font(CAPTION).color(p.muted));
     }
     if let Some(error) = &editor.error { card = card.child(text(error.clone()).key("schedule-error").font(BODY).color(p.danger)); }
     card = card.child(row().gap(8.0).w_full().child(el().grow(1.0))
-        .child(control(p, "schedule-cancel", "Cancel").on_press(close))
+        .child(control(p, "schedule-cancel", t!("common.cancel")).on_press(close))
         .child(control(p, "schedule-confirm", commit).fill(p.info.alpha(0.2)).on_press(confirm)));
     widgets::sized_modal("schedule-message", p, widgets::DialogSize::Normal, widgets::Fit::Anchored,
         widgets::dialog_window(cx, s.effective_zoom()), card)

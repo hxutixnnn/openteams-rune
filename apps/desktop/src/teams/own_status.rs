@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit::TextInput;
 use teams_core::client::{arrival_ms, now_ms, oid_of, status::{Client, Expiry, Office, Presence, Request, Response, local_input}, work_location::{self, WorkLocation, WorkLocationState}};
@@ -13,9 +14,9 @@ use crate::App;
 use crate::palette::Pal;
 
 pub const STATUS_OVERLAY_ID: &str = "dialog.teams_status";
-const OPTIONS: [(&str, &str); 6] = [
-    ("Available", "Available"), ("Busy", "Busy"), ("DoNotDisturb", "Do not disturb"),
-    ("BeRightBack", "Be right back"), ("Away", "Appear away"), ("Offline", "Appear offline"),
+const OPTIONS: [(&str, opencode_i18n::Key); 6] = [
+    ("Available", opencode_i18n::key!("rune.teams.presenceAvailable")), ("Busy", opencode_i18n::key!("rune.teams.presenceBusy")), ("DoNotDisturb", opencode_i18n::key!("rune.teams.presenceDnd")),
+    ("BeRightBack", opencode_i18n::key!("rune.teams.presenceBrb")), ("Away", opencode_i18n::key!("rune.teams.presenceAppearAway")), ("Offline", opencode_i18n::key!("rune.teams.presenceAppearOffline")),
 ];
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -342,7 +343,7 @@ pub fn status_banner(s: &App, p: &Pal, sid: &str) -> Option<El> {
 fn identity(s: &App, p: &Pal) -> El {
     let slot = s.kernel.slots.get(&TEAMS);
     let me = &slot.status.me;
-    let (label, color) = presence_info(p, &me.availability).unwrap_or(("Set status", p.muted));
+    let (label, color) = presence_info(p, &me.availability).unwrap_or((t!("rune.teams.setStatus"), p.muted));
     let mut detail = col().grow(1.0).shrink().min_w(0.0).gap(3.0)
         .child(text(super::account_label(s).unwrap_or_default()).font(BODY_MED).color(p.text).truncate())
         .child(row().center_y().gap(5.0)
@@ -354,7 +355,7 @@ fn identity(s: &App, p: &Pal) -> El {
     let scheduled = slot.status.office.as_ref().is_some_and(|o| o.status == "scheduled"
         && o.scheduled_end_date_time.as_deref().and_then(arrival_ms).is_some_and(|ms| ms > now_ms() as u64));
     if !me.out_of_office.is_empty() || scheduled {
-        let label = if me.out_of_office.is_empty() { "Out of office scheduled" } else { "Out of office" };
+        let label = if me.out_of_office.is_empty() { t!("rune.teams.outOfOfficeScheduled") } else { t!("rune.teams.outOfOffice") };
         detail = detail.child(text(label).key("teams-own-office").font(CAPTION).color(p.info).truncate());
     }
     detail
@@ -363,7 +364,7 @@ fn identity(s: &App, p: &Pal) -> El {
 pub fn profile_button(s: &App, p: &Pal) -> Option<El> {
     let slot = s.kernel.slots.get(&TEAMS);
     slot.session.as_ref()?;
-    Some(row().key("teams-profile").role("button").label("Your profile and status").w_full()
+    Some(row().key("teams-profile").role("button").label(t!("rune.teams.profileAndStatus")).w_full()
         .center_y().px(12.0).py(7.0).radius(6.0).hover(p.hover)
         .child(identity(s, p)).child(text("•••").font(CAPTION).color(p.muted))
         .on_press(|s: &mut App, tx: &mut Tx| {
@@ -425,12 +426,12 @@ fn edit(p: &Pal, draft: &Draft, disabled: bool, key: &'static str, label: &'stat
 fn expiry_choices(p: &Pal, draft: &Draft, busy: bool) -> El {
     let note = draft.page == Page::Message;
     let selected = if note { draft.clear } else { draft.duration };
-    let mut options = vec![(Expiry::Default, "default", if note { "Never" } else { "Default" })];
-    if !note { options.push((Expiry::HalfHour, "half", "30 min")); }
-    options.push((Expiry::OneHour, "one", "1 hour"));
-    options.push(if note { (Expiry::FourHours, "four", "4 hours") } else { (Expiry::TwoHours, "two", "2 hours") });
-    options.extend([(Expiry::Today, "today", "Today"), (Expiry::ThisWeek, "week", "This week"), (Expiry::Custom, "custom", "Custom")]);
-    let mut body = col().w_full().gap(6.0).child(text(if note { "Clear status message after" } else { "Duration" })
+    let mut options = vec![(Expiry::Default, "default", if note { t!("rune.teams.never") } else { t!("common.default") })];
+    if !note { options.push((Expiry::HalfHour, "half", t!("rune.teams.durationHalfHour"))); }
+    options.push((Expiry::OneHour, "one", t!("rune.teams.durationOneHour")));
+    options.push(if note { (Expiry::FourHours, "four", t!("rune.teams.durationFourHours")) } else { (Expiry::TwoHours, "two", t!("rune.teams.durationTwoHours")) });
+    options.extend([(Expiry::Today, "today", t!("sidebar.recent.group.date.today")), (Expiry::ThisWeek, "week", t!("rune.teams.thisWeek")), (Expiry::Custom, "custom", t!("rune.teams.custom"))]);
+    let mut body = col().w_full().gap(6.0).child(text(if note { t!("rune.teams.clearStatusAfter") } else { t!("rune.teams.duration") })
         .font(BODY_MED).color(p.text));
     for chunk in options.chunks(4) {
         let mut line = row().w_full().gap(6.0);
@@ -447,7 +448,7 @@ fn expiry_choices(p: &Pal, draft: &Draft, busy: bool) -> El {
         body = body.child(line);
     }
     if selected == Expiry::Custom {
-        let label = "Until (local time, YYYY-MM-DD HH:MM)";
+        let label = t!("rune.teams.untilLocal");
         body = body.child(if note {
             edit(p, draft, busy, "teams-status-custom", label, |d| &d.clear_at, |d| &mut d.clear_at)
         } else {
@@ -462,26 +463,27 @@ pub fn status_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let Some(draft) = &state.draft else { return Vec::new() };
     let busy = state.task.is_some();
     let mut tabs = row().w_full().gap(6.0);
-    for (page, key, label) in [(Page::Availability, "availability", "Availability"), (Page::Message, "message", "Status message"),
-        (Page::Office, "office", "Out of office")] {
+    for (page, key, label) in [(Page::Availability, "availability", t!("rune.teams.availability")), (Page::Message, "message", t!("rune.teams.statusMessage")),
+        (Page::Office, "office", t!("rune.teams.outOfOffice"))] {
         tabs = tabs.child(button(p, &format!("teams-status-{key}"), label, page == draft.page).grow(1.0)
             .on_press(move |s: &mut App, tx: &mut Tx| choose_page(s, tx, page)));
     }
-    let mut card = widgets::dialog_card(p, widgets::DialogKind::Form).key("teams-status-dialog").label("Your profile")
+    let mut card = widgets::dialog_card(p, widgets::DialogKind::Form).key("teams-status-dialog").label(t!("rune.teams.yourProfile"))
         .modal_tx(true, close_status).padding(18.0).gap(12.0)
         .child(row().w_full().center_y().gap(10.0)
-            .child(text("Your status").font(BODY_MED).color(p.text).grow(1.0))
-            .child(button(p, "teams-status-close", "Close", false).on_press(close_status)))
+            .child(text(t!("rune.teams.yourStatus")).font(BODY_MED).color(p.text).grow(1.0))
+            .child(button(p, "teams-status-close", t!("common.close"), false).on_press(close_status)))
         .child(tabs)
         .child(super::profile_photo::row_control(s, p));
     let (submit, reset) = match draft.page {
         Page::Availability => {
             if state.me.forced && let Some(until) = state.me.until {
-                card = card.child(text(format!("Current override ends {}", local_input(until as i64))).font(CAPTION).color(p.muted));
+                card = card.child(text(t!("rune.teams.overrideEnds", time = local_input(until as i64))).font(CAPTION).color(p.muted));
             }
             for chunk in OPTIONS.chunks(3) {
                 let mut line = row().w_full().gap(6.0);
                 for &(value, label) in chunk {
+                    let label = opencode_i18n::I18N.text(label);
                     line = line.child(button(p, &format!("teams-status-set-{value}"), label, draft.choice == value).grow(1.0)
                         .on_press(move |s: &mut App, tx: &mut Tx| {
                             if !busy && let Some(draft) = &mut s.kernel.slots.get_mut(&TEAMS).status.draft {
@@ -494,28 +496,33 @@ pub fn status_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
             }
             card = card.child(expiry_choices(p, draft, busy));
             let current = state.location.as_ref().and_then(|location| location.kind);
-            let location_label = state.location.as_ref().map_or("Automatic", WorkLocationState::label);
+            let location_label = match state.location.as_ref().and_then(|location| location.kind) {
+                None => t!("rune.teams.automatic"),
+                Some(WorkLocation::Office) => t!("rune.teams.office"),
+                Some(WorkLocation::Remote) => t!("rune.teams.remote"),
+                Some(WorkLocation::TimeOff) => t!("rune.teams.timeOff"),
+            };
             let mut location_row = row().w_full().gap(6.0).wrap()
-                .child(button(p, "teams-status-location-office", "Office", current == Some(WorkLocation::Office))
+                .child(button(p, "teams-status-location-office", t!("rune.teams.office"), current == Some(WorkLocation::Office))
                     .on_press(|s: &mut App, tx: &mut Tx| start_location(s, tx, Some(WorkLocation::Office))))
-                .child(button(p, "teams-status-location-remote", "Remote", current == Some(WorkLocation::Remote))
+                .child(button(p, "teams-status-location-remote", t!("rune.teams.remote"), current == Some(WorkLocation::Remote))
                     .on_press(|s: &mut App, tx: &mut Tx| start_location(s, tx, Some(WorkLocation::Remote))))
-                .child(button(p, "teams-status-location-timeoff", "Time off", current == Some(WorkLocation::TimeOff))
+                .child(button(p, "teams-status-location-timeoff", t!("rune.teams.timeOff"), current == Some(WorkLocation::TimeOff))
                     .on_press(|s: &mut App, tx: &mut Tx| start_location(s, tx, Some(WorkLocation::TimeOff))))
-                .child(button(p, "teams-status-location-clear", "Clear", current.is_none())
+                .child(button(p, "teams-status-location-clear", t!("common.clear"), current.is_none())
                     .on_press(|s: &mut App, tx: &mut Tx| start_location(s, tx, None)));
             card = card.child(col().key("teams-work-location-section").w_full().gap(6.0).pt(6.0)
-                .child(text("Work location").font(BODY_MED).color(p.text))
+                .child(text(t!("rune.teams.workLocation")).font(BODY_MED).color(p.text))
                 .child(text(location_label).key("teams-work-location").font(CAPTION).color(p.muted))
                 .child(location_row));
             if let Some(error) = &state.location_error {
                 card = card.child(text(error.clone()).key("teams-work-location-error").font(CAPTION).color(p.danger).wrap());
             }
-            ("Set status", "Reset status")
+            (t!("rune.teams.setStatus"), t!("rune.teams.resetStatus"))
         }
         Page::Message => {
-            card = card.child(edit(p, draft, busy, "teams-status-text", "Set a status message", |d| &d.message, |d| &mut d.message))
-                .child(button(p, "teams-status-pin", if draft.pinned { "✓ Show when people message me" } else { "Show when people message me" }, draft.pinned)
+            card = card.child(edit(p, draft, busy, "teams-status-text", t!("rune.teams.setStatusMessage"), |d| &d.message, |d| &mut d.message))
+                .child(button(p, "teams-status-pin", if draft.pinned { t!("rune.teams.showWhenMessageMeOn") } else { t!("rune.teams.showWhenMessageMe") }, draft.pinned)
                     .on_press(move |s: &mut App, tx: &mut Tx| {
                         if !busy && let Some(draft) = &mut s.kernel.slots.get_mut(&TEAMS).status.draft {
                             draft.pinned = !draft.pinned;
@@ -523,34 +530,34 @@ pub fn status_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                         }
                     }))
                 .child(expiry_choices(p, draft, busy));
-            ("Save message", "Clear message")
+            (t!("rune.teams.saveMessageAction"), t!("rune.teams.clearMessage"))
         }
         Page::Office => {
             if let Some(current) = &draft.office {
                 let label = match current.status.as_str() {
-                    "scheduled" => "Automatic replies scheduled",
-                    "alwaysEnabled" => "Automatic replies are on",
-                    _ => "Automatic replies are off",
+                    "scheduled" => t!("rune.teams.autoRepliesScheduled"),
+                    "alwaysEnabled" => t!("rune.teams.autoRepliesOn"),
+                    _ => t!("rune.teams.autoRepliesOff"),
                 };
                 card = card.child(text(label).font(BODY_MED).color(p.text))
-                    .child(edit(p, draft, busy, "teams-status-reply", "Out of office message", |d| &d.reply, |d| &mut d.reply))
-                    .child(text("Local time · YYYY-MM-DD HH:MM").font(CAPTION).color(p.muted))
-                    .child(edit(p, draft, busy, "teams-status-start", "Start", |d| &d.start, |d| &mut d.start))
-                    .child(edit(p, draft, busy, "teams-status-end", "End", |d| &d.end, |d| &mut d.end));
+                    .child(edit(p, draft, busy, "teams-status-reply", t!("rune.teams.outOfOfficeMessage"), |d| &d.reply, |d| &mut d.reply))
+                    .child(text(t!("rune.teams.localTimeFormat")).font(CAPTION).color(p.muted))
+                    .child(edit(p, draft, busy, "teams-status-start", t!("rune.teams.startLabel"), |d| &d.start, |d| &mut d.start))
+                    .child(edit(p, draft, busy, "teams-status-end", t!("rune.teams.endLabel"), |d| &d.end, |d| &mut d.end));
                 if current.external_audience != "none" {
-                    card = card.child(text("Your existing external automatic reply will also run during this time.").font(CAPTION).color(p.muted).wrap());
+                    card = card.child(text(t!("rune.teams.externalAutoReply")).font(CAPTION).color(p.muted).wrap());
                 }
             }
-            ("Schedule", "Turn off")
+            (t!("rune.teams.schedule"), t!("rune.teams.turnOff"))
         }
     };
     if let Some(error) = &state.error {
         card = card.child(text(error.clone()).key("teams-status-error").font(BODY).color(p.danger).wrap());
     }
     if busy {
-        card = card.child(text("Updating…").font(BODY).color(p.muted));
+        card = card.child(text(t!("rune.teams.updating")).font(BODY).color(p.muted));
     } else if draft.page == Page::Office && draft.office.is_none() {
-        card = card.child(button(p, "teams-status-retry", "Retry", false)
+        card = card.child(button(p, "teams-status-retry", t!("rune.teams.retry"), false)
             .on_press(|s: &mut App, tx: &mut Tx| choose_page(s, tx, Page::Office)));
     } else {
         card = card.child(row().w_full().gap(10.0)

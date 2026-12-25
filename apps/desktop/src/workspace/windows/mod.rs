@@ -29,7 +29,7 @@ pub mod taskbar;
 pub mod tear;
 pub(crate) mod tear_stories;
 
-pub use open::{new_window, open_settings_window};
+pub use open::{new_window, open_settings_window, pop_out_chat};
 pub use persistence::quit_saved;
 pub use settings_sync::{sync_color_scheme, sync_keep_service_running, sync_settings, sync_zoom};
 
@@ -60,6 +60,7 @@ pub struct Window {
     pub kind: Kind,
     /// Initial `(page, server)` handed to a freshly opened Settings window.
     pub settings_target: Option<(crate::settings::pages::Page, opencode_kit::servers::ServerKey)>,
+    pub title: Option<String>,
     /// The one window of a profile that never saved a window list: Desktop's tabs come into it
     /// (`crate::seed`).
     pub fresh: bool,

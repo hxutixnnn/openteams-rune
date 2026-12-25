@@ -391,7 +391,7 @@ impl Line {
     fn build(&self, s: &App, p: &Pal, order: &Order, drafts: &[String], current_epoch: &str) -> El {
         match self.clone() {
             Line::Header(g) => header(p, group_id(g), group_label(g)),
-            Line::TeamsPinnedHeader => header(p, "teams-pinned", "Pinned"),
+            Line::TeamsPinnedHeader => header(p, "teams-pinned", t!("sidebar.recent.pinned")),
             Line::TeamsSectionHeader(id) => crate::teams::section_header(s, p, &id),
             Line::Drafts => header(p, "drafts", t!("sidebar.inbox.section.drafts")),
             Line::Draft { at, pos, size } => match s.tab(&drafts[at]) {
@@ -618,7 +618,7 @@ fn card(s: &App, p: &Pal, e: &Entry<'_>, in_shelf: bool, group: Group, card_epoc
                     .radius(999.0)
                     .fill(p.info.alpha(0.16))
                     .center()
-                    .child(text("Meeting chat").font(TextStyle::new(12.0, 440.0).lh(16.0)).color(p.info)),
+                    .child(text(t!("rune.teams.meetingChat")).font(TextStyle::new(12.0, 440.0).lh(16.0)).color(p.info)),
             );
         }
         let count = crate::teams::unread_count(s, &info.id);

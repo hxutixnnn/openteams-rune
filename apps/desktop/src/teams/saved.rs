@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::ScrollBar;
 use teams_core::client::{saved::{self, Entry}, search::{Hit, load_message}};
@@ -61,7 +62,7 @@ pub(super) fn change(s: &mut App, tx: &mut Tx, sid: &str, mid: &str, save: bool)
                 chat: chat.clone(), id: id.to_owned(),
                 title: s.sessions.iter().find(|info| info.id.as_str() == sid)
                     .map_or_else(|| chat.clone(), |info| info.title.to_string()),
-                sender: meta["sender"].as_str().unwrap_or("Unknown").to_owned(),
+                sender: meta["sender"].as_str().unwrap_or(t!("rune.teams.unknown")).to_owned(),
                 preview: slot.edited_text.get(mid).cloned()
                     .unwrap_or_else(|| meta["preview"].as_str().unwrap_or_default().to_owned()),
             },
@@ -182,7 +183,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
 
 pub(super) fn button(s: &App, p: &Pal) -> Option<El> {
     s.kernel.slots.get(&TEAMS).session.as_ref()?;
-    Some(control(p, "teams-saved", "Saved").on_press(|s: &mut App, tx: &mut Tx| {
+    Some(control(p, "teams-saved", t!("rune.teams.saved")).on_press(|s: &mut App, tx: &mut Tx| {
         s.kernel.slots.get_mut(&TEAMS).saved.open = true;
         s.on_overlay_opened(SAVED_OVERLAY_ID, tx.focused().map(str::to_owned));
         tx.instant();
@@ -207,20 +208,20 @@ pub fn saved_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let state = &s.kernel.slots.get(&TEAMS).saved;
     if !state.open { return Vec::new(); }
     let mut card = widgets::dialog_card(p, widgets::DialogKind::List)
-        .key("teams-saved-dialog").label("Saved").modal_tx(true, close_saved).padding(16.0).gap(12.0)
+        .key("teams-saved-dialog").label(t!("rune.teams.saved")).modal_tx(true, close_saved).padding(16.0).gap(12.0)
         .child(row().w_full().center_y().gap(8.0)
-            .child(text("Saved").font(BODY_MED).color(p.text).grow(1.0))
-            .child(control(p, "teams-saved-refresh", "Refresh").on_press(|s: &mut App, tx: &mut Tx| {
+            .child(text(t!("rune.teams.saved")).font(BODY_MED).color(p.text).grow(1.0))
+            .child(control(p, "teams-saved-refresh", t!("rune.teams.refresh")).on_press(|s: &mut App, tx: &mut Tx| {
                 s.kernel.slots.get_mut(&TEAMS).saved.refresh_due = None;
                 tx.instant();
             }))
-            .child(control(p, "teams-saved-close", "Close").on_press(close_saved)));
+            .child(control(p, "teams-saved-close", t!("common.close")).on_press(close_saved)));
     let message = match &state.task {
-        Some(Task::List(_)) => Some("Loading saved messages…"),
-        Some(Task::Jump(..)) => Some("Opening message…"),
-        Some(Task::Write(..)) => Some("Updating saved messages…"),
+        Some(Task::List(_)) => Some(t!("rune.teams.loadingSaved")),
+        Some(Task::Jump(..)) => Some(t!("rune.teams.openingMessage")),
+        Some(Task::Write(..)) => Some(t!("rune.teams.updatingSaved")),
         None if state.error.is_some() => state.error.as_deref(),
-        None if state.items.is_empty() => Some("No saved messages yet"),
+        None if state.items.is_empty() => Some(t!("rune.teams.noSavedMessages")),
         None => None,
     };
     if let Some(label) = message {
@@ -238,7 +239,7 @@ pub fn saved_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 .child(text(format!("{} · {}", hit.sender, hit.title)).font(BODY_MED).color(p.text).truncate())
                 .child(text(hit.preview.clone()).font(BODY).color(p.muted).truncate())
                 .on_press(move |s: &mut App, tx: &mut Tx| jump(s, tx, hit.clone())))
-            .child(control(p, &format!("teams-saved-remove-{key}"), "Unsave")
+            .child(control(p, &format!("teams-saved-remove-{key}"), t!("rune.teams.unsave"))
                 .on_press(move |s: &mut App, tx: &mut Tx| write(s, tx, remove.clone(), false))));
     }
     if !state.items.is_empty() { card = card.child(rows.scroll_bar_hover("teams-saved-scroll")); }

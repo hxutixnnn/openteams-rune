@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, Tx, col, row, text};
 
 use teams_core::client::chat_tabs::{ChatApp, ChatTab, add_tab, installed_apps, list_tabs};
@@ -100,7 +101,7 @@ pub fn header_add_tab(s: &App, p: &Pal, sid: &str) -> Option<El> {
         return None;
     }
     let target = sid.to_owned();
-    Some(action(p, "teams-chat-add-tab", "Add tab").label("Add a tab to this chat")
+    Some(action(p, "teams-chat-add-tab", t!("rune.teams.addTab")).label(t!("rune.teams.addTabToChat"))
         .on_press(move |s: &mut App, tx: &mut Tx| start_load(s, tx, &target)))
 }
 
@@ -173,25 +174,25 @@ pub fn chat_tabs_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let busy = state.add_task.is_some();
     let mut card = widgets::dialog_card(p, widgets::DialogKind::Form)
         .key("teams-chat-tabs")
-        .label("Add a tab")
+        .label(t!("rune.teams.addTab"))
         .modal_tx(true, close_chat_tabs)
         .padding(16.0)
         .gap(10.0)
         .child(row().w_full().center_y().gap(8.0)
-            .child(text("Add a tab").font(BODY_MED).color(p.text).grow(1.0))
-            .child(action(p, "teams-chat-tabs-close", "Close").on_press(close_chat_tabs)));
+            .child(text(t!("rune.teams.addTab")).font(BODY_MED).color(p.text).grow(1.0))
+            .child(action(p, "teams-chat-tabs-close", t!("common.close")).on_press(close_chat_tabs)));
     if state.loading {
-        card = card.child(text("Loading tabs…").key("teams-chat-tabs-loading").font(BODY).color(p.muted));
+        card = card.child(text(t!("rune.teams.loadingTabs")).key("teams-chat-tabs-loading").font(BODY).color(p.muted));
     } else {
         if let Some(error) = &state.error {
             card = card.child(text(error.clone()).key("teams-chat-tabs-error").font(BODY).color(p.danger).wrap());
         }
         if let Some(added) = &state.added {
-            card = card.child(text(format!("Added tab: {added}")).key("teams-chat-tab-added").font(BODY).color(p.info).wrap());
+            card = card.child(text(t!("rune.teams.addedTab", name = added)).key("teams-chat-tab-added").font(BODY).color(p.info).wrap());
         }
-        card = card.child(text(format!("Tabs in this chat ({})", state.tabs.len())).font(CAPTION).color(p.faint));
+        card = card.child(text(t!("rune.teams.tabsInChat", count = state.tabs.len())).font(CAPTION).color(p.faint));
         if state.tabs.is_empty() {
-            card = card.child(text("No tabs yet").key("teams-chat-tabs-empty").font(BODY).color(p.muted));
+            card = card.child(text(t!("rune.teams.noTabs")).key("teams-chat-tabs-empty").font(BODY).color(p.muted));
         } else {
             let mut list = col().w_full().gap(4.0);
             for tab in &state.tabs {
@@ -202,16 +203,16 @@ pub fn chat_tabs_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
             }
             card = card.child(list);
         }
-        card = card.child(text("Apps in this chat").font(CAPTION).color(p.faint));
+        card = card.child(text(t!("rune.teams.appsInChat")).font(CAPTION).color(p.faint));
         if state.apps.is_empty() {
-            card = card.child(text("No apps are installed in this chat.").key("teams-chat-tabs-no-apps").font(BODY).color(p.muted).wrap());
+            card = card.child(text(t!("rune.teams.noApps")).key("teams-chat-tabs-no-apps").font(BODY).color(p.muted).wrap());
         } else {
             let mut list = col().w_full().gap(4.0);
             for app in &state.apps {
                 let app_id = app.id.clone();
                 list = list.child(row().key(format!("teams-chat-app-{}", app.id)).w_full().center_y().gap(8.0).padding(8.0).radius(6.0).fill(p.layer1)
                     .child(text(app.display_name.clone()).font(BODY).color(p.text).grow(1.0).truncate())
-                    .child(action(p, &format!("teams-chat-tab-add-{}", app.id), if busy { "Adding…" } else { "Add" })
+                    .child(action(p, &format!("teams-chat-tab-add-{}", app.id), if busy { t!("rune.teams.adding") } else { t!("ui.common.add") })
                         .on_press(move |s: &mut App, tx: &mut Tx| start_add(s, tx, app_id.clone()))));
             }
             card = card.child(list);

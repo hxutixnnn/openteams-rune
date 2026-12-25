@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit::{ScrollBar, TextInput};
 use teams_core::client::{self, Recipient};
@@ -264,7 +265,7 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let kit = opencode_ui::palette::kit(p);
     let forwarding = draft.forward.is_some();
     let title = if let Some(group) = &draft.group { group.title() }
-        else if forwarding { "Forward this message" } else { "New chat" };
+        else if forwarding { t!("rune.teams.forwardThisMessage") } else { t!("rune.teams.newChat") };
     let mut card = widgets::dialog_card(p, widgets::DialogKind::Form)
         .key("new-chat-card").label(title).modal_tx(true, close_new_chat)
         .padding(18.0).gap(12.0)
@@ -287,13 +288,13 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         card = card.child(if forwarding { chips.max_h(100.0).scroll_bar_hover("teams-forward-people") } else { chips });
     }
     let placeholder = match &draft.forward {
-        Some(f) if !f.chats.is_empty() => "Find another chat",
-        Some(_) if draft.selected.is_empty() => "Type a name, email or chat",
-        _ => "Type a name or email",
+        Some(f) if !f.chats.is_empty() => t!("rune.teams.findAnotherChat"),
+        Some(_) if draft.selected.is_empty() => t!("rune.teams.typeNameEmailChat"),
+        _ => t!("rune.teams.typeNameEmail"),
     };
     if draft.group.as_ref().is_none_or(group::Draft::adding) {
         card = card.child(TextInput::new(&draft.query).width(None).large()
-            .label("To").placeholder(placeholder).disabled(draft.creating())
+            .label(t!("rune.teams.toLabel")).placeholder(placeholder).disabled(draft.creating())
             .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.query))
             .on_change(query_changed)
             .build(&kit).key("new-chat-query"));
@@ -305,7 +306,7 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     match &draft.stage {
         Stage::Results(results) if results.is_empty() => {
             if !has_chats {
-                let empty = if forwarding { "No matches found" } else { "No people found" };
+                let empty = if forwarding { t!("rune.teams.noMatchesFound") } else { t!("rune.teams.noPeopleFound") };
                 card = card.child(text(empty).font(BODY).color(p.muted));
             }
         }
@@ -322,14 +323,14 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
             }
             card = card.child(list.max_h(220.0).shrink().scroll_bar_hover("new-chat-results"));
         }
-        Stage::Debounce(_) | Stage::Searching(_) => card = card.child(text("Searching…").font(BODY).color(p.muted)),
+        Stage::Debounce(_) | Stage::Searching(_) => card = card.child(text(t!("rune.teams.searching")).font(BODY).color(p.muted)),
         Stage::Error(error) => card = card.child(text(error.clone()).font(BODY).color(p.danger).wrap()),
         _ => {}
     }
     if let Some(group) = &draft.group {
         card = card.child(group.fields(p, draft));
     } else {
-        let (label, placeholder) = if forwarding { ("Note", "Add a message (optional)") } else { ("First message", "Type a message") };
+        let (label, placeholder) = if forwarding { (t!("rune.teams.noteLabel"), t!("rune.teams.addMessageOptional")) } else { (t!("rune.teams.firstMessage"), t!("rune.teams.typeMessage")) };
         card = card.child(TextInput::new(&draft.message).width(None).large()
             .label(label).placeholder(placeholder).disabled(draft.creating())
             .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).new_chat.as_mut()?.message))
@@ -337,17 +338,17 @@ pub fn new_chat_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     }
     let mut actions = row().w_full().justify_end().gap(8.0);
     if !draft.creating() {
-        actions = actions.child(row().key("new-chat-cancel").role("button").label("Cancel")
+        actions = actions.child(row().key("new-chat-cancel").role("button").label(t!("common.cancel"))
             .px(14.0).h(32.0).center().radius(6.0).hover(p.hover)
-            .on_press(close_new_chat).child(text("Cancel").font(BODY).color(p.text)));
+            .on_press(close_new_chat).child(text(t!("common.cancel")).font(BODY).color(p.text)));
     }
     let label = if let Some(group) = &draft.group {
-        if draft.creating() { "Updating…" } else { group.confirm() }
+        if draft.creating() { t!("rune.teams.updating") } else { group.confirm() }
     } else if forwarding {
-        if draft.creating() { "Forwarding…" } else { "Forward" }
-    } else if draft.creating() { "Starting…" } else if draft.existing.is_some() && draft.message.text.trim().is_empty() {
-        "Open chat"
-    } else { "Send" };
+        if draft.creating() { t!("rune.teams.forwarding") } else { t!("rune.teams.forward") }
+    } else if draft.creating() { t!("rune.teams.starting") } else if draft.existing.is_some() && draft.message.text.trim().is_empty() {
+        t!("rune.teams.openChat")
+    } else { t!("ui.promptInput.send") };
     let key = if draft.group.is_some() { "teams-group-submit" } else if forwarding { "teams-forward-submit" } else { "new-chat-submit" };
     let button = row().key(key).role("button").label(label)
         .px(14.0).h(32.0).center().radius(6.0).fill(p.text)

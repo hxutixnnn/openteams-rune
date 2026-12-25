@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit::{ScrollBar, TextInput};
 
@@ -60,7 +61,7 @@ fn control(p: &Pal, key: &str, label: &str) -> El {
 
 pub(super) fn button(s: &App, p: &Pal) -> Option<El> {
     s.kernel.slots.get(&TEAMS).session.as_ref()?;
-    Some(control(p, "teams-calls", "Calls").on_press(|s: &mut App, tx: &mut Tx| {
+    Some(control(p, "teams-calls", t!("rune.teams.calls")).on_press(|s: &mut App, tx: &mut Tx| {
         s.kernel.slots.get_mut(&TEAMS).calls.open = true;
         s.on_overlay_opened(CALLS_OVERLAY_ID, tx.focused().map(str::to_owned));
         tx.instant();
@@ -81,7 +82,7 @@ fn entries(s: &App) -> Vec<CallEntry> {
                 mid,
                 sid: sid.clone(),
                 title: info.title.to_string(),
-                sender: if message.sender_name.is_empty() { "Unknown".to_string() } else { message.sender_name.clone() },
+                sender: if message.sender_name.is_empty() { t!("rune.teams.unknown").to_string() } else { message.sender_name.clone() },
                 missed: label.starts_with("Missed call"),
                 label,
             }, teams_core::client::arrival_ms(&message.arrival).unwrap_or(0)));
@@ -193,26 +194,26 @@ pub fn calls_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         return Vec::new();
     }
     let kit = opencode_ui::palette::kit(p);
-    let input = TextInput::new(&state.number).width(None).label("Phone number").placeholder("+1 555 0100")
+    let input = TextInput::new(&state.number).width(None).label(t!("rune.teams.phoneNumber")).placeholder("+1 555 0100")
         .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).calls.number))
         .on_submit(|s: &mut App, _: &mut Tx| review_number(s))
         .build(&kit).key("teams-dial-number");
     let mut card = widgets::dialog_card(p, widgets::DialogKind::List)
-        .key("teams-calls-dialog").label("Calls").modal_tx(true, close_calls)
+        .key("teams-calls-dialog").label(t!("rune.teams.calls")).modal_tx(true, close_calls)
         .padding(16.0).gap(12.0)
         .child(row().w_full().center_y().gap(8.0)
-            .child(text("Calls").font(BODY_MED).color(p.text).grow(1.0))
-            .child(control(p, "teams-calls-missed", if state.missed_only { "Show all calls" } else { "Missed only" }).on_press(|s: &mut App, tx: &mut Tx| {
+            .child(text(t!("rune.teams.calls")).font(BODY_MED).color(p.text).grow(1.0))
+            .child(control(p, "teams-calls-missed", if state.missed_only { t!("rune.teams.showAllCalls") } else { t!("rune.teams.missedOnly") }).on_press(|s: &mut App, tx: &mut Tx| {
                 let state = &mut s.kernel.slots.get_mut(&TEAMS).calls;
                 state.missed_only = !state.missed_only;
                 tx.instant();
             }))
-            .child(control(p, "teams-calls-close", "Close").on_press(close_calls)));
+            .child(control(p, "teams-calls-close", t!("common.close")).on_press(close_calls)));
     let busy = state.meeting_task.is_some();
     let mut meet = col().key("teams-meet-now-section").w_full().gap(6.0)
-        .child(text("Meet now").font(CAPTION).color(p.muted))
+        .child(text(t!("rune.teams.meetNow")).font(CAPTION).color(p.muted))
         .child(row().w_full().center_y().gap(8.0)
-            .child(control(p, "teams-meet-now", if busy { "Starting…" } else { "Meet now" }).on_press(start_meeting)));
+            .child(control(p, "teams-meet-now", if busy { t!("rune.teams.starting") } else { t!("rune.teams.meetNow") }).on_press(start_meeting)));
     if let Some(error) = &state.meeting_error {
         meet = meet.child(text(error.clone()).key("teams-meet-now-error").font(CAPTION).color(p.danger).wrap());
     }
@@ -223,23 +224,23 @@ pub fn calls_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
             .child(text(meeting.subject.clone()).key("teams-meet-now-subject").font(BODY_MED).color(p.text))
             .child(text(meeting.join_web_url.clone()).key("teams-meet-now-link").font(CAPTION).color(p.muted).wrap())
             .child(row().gap(8.0).center_y()
-                .child(control(p, "teams-meet-now-copy", "Copy link").on_press(move |s: &mut App, tx: &mut Tx| {
+                .child(control(p, "teams-meet-now-copy", t!("ui.textField.copyLink")).on_press(move |s: &mut App, tx: &mut Tx| {
                     harness_log::record("copy", &[("url", &url)]);
                     tx.copy(url.clone());
                     crate::status_toast::succeed(s, "Meeting link copied", "");
                     tx.instant();
                 }))
-                .child(control(p, "teams-meet-now-open", "Join").fill(p.info.alpha(0.2)).on_press(move |_: &mut App, tx: &mut Tx| {
+                .child(control(p, "teams-meet-now-open", t!("rune.teams.join")).fill(p.info.alpha(0.2)).on_press(move |_: &mut App, tx: &mut Tx| {
                     harness_log::open_url(tx, &open_url);
                     tx.instant();
                 }))));
     }
     card = card.child(meet);
     let mut dial = col().key("teams-dialpad").w_full().gap(6.0)
-        .child(text("Dial pad").font(CAPTION).color(p.muted))
+        .child(text(t!("rune.teams.dialPad")).font(CAPTION).color(p.muted))
         .child(input)
         .child(row().gap(8.0).center_y()
-            .child(control(p, "teams-dial-review", "Review number").on_press(|s: &mut App, tx: &mut Tx| {
+            .child(control(p, "teams-dial-review", t!("rune.teams.reviewNumber")).on_press(|s: &mut App, tx: &mut Tx| {
                 review_number(s);
                 tx.instant();
             })));
@@ -249,15 +250,15 @@ pub fn calls_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     if let Some(uri) = &state.review {
         dial = dial.child(text(uri.clone()).key("teams-dial-target").font(BODY).color(p.text))
             .child(row().gap(8.0).center_y()
-                .child(control(p, "teams-dial-cancel", "Cancel").on_press(cancel_review))
-                .child(control(p, "teams-dial-sms", "Text").on_press(confirm_sms))
-                .child(control(p, "teams-dial-call", "Call").fill(p.info.alpha(0.2)).on_press(confirm_call)));
+                .child(control(p, "teams-dial-cancel", t!("common.cancel")).on_press(cancel_review))
+                .child(control(p, "teams-dial-sms", t!("rune.teams.textAction")).on_press(confirm_sms))
+                .child(control(p, "teams-dial-call", t!("rune.teams.callAction")).fill(p.info.alpha(0.2)).on_press(confirm_call)));
     }
     card = card.child(dial);
     let all = entries(s);
     let items: Vec<CallEntry> = all.into_iter().filter(|entry| !state.missed_only || entry.missed).collect();
     if items.is_empty() {
-        card = card.child(text(if state.missed_only { "No missed calls" } else { "No recent calls" }).key("teams-calls-empty").font(BODY).color(p.muted));
+        card = card.child(text(if state.missed_only { t!("rune.teams.noMissedCalls") } else { t!("rune.teams.noRecentCalls") }).key("teams-calls-empty").font(BODY).color(p.muted));
     } else {
         let mut rows = col().w_full().gap(6.0).max_h(320.0).shrink();
         for entry in items {

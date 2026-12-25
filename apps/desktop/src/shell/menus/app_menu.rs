@@ -214,7 +214,7 @@ fn glyph_button(s: &App, p: &Pal) -> El {
     rune::el()
         .key(KEY)
         .role("button")
-        .label_static(if crate::teams::enabled() { "OpenTeams Rune menu" } else { opencode_i18n::t!("desktop.menu.ariaLabel") })
+        .label_static(if crate::teams::enabled() { opencode_i18n::t!("rune.teams.menuLabel") } else { opencode_i18n::t!("desktop.menu.ariaLabel") })
         .expanded(open)
         .size(28.0, 28.0)
         .radius(6.0)

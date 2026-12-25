@@ -333,10 +333,10 @@ pub(crate) fn matches_for(host: &dyn SwitcherHost, q: &str) -> Vec<Entry> {
     let group = match () {
         _ if archived => opencode_i18n::t!("sidebar.inbox.section.archived"),
         _ if q.is_empty() => {
-            if host.teams_mode() { "Recent chats" } else { opencode_i18n::t!("palette.group.recentSessions") }
+            if host.teams_mode() { opencode_i18n::t!("rune.teams.recentChats") } else { opencode_i18n::t!("palette.group.recentSessions") }
         }
         _ => {
-            if host.teams_mode() { "Chats" } else { opencode_i18n::t!("command.category.session") }
+            if host.teams_mode() { opencode_i18n::t!("rune.teams.chats") } else { opencode_i18n::t!("command.category.session") }
         }
     };
     let listed = Listed::of(sw.mode, q);

@@ -1,6 +1,7 @@
 use session_view::palette::Elevate;
 use std::collections::HashMap;
 
+use opencode_i18n::t;
 use rune::TextStyle;
 use rune::{El, Tx, el, row, text};
 
@@ -126,7 +127,7 @@ pub(crate) fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>
     if !has_quote {
         if let Some(reply) = &message.reply_to {
             if let Some(original) = by_id.get(&reply.message_id) {
-                let who = if original.sender_name.is_empty() { "Reply".to_string() } else { original.sender_name.clone() };
+                let who = if original.sender_name.is_empty() { t!("rune.teams.reply").to_string() } else { original.sender_name.clone() };
                 let mut preview = teams_core::html::one_line(&message_text(original));
                 if preview.chars().count() > 140 {
                     preview = format!("{}…", preview.chars().take(140).collect::<String>());
@@ -141,7 +142,7 @@ pub(crate) fn body_markdown(message: &Message, by_id: &HashMap<String, &Message>
         if attachment.url.is_empty() {
             continue;
         }
-        let label = if attachment.name.is_empty() { "Shared file" } else { &attachment.name };
+        let label = if attachment.name.is_empty() { t!("rune.teams.sharedFile") } else { &attachment.name };
         let size = if attachment.size.is_empty() { String::new() } else { format!(" ({})", attachment.size) };
         let dest = if attachment.url.contains([' ', '(', ')']) { format!("<{}>", attachment.url) } else { attachment.url.clone() };
         md = format!("{md}\n\n📎 [{label}]({dest}){size}");
@@ -330,7 +331,7 @@ pub(crate) fn reaction_strip(s: &App, p: &Pal, id: &str, meta: &serde_json::Valu
         };
         let mine = own_reaction(meta, &rkey);
         let mut people = Vec::new();
-        if active { people.push("You".to_owned()); }
+        if active { people.push(t!("rune.teams.you").to_owned()); }
         if let Some(item) = meta["reactions"].as_array().into_iter().flatten().find(|r| r["key"] == rkey) {
             people.extend(item["names"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)));
         }
@@ -377,7 +378,7 @@ pub(crate) fn quick_reactions(s: &App, p: &Pal, id: &str, msg_id: &str) -> El {
             row()
                 .key(format!("teams-react-{id}-{rkey}"))
                 .role("button")
-                .label(format!("React {rkey}"))
+                .label(t!("rune.teams.reactWith", name = rkey))
                 .px(3.0)
                 .py(2.0)
                 .radius(8.0)

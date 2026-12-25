@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, Tx, col, row, text};
 use teams_core::client::{oid_of, profile, search::{self, Filters, PersonCard, Query, Scope}};
 use teams_core::domain::Person;
@@ -83,7 +84,7 @@ pub(super) fn avatar_button(s: &App, p: &Pal, person: Option<&str>, name: &str, 
     let Some(id) = person.filter(|id| oid_of(id).is_some()) else { return element };
     if s.kernel.slots.get(&TEAMS).session.is_none() { return element; }
     let person = Person { id: id.to_owned(), name: name.to_owned() };
-    element.role("button").help(format!("View {name}'s profile"))
+    element.role("button").help(t!("rune.teams.viewProfile", name = name))
         .on_press(move |s: &mut App, tx: &mut Tx| open(s, tx, person.clone()))
 }
 
@@ -133,7 +134,7 @@ pub fn profile_card_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let presence = super::own_status::presence(s, &person.id);
     let availability = presence.and_then(|value| presence_info(p, &value.availability));
     let mut dialog = widgets::dialog_card(p, widgets::DialogKind::Form)
-        .key("teams-profile-card").label("Profile card").modal_tx(true, close_profile_card).padding(18.0).gap(12.0)
+        .key("teams-profile-card").label(t!("rune.teams.profileCard")).modal_tx(true, close_profile_card).padding(18.0).gap(12.0)
         .child(row().w_full().center_y().gap(12.0)
             .child(avatar(s, p, person_photo_key(&person.id).as_deref(), display_name, 48.0))
             .child(col().grow(1.0).shrink().min_w(0.0).gap(3.0)
@@ -141,48 +142,54 @@ pub fn profile_card_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 .children(availability.map(|(label, color)| {
                     text(label.to_owned()).key("teams-profile-card-presence").font(CAPTION).color(color)
                 })))
-            .child(control(p, "teams-profile-card-close", "Close").on_press(close_profile_card)));
+            .child(control(p, "teams-profile-card-close", t!("common.close")).on_press(close_profile_card)));
     let watched = super::watch::is_watched(s, &person.id);
-    let watch_label = if watched { "Cancel notify when available" } else { "Notify when available" };
+    let watch_label = if watched { t!("rune.teams.cancelNotify") } else { t!("rune.teams.notifyWhenAvailable") };
     let watch_id = person.id.clone();
     let watch_name = person.name.clone();
     dialog = dialog.child(control(p, "teams-profile-watch", watch_label)
         .on_press(move |s: &mut App, tx: &mut Tx| super::watch::toggle(s, tx, &watch_id, &watch_name)));
     let priority = super::priority::is_priority(s, &person.id);
-    let priority_label = if priority { "Remove priority contact" } else { "Make priority contact" };
+    let priority_label = if priority { t!("rune.teams.removePriority") } else { t!("rune.teams.makePriority") };
     let priority_id = person.id.clone();
     let priority_name = person.name.clone();
     dialog = dialog.child(control(p, "teams-profile-priority", priority_label)
         .on_press(move |s: &mut App, tx: &mut Tx| super::priority::toggle(s, tx, &priority_id, &priority_name)));
+    let blocked = super::block_contacts::is_blocked(s, &person.id);
+    let block_label = if blocked { t!("rune.teams.unblockContact") } else { t!("rune.teams.blockContact") };
+    let block_id = person.id.clone();
+    let block_name = person.name.clone();
+    dialog = dialog.child(control(p, "teams-profile-block", block_label)
+        .on_press(move |s: &mut App, tx: &mut Tx| super::block_contacts::toggle(s, tx, &block_id, &block_name)));
     if let Some(value) = presence {
         for (key, label, content) in [
-            ("teams-profile-card-note", "Status", value.note()),
-            ("teams-profile-card-office", "Out of office", value.out_of_office.as_str()),
+            ("teams-profile-card-note", t!("rune.teams.statusLabel"), value.note()),
+            ("teams-profile-card-office", t!("rune.teams.outOfOffice"), value.out_of_office.as_str()),
         ] {
             if let Some(row) = detail(p, key, label, content) { dialog = dialog.child(row); }
         }
     }
     if let Some(card) = &state.card {
         for (key, label, value) in [
-            ("teams-profile-card-title", "Title", card.job_title.as_str()),
-            ("teams-profile-card-department", "Department", card.department.as_str()),
-            ("teams-profile-card-company", "Company", card.company.as_str()),
-            ("teams-profile-card-location", "Office", card.office.as_str()),
-            ("teams-profile-card-email", "Email", card.email.as_str()),
+            ("teams-profile-card-title", t!("rune.teams.titleLabel"), card.job_title.as_str()),
+            ("teams-profile-card-department", t!("rune.teams.department"), card.department.as_str()),
+            ("teams-profile-card-company", t!("rune.teams.company"), card.company.as_str()),
+            ("teams-profile-card-location", t!("rune.teams.office"), card.office.as_str()),
+            ("teams-profile-card-email", t!("rune.teams.email"), card.email.as_str()),
         ] {
             if let Some(row) = detail(p, key, label, value) { dialog = dialog.child(row); }
         }
-        if let Some(row) = detail(p, "teams-profile-card-phones", "Phones", &card.phones.join(", ")) {
+        if let Some(row) = detail(p, "teams-profile-card-phones", t!("rune.teams.phones"), &card.phones.join(", ")) {
             dialog = dialog.child(row);
         }
     }
     if state.task.is_some() {
-        dialog = dialog.child(text("Loading profile details…").key("teams-profile-card-loading").font(BODY).color(p.muted));
+        dialog = dialog.child(text(t!("rune.teams.loadingProfile")).key("teams-profile-card-loading").font(BODY).color(p.muted));
     }
     if let Some(error) = &state.error {
         dialog = dialog.child(text(error.clone()).key("teams-profile-card-error").font(BODY).color(p.danger).wrap());
     } else if state.searched && state.card.is_none() {
-        dialog = dialog.child(text("No additional profile details found.").key("teams-profile-card-empty").font(BODY).color(p.muted));
+        dialog = dialog.child(text(t!("rune.teams.noProfileDetails")).key("teams-profile-card-empty").font(BODY).color(p.muted));
     }
     widgets::sized_modal("teams-profile-card-view", p, widgets::DialogSize::Normal, widgets::Fit::Anchored,
         widgets::dialog_window(cx, s.effective_zoom()), dialog)

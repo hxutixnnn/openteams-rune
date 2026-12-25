@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, SurfaceFit, TextEdit, Tx, col, el, row, text};
 use rune_kit::TextInput;
 use teams_core::client::gif::{self, Gif, Item, Policy};
@@ -142,7 +143,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn button(p: &Pal) -> El {
-    row().key("teams-gif").role("button").label("GIF").help("Choose a GIF").center().size(34.0, 28.0)
+    row().key("teams-gif").role("button").label("GIF").help(t!("rune.teams.chooseGif")).center().size(34.0, 28.0)
         .radius(6.0).hover(p.hover).child(text("GIF").font(BODY_MED).color(p.text))
         .on_press(|s: &mut App, tx: &mut Tx| {
             if !available(s) { return; }
@@ -185,9 +186,9 @@ pub(super) fn chip(s: &App, p: &Pal) -> Option<El> {
     let allowed = s.kernel.slots.get(&TEAMS).gif.policy.rating == Some(gif.rating);
     let mut chip = row().key("gif-draft").h(62.0).px(6.0).gap(8.0).center_y().radius(6.0).fill(p.layer2);
     if allowed { chip = chip.child(image(s, p, &gif.src, "GIF", 76.0, 54.0)); }
-    let name = if allowed { gif.title.clone() } else { "GIF unavailable. Remove it to send.".into() };
+    let name = if allowed { gif.title.clone() } else { t!("rune.teams.gifUnavailable").to_string() };
     Some(chip.child(text(name).w(170.0).font(CAPTION).color(p.text).truncate())
-        .child(row().key("gif-remove").role("button").label("Remove GIF").size(26.0, 26.0).center().radius(5.0).hover(p.hover)
+        .child(row().key("gif-remove").role("button").label(t!("rune.teams.removeGif")).size(26.0, 26.0).center().radius(5.0).hover(p.hover)
             .child(text("×").font(BODY_MED).color(p.text))
             .on_press(move |s: &mut App, tx: &mut Tx| {
                 if active_session_id(s) == Some(&owner) {
@@ -240,12 +241,12 @@ pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let Some(picker) = &s.kernel.slots.get(&TEAMS).gif.picker else { return Vec::new() };
     let kit = opencode_ui::palette::kit(p);
     let mut card = widgets::dialog_card(p, widgets::DialogKind::Form)
-        .key("gif-card").label("Choose a GIF").modal_tx(true, close).padding(16.0).gap(10.0)
-        .child(row().center_y().child(text("GIFs").font(BODY_MED).color(p.text))
-            .child(el().grow(1.0)).child(text("Powered by GIPHY").font(CAPTION).color(p.muted))
-            .child(row().key("gif-close").role("button").label("Close").size(28.0, 28.0).center().radius(5.0)
+        .key("gif-card").label(t!("rune.teams.chooseGif")).modal_tx(true, close).padding(16.0).gap(10.0)
+        .child(row().center_y().child(text(t!("rune.teams.gifs")).font(BODY_MED).color(p.text))
+            .child(el().grow(1.0)).child(text(t!("rune.teams.poweredByGiphy")).font(CAPTION).color(p.muted))
+            .child(row().key("gif-close").role("button").label(t!("common.close")).size(28.0, 28.0).center().radius(5.0)
                 .hover(p.hover).child(text("×").font(BODY_MED).color(p.text)).on_press(close)))
-        .child(TextInput::new(&picker.query).width(None).large().label("Search GIFs").placeholder("Search GIFs")
+        .child(TextInput::new(&picker.query).width(None).large().label(t!("rune.teams.searchGifs")).placeholder(t!("rune.teams.searchGifs"))
             .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).gif.picker.as_mut()?.query))
             .on_change(|s: &mut App, tx: &mut Tx| {
                 if let Some(picker) = &mut s.kernel.slots.get_mut(&TEAMS).gif.picker {
@@ -254,14 +255,14 @@ pub(crate) fn dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                     tx.wake_after(delay);
                 }
             }).on_submit(search).build(&kit).key("gif-search"))
-        .child(text(if picker.query.text.trim().is_empty() { "Trending" } else { "Search results" }).font(BODY_MED).color(p.text));
+        .child(text(if picker.query.text.trim().is_empty() { t!("rune.teams.trending") } else { t!("rune.teams.searchResults") }).font(BODY_MED).color(p.text));
     card = card.child(match &picker.results {
-        Results::Loaded(items, _) if items.is_empty() => text("No GIFs found").font(BODY).color(p.muted),
+        Results::Loaded(items, _) if items.is_empty() => text(t!("rune.teams.noGifs")).font(BODY).color(p.muted),
         Results::Loaded(items, visible) => grid(s, p, items, *visible),
-        Results::Failed => row().gap(12.0).center_y().child(text("Could not load GIFs.").font(BODY).color(p.danger))
-            .child(row().key("gif-retry").role("button").label("Retry").h(28.0).px(6.0).center()
-                .child(text("Retry").font(BODY_MED).color(p.info)).on_press(search)),
-        _ => text("Loading GIFs…").font(BODY).color(p.muted),
+        Results::Failed => row().gap(12.0).center_y().child(text(t!("rune.teams.couldNotLoadGifs")).font(BODY).color(p.danger))
+            .child(row().key("gif-retry").role("button").label(t!("rune.teams.retry")).h(28.0).px(6.0).center()
+                .child(text(t!("rune.teams.retry")).font(BODY_MED).color(p.info)).on_press(search)),
+        _ => text(t!("rune.teams.loadingGifs")).font(BODY).color(p.muted),
     });
     widgets::sized_modal("gif-picker", p, widgets::DialogSize::Tall, widgets::Fit::Anchored,
         widgets::dialog_window(cx, s.effective_zoom()), card)

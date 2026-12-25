@@ -1,5 +1,6 @@
 use std::sync::mpsc::channel;
 
+use opencode_i18n::t;
 use rune::{El, Tx, col, row, text};
 use rune_kit::ScrollBar;
 use teams_core::client::{self, forward};
@@ -40,10 +41,10 @@ pub(in crate::teams) fn open_forward(s: &mut App, tx: &mut Tx, sid: &str, mid: &
     if !can_forward(s, meta) || slot.new_chat.is_some() { return; }
     let (Some(cache), Some(source), Some(message)) = (&slot.cache, slot.chat_by_session.get(sid), meta["messageId"].as_str()) else { return };
     let all = cache.load_chats();
-    let title = all.iter().find(|chat| chat.id == *source).map_or("Chat", |chat| &chat.title);
+    let title = all.iter().find(|chat| chat.id == *source).map_or(t!("rune.teams.chats"), |chat| &chat.title);
     let draft = Draft {
         source: source.clone(), message: message.to_owned(), title: title.to_owned(),
-        author: meta["sender"].as_str().filter(|v| !v.is_empty()).unwrap_or("Unknown").to_owned(),
+        author: meta["sender"].as_str().filter(|v| !v.is_empty()).unwrap_or(t!("rune.teams.unknown")).to_owned(),
         snippet: slot.edited_text.get(mid).cloned().unwrap_or_else(|| meta["preview"].as_str().unwrap_or("").to_owned()),
         choices: all.into_iter().filter(|c| c.thread_type.eq_ignore_ascii_case("chat") && !c.title.is_empty())
             .map(|c| (c.id, c.title)).collect(),
@@ -74,7 +75,7 @@ impl Draft {
                 .child(text(format!("{} · {}", self.author, self.title)).font(BODY_MED).color(p.text).truncate())
                 .child(text(self.snippet.clone()).font(BODY).color(p.muted).truncate()));
         if draft.selected.len() > 1 {
-            view = view.child(text("Message will be forwarded to a group chat").font(CAPTION).color(p.muted));
+            view = view.child(text(t!("rune.teams.groupForwardNotice")).font(CAPTION).color(p.muted));
         }
         if !self.chats.is_empty() {
             let mut selected = col().w_full().gap(4.0);
@@ -102,7 +103,7 @@ impl Draft {
             list = list.child(row().key(format!("teams-forward-chat-{id}")).role("button").label(format!("Add chat {title}"))
                 .w_full().center_y().radius(6.0).hover(p.hover).px(10.0).h(32.0).gap(8.0)
                 .child(text(title.clone()).font(BODY_MED).color(p.text).grow(1.0).shrink().truncate())
-                .child(text("Chat").font(CAPTION).color(p.muted))
+                .child(text(t!("rune.teams.chats")).font(CAPTION).color(p.muted))
                 .on_press(move |s: &mut App, tx: &mut Tx| toggle(s, tx, &target)));
             count += 1;
         }

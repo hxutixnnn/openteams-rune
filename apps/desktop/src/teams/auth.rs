@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use opencode_i18n::t;
 use rune::TextStyle;
 use rune::{Cx, El, Tx, col, el, row, text};
 
@@ -114,27 +115,24 @@ pub fn signin_dialog(s: &App, p: &Pal, _cx: &Cx<App>) -> Vec<El> {
         return Vec::new();
     }
     let (title, subtitle) = if just_signed {
-        ("Signed in".to_string(), format!("Signed in as {}. Your session is saved in this app's item in your Mac Keychain.", name.unwrap_or_default()))
+        (t!("rune.teams.signedInTitle").to_string(), t!("rune.teams.signedInSubtitle", name = name.unwrap_or_default()))
     } else if timed_out {
-        ("Sign in to Microsoft Teams".to_string(), "The sign-in page did not finish in time. Retry loads it again.".to_string())
+        (t!("rune.teams.signInTeams").to_string(), t!("rune.teams.signInTimeout").to_string())
     } else {
-        (
-            "Sign in to Microsoft Teams".to_string(),
-            "Finish signing in in the page below, including any MFA prompt. This sheet continues on its own when Microsoft hands back your session. Tick \"Stay signed in\" if Microsoft offers it.".to_string(),
-        )
+        (t!("rune.teams.signInTeams").to_string(), t!("rune.teams.signInInstructions").to_string())
     };
     let mut buttons: Vec<El> = Vec::new();
     if just_signed {
-        buttons.push(sheet_button(p, "teams-signin-continue", "Continue", true, |s: &mut App, _tx: &mut Tx| {
+        buttons.push(sheet_button(p, "teams-signin-continue", t!("common.continue"), true, |s: &mut App, _tx: &mut Tx| {
             close_signin(s);
         }));
     } else {
         if timed_out {
-            buttons.push(sheet_button(p, "teams-signin-retry", "Retry", true, |s: &mut App, tx: &mut Tx| {
+            buttons.push(sheet_button(p, "teams-signin-retry", t!("rune.teams.retry"), true, |s: &mut App, tx: &mut Tx| {
                 open_signin(s, tx);
             }));
         }
-        buttons.push(sheet_button(p, "teams-signin-cancel", "Cancel", false, |s: &mut App, _tx: &mut Tx| {
+        buttons.push(sheet_button(p, "teams-signin-cancel", t!("common.cancel"), false, |s: &mut App, _tx: &mut Tx| {
             close_signin(s);
         }));
     }

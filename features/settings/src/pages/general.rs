@@ -41,7 +41,7 @@ fn start_in_description(st: &Settings, s: &dyn SettingsHost) -> Cow<'static, str
 }
 
 fn language_description(_: &Settings, s: &dyn SettingsHost) -> Cow<'static, str> {
-    Cow::Borrowed(if s.teams_mode() { "Change the display language for OpenTeams Rune" } else { t!("settings.general.row.language.description") })
+    Cow::Borrowed(if s.teams_mode() { t!("rune.teams.settings.languageDescription") } else { t!("settings.general.row.language.description") })
 }
 
 fn worktree_description(st: &Settings, _: &dyn SettingsHost) -> Cow<'static, str> {
@@ -315,10 +315,10 @@ fn teams_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     let account = s.teams_account();
     let signed_in = account.is_some();
     let description = match &account {
-        Some(name) => format!("Signed in as {name}."),
-        None => "Not signed in.".to_string(),
+        Some(name) => t!("rune.teams.settings.signedInAs", name = name),
+        None => t!("rune.teams.settings.notSignedIn").to_string(),
     };
-    let label = if signed_in { "Sign out" } else { "Sign in" };
+    let label = if signed_in { t!("rune.teams.signOut") } else { t!("rune.teams.signIn") };
     let control = row()
         .key("settings-teams-account-button")
         .role("button")
@@ -337,8 +337,8 @@ fn teams_section<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
             }
         })
         .child(text(label).font(UI).color(p.text));
-    let rows = vec![setting(p, "teams-account", "Microsoft Teams account", &description, control)];
-    super::section(p, "settings-teams-section", Some("Microsoft Teams"), list(p, "settings-teams-list", rows))
+    let rows = vec![setting(p, "teams-account", t!("rune.teams.settings.teamsAccount"), &description, control)];
+    super::section(p, "settings-teams-section", Some(t!("rune.teams.settings.microsoftTeams")), list(p, "settings-teams-list", rows))
 }
 
 pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {

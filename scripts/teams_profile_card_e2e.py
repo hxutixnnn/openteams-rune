@@ -300,7 +300,7 @@ def run(case):
             path = str(element.get("path", ""))
             if element.get("role") == "button" and ("/teams-profile-card/" in path or path.endswith("/teams-profile-card")):
                 card_buttons.append(element.get("key"))
-        assert card_buttons == ["teams-profile-card-close", "teams-profile-watch", "teams-profile-priority"], card_buttons
+        assert card_buttons == ["teams-profile-card-close", "teams-profile-watch", "teams-profile-priority", "teams-profile-block"], card_buttons
         if case == "message":
             expected = {
                 "teams-profile-card-title": "Design Lead",

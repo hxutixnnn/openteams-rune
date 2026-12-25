@@ -2,6 +2,7 @@ use opencode_ui::popup::{Align, Item, Menu, MenuButton as _};
 use rune_theme_opencode::icons as ic;
 
 use opencode_i18n::date::{self, Style};
+use opencode_i18n::t;
 use rune::{El, Tx, col, el, row, text};
 
 use crate::App;
@@ -18,9 +19,9 @@ fn date_divider_label(ms: i64, now_ms: i64) -> String {
     let msg_day = teams_core::client::local_day(ms as u64);
     let today = teams_core::client::local_day(now_ms as u64);
     if msg_day == today {
-        "Today".to_string()
+        t!("sidebar.recent.group.date.today").to_string()
     } else if msg_day == today - 1 {
-        "Yesterday".to_string()
+        t!("sidebar.recent.group.date.yesterday").to_string()
     } else {
         date::format(Style::MonthDayYear, opencode_ui::style::moment(rune::LocalTime::at(ms)))
     }
@@ -83,7 +84,7 @@ fn unread_divider(s: &App, p: &Pal, id: &str) -> Option<El> {
                 row()
                     .key("teams-unread-divider-pill")
                     .role("button")
-                    .label("Mark as read")
+                    .label(t!("session.markRead"))
                     .px(10.0)
                     .py(2.0)
                     .radius(999.0)
@@ -93,7 +94,7 @@ fn unread_divider(s: &App, p: &Pal, id: &str) -> Option<El> {
                         mark_read(s, &sid_owned);
                         tx.instant();
                     })
-                    .child(text("New").key(format!("teams-unread-label-{id}")).font(CAPTION).color(p.danger)),
+                    .child(text(t!("rune.teams.newLabel")).key(format!("teams-unread-label-{id}")).font(CAPTION).color(p.danger)),
             )
             .child(el().h(1.0).grow(1.0).fill(p.danger.alpha(0.55))),
     )
@@ -101,21 +102,21 @@ fn unread_divider(s: &App, p: &Pal, id: &str) -> Option<El> {
 
 fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Option<&str>) -> (El, impl Fn(&mut App, rune::PointerPress, &mut Tx) + use<>) {
     let meta = &s.fixture_run.fixture["teams"]["messages"][id];
-    let mut menu = Menu::new("Message actions").above().align(Align::End).min_width(160.0);
-    menu = menu.item(Item::new("copy", "Copy message").icon(&ic::OUTLINE_COPY));
+    let mut menu = Menu::new(t!("rune.teams.messageActions")).above().align(Align::End).min_width(160.0);
+    menu = menu.item(Item::new("copy", t!("ui.message.copyMessage")).icon(&ic::OUTLINE_COPY));
     if message_link(meta).is_some() {
-        menu = menu.item(Item::new("link", "Copy link").icon(&ic::LINK));
+        menu = menu.item(Item::new("link", t!("ui.textField.copyLink")).icon(&ic::LINK));
     }
     if meta["messageId"].as_str().is_some_and(|mid| !mid.is_empty()) {
-        menu = menu.item(Item::new("reply", "Reply").icon(&ic::OUTLINE_UNDO))
-            .item(Item::new("pin", if is_message_pinned(s, meta) { "Unpin" } else { "Pin" }));
+        menu = menu.item(Item::new("reply", t!("rune.teams.reply")).icon(&ic::OUTLINE_UNDO))
+            .item(Item::new("pin", if is_message_pinned(s, meta) { t!("sidebar.recent.unpin") } else { t!("sidebar.recent.pin") }));
         if super::new_chat::can_forward(s, meta) {
-            menu = menu.item(Item::new("forward", "Forward"));
+            menu = menu.item(Item::new("forward", t!("desktop.menu.forward")));
             if meta["messageId"].as_str().is_some_and(|id| id.parse::<u64>().is_ok()) {
                 menu = menu.item(if super::saved::contains(s, meta) {
-                    Item::new("unsave", "Unsave this message")
+                    Item::new("unsave", t!("rune.teams.unsaveMessage"))
                 } else {
-                    Item::new("save", "Save this message")
+                    Item::new("save", t!("rune.teams.saveMessage"))
                 });
             }
         }
@@ -123,30 +124,30 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
             && !s.kernel.slots.get(&TEAMS).message_deleted(meta)
         {
             let existing = super::reminders::contains(s, meta);
-            let mut reminder = Menu::new("Remind me").above().min_width(180.0)
-                .item(Item::new("reminder-now", "Now"))
-                .item(Item::new("reminder-later_today", "Later today"))
-                .item(Item::new("reminder-tomorrow", "Tomorrow"))
-                .item(Item::new("reminder-next_week", "Next week"))
-                .item(Item::new("reminder-custom", "Custom"));
+            let mut reminder = Menu::new(t!("rune.teams.remindMe")).above().min_width(180.0)
+                .item(Item::new("reminder-now", t!("rune.teams.reminderNow")))
+                .item(Item::new("reminder-later_today", t!("rune.teams.reminderLaterToday")))
+                .item(Item::new("reminder-tomorrow", t!("rune.teams.reminderTomorrow")))
+                .item(Item::new("reminder-next_week", t!("rune.teams.reminderNextWeek")))
+                .item(Item::new("reminder-custom", t!("rune.teams.custom")));
             if existing {
-                reminder = reminder.separator().item(Item::new("reminder-remove", "Remove reminder"));
+                reminder = reminder.separator().item(Item::new("reminder-remove", t!("rune.teams.removeReminder")));
             }
-            menu = menu.submenu("reminder", if existing { "Edit reminder" } else { "Remind me" }, reminder);
+            menu = menu.submenu("reminder", if existing { t!("rune.teams.editReminder") } else { t!("rune.teams.remindMe") }, reminder);
         }
         if incoming.is_some() {
             menu = menu.item(if meta["translated"] == true {
-                Item::new("original", "Show original")
+                Item::new("original", t!("rune.teams.showOriginal"))
             } else {
-                Item::new("translate", "Translate")
+                Item::new("translate", t!("rune.teams.translate"))
             });
         }
         if incoming.is_none() {
             menu = menu.separator();
             if meta["gifs"].as_array().is_none_or(Vec::is_empty) {
-                menu = menu.item(Item::new("edit", "Edit").icon(&ic::EDIT));
+                menu = menu.item(Item::new("edit", t!("common.edit")).icon(&ic::EDIT));
             }
-            menu = menu.item(Item::new("delete", "Delete").icon(&ic::OUTLINE_TRASH).danger(true));
+            menu = menu.item(Item::new("delete", t!("common.delete")).icon(&ic::OUTLINE_TRASH).danger(true));
         }
     }
     let copy_text = edited.or(incoming).or_else(|| meta["preview"].as_str()).unwrap_or_default().to_owned();
@@ -161,7 +162,7 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
     };
     let context_menu = menu.clone();
     let context_pick = pick.clone();
-    let button = session_view::timeline::user_menu_button(p, key.clone(), "Message actions", open)
+    let button = session_view::timeline::user_menu_button(p, key.clone(), t!("rune.teams.messageActions"), open)
         .child(rune::icon(&ic::CHEVRON_DOWN, 16.0).color(p.icon_muted))
         .menu_button(key.clone(), move |s: &mut App, tx: &mut Tx| {
             crate::popup::open_drawn(s, menu.clone(), key.clone(), tx, pick.clone());
@@ -235,7 +236,7 @@ fn run_message_action(s: &mut App, id: &str, action: &str, copy_text: String, tx
             let quote = teams_core::client::ReplyQuote {
                 message_id: msg_id.to_string(),
                 sender_id: meta["senderId"].as_str().unwrap_or("").to_string(),
-                sender_name: meta["sender"].as_str().unwrap_or("Unknown").to_string(),
+                sender_name: meta["sender"].as_str().unwrap_or(t!("rune.teams.unknown")).to_string(),
                 arrival_ms: meta["at"].as_i64().unwrap_or(0),
                 preview: meta["preview"].as_str().unwrap_or("").to_string(),
             };
@@ -313,7 +314,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
                 .shrink()
                 .gap(4.0)
                 .child(body)
-                .child(text("Sent").key(format!("teams-receipt-{id}")).font(CAPTION).color(p.muted)),
+                .child(text(t!("rune.teams.sent")).key(format!("teams-receipt-{id}")).font(CAPTION).color(p.muted)),
         };
     }
     let at = meta["at"].as_i64().filter(|ms| *ms > 0).map(|ms| opencode_ui::style::moment(rune::LocalTime::at(ms)));
@@ -327,7 +328,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     let reactions_row = if is_deleted { None } else { reaction_strip(s, p, id, meta) };
     let cards_row = if is_deleted { None } else { attachment_and_link_cards(s, p, id, meta) };
     let is_pinned = !is_deleted && is_message_pinned(s, meta);
-    let pinned_tag = is_pinned.then(|| text("Pinned").key(format!("teams-pinned-badge-{id}")).font(CAPTION).color(p.info));
+    let pinned_tag = is_pinned.then(|| text(t!("sidebar.recent.pinned")).key(format!("teams-pinned-badge-{id}")).font(CAPTION).color(p.info));
     let is_copied = !is_deleted && s.kernel.slots.get(&TEAMS).copied_message.as_deref() == Some(id);
     let copied_tag = is_copied.then(|| {
         row()
@@ -336,7 +337,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
             .py(1.0)
             .radius(999.0)
             .fill(p.info.alpha(0.16))
-            .child(text("Copied").font(CAPTION).color(p.info))
+            .child(text(t!("common.copied")).font(CAPTION).color(p.info))
     });
     let compact = is_compact_density(s);
     let divider = date_divider(p, id, meta);
@@ -353,34 +354,34 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     });
     let highlighted = s.kernel.slots.get(&TEAMS).highlighted_message.as_deref() == Some(id);
     let highlight_tag = highlighted.then(|| {
-        let label = if super::saved::contains(s, meta) { "Saved" } else { "Match" };
+        let label = if super::saved::contains(s, meta) { t!("rune.teams.savedLabel") } else { t!("rune.teams.match") };
         text(label).key(format!("teams-search-highlight-{id}")).font(CAPTION).color(p.info)
     });
-    let edited_tag = edited_body.as_ref().map(|_| text("(edited)").key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
+    let edited_tag = edited_body.as_ref().map(|_| text(t!("rune.teams.edited")).key(format!("teams-edited-{id}")).font(CAPTION).color(p.muted));
     let translated_tag = (meta["translated"] == true).then(|| {
-        text("Translated").key(format!("teams-translated-{id}")).font(CAPTION).color(p.info)
+        text(t!("rune.teams.translated")).key(format!("teams-translated-{id}")).font(CAPTION).color(p.info)
     });
     let receipt = (mine && !is_deleted).then(|| {
         let (label, color, reveal) = match meta["receipt"].as_str() {
             Some("sent") if active_session_id(s).is_some_and(|sid| s.kernel.slots.get(&TEAMS).realtime
-                .seen(sid, meta["at"].as_u64().unwrap_or_default())) => ("Seen", p.info, true),
-            Some("seen") => ("Seen", p.info, true),
-            Some("failed") => ("Failed", p.danger, false),
-            Some("sending") => ("Sending", p.muted, false),
-            _ => ("Sent", p.muted, true),
+                .seen(sid, meta["at"].as_u64().unwrap_or_default())) => (t!("rune.teams.seen"), p.info, true),
+            Some("seen") => (t!("rune.teams.seen"), p.info, true),
+            Some("failed") => (t!("rune.teams.failed"), p.danger, false),
+            Some("sending") => (t!("rune.teams.sendingState"), p.muted, false),
+            _ => (t!("rune.teams.sent"), p.muted, true),
         };
         let tag = text(label).key(format!("teams-receipt-{id}")).font(CAPTION).color(color);
         if reveal { opencode_ui::style::hover_reveal(tag) } else { tag }
     });
     let undo = (is_deleted && mine && msg_id_str.is_some_and(|mid| !s.kernel.slots.get(&TEAMS).deleted_ids.contains(mid))).then(|| {
         let id = id.to_owned();
-        row().key(format!("teams-undo-delete-{id}")).role("button").label("Undo").px(6.0).py(1.0).radius(4.0)
+        row().key(format!("teams-undo-delete-{id}")).role("button").label(t!("desktop.menu.undo")).px(6.0).py(1.0).radius(4.0)
             .fill(p.layer1).hover(p.hover)
             .on_press(move |s: &mut App, tx: &mut Tx| run_message_action(s, &id, "undo", String::new(), tx))
-            .child(text("Undo").font(CAPTION).color(p.info))
+            .child(text(t!("desktop.menu.undo")).font(CAPTION).color(p.info))
     });
     let body = if is_deleted {
-        let placeholder = text("This message has been deleted").key(format!("teams-deleted-{id}")).font(CAPTION).color(p.muted);
+        let placeholder = text(t!("rune.teams.deletedMessage")).key(format!("teams-deleted-{id}")).font(CAPTION).color(p.muted);
         if let Some(undo) = undo {
             row().center_y().gap(8.0).child(placeholder).child(undo)
         } else {
@@ -397,7 +398,7 @@ pub(crate) fn message_surface(s: &App, p: &Pal, id: &str, incoming: Option<&str>
     } else {
         body
     };
-    let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Unknown");
+    let sender = meta["sender"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(t!("rune.teams.unknown"));
     let u_divider = if mine { None } else { unread_divider(s, p, id) };
     let forwarded = meta["forwarded"].as_str().filter(|_| !is_deleted).map(|label| {
         text(label.to_owned()).key(format!("teams-forwarded-{id}")).font(CAPTION).color(p.info).wrap()
@@ -461,7 +462,7 @@ fn attachment_and_link_cards(s: &App, p: &Pal, id: &str, meta: &serde_json::Valu
     let mut cards: Vec<El> = Vec::new();
     if let Some(attachments) = meta["attachments"].as_array() {
         for (idx, att) in attachments.iter().enumerate() {
-            let name = att["name"].as_str().filter(|s| !s.is_empty()).unwrap_or("Shared file").to_string();
+            let name = att["name"].as_str().filter(|s| !s.is_empty()).unwrap_or(t!("rune.teams.sharedFile")).to_string();
             let badge = att["ext"].as_str().filter(|s| !s.is_empty()).unwrap_or("FILE").to_string();
             let host = att["host"].as_str().unwrap_or("");
             let size = att["size"].as_str().unwrap_or("");
@@ -469,7 +470,7 @@ fn attachment_and_link_cards(s: &App, p: &Pal, id: &str, meta: &serde_json::Valu
                 (false, false) => format!("{host} · {size}"),
                 (false, true) => host.to_string(),
                 (true, false) => size.to_string(),
-                (true, true) => "Shared file".to_string(),
+                (true, true) => t!("rune.teams.sharedFile").to_string(),
             };
             let target_id = id.to_string();
             let preview_name = name.clone();
@@ -479,7 +480,7 @@ fn attachment_and_link_cards(s: &App, p: &Pal, id: &str, meta: &serde_json::Valu
                 row().key("teams-open-attachment").role("button").label(format!("Open {name}"))
                     .px(8.0).h(28.0).center().radius(5.0).hover(p.hover)
                     .on_press(move |_: &mut App, tx: &mut Tx| { crate::open_in::open_external(tx, &url); })
-                    .child(text("Open").font(BODY_MED).color(p.info))
+                    .child(text(t!("common.open")).font(BODY_MED).color(p.info))
             });
             cards.push(
                 row()

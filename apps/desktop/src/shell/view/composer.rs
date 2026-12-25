@@ -549,7 +549,7 @@ impl ComposerHost for App {
     /// works or has prompts queued, else the question.
     fn composer_placeholder(&self) -> String {
         if crate::teams::enabled() {
-            return "Message".to_owned();
+            return t!("rune.teams.composerPlaceholder").to_owned();
         }
         let queued = matches!(&*self.route, Route::Session { id, .. } if self.inbox_for(id).is_some_and(|i| i.queued().next().is_some()));
         if self.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() {

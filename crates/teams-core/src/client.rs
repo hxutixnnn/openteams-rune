@@ -797,3 +797,4 @@ pub mod work_location;
 pub mod invitations;
 pub mod chat_tabs;
 pub mod meetings;
+pub mod chat_delete;

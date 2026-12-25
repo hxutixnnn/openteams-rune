@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
+use opencode_i18n::t;
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use rune_kit::{ScrollBar, TextInput};
 use session_view::composer::ComposerHost as _;
@@ -111,7 +112,7 @@ fn control(p: &Pal, key: &str, label: &str) -> El {
 
 pub(super) fn button(s: &App, p: &Pal) -> Option<El> {
     s.kernel.slots.get(&TEAMS).session.as_ref()?;
-    Some(control(p, "teams-contacts", "Contacts").on_press(|s: &mut App, tx: &mut Tx| {
+    Some(control(p, "teams-contacts", t!("rune.teams.contacts")).on_press(|s: &mut App, tx: &mut Tx| {
         let state = &mut s.kernel.slots.get_mut(&TEAMS).contacts;
         state.open = true;
         state.loaded = false;
@@ -208,7 +209,7 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     }
     let mut card = widgets::dialog_card(p, widgets::DialogKind::List)
         .key("teams-contacts-dialog")
-        .label("Contacts")
+        .label(t!("rune.teams.contacts"))
         .modal_tx(true, close_contacts)
         .padding(16.0)
         .gap(12.0)
@@ -217,26 +218,26 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 .w_full()
                 .center_y()
                 .gap(8.0)
-                .child(text("Contacts").font(BODY_MED).color(p.text).grow(1.0))
-                .child(control(p, "teams-guest-invite", "Invite guest").on_press(|s: &mut App, tx: &mut Tx| {
+                .child(text(t!("rune.teams.contacts")).font(BODY_MED).color(p.text).grow(1.0))
+                .child(control(p, "teams-guest-invite", t!("rune.teams.inviteGuest")).on_press(|s: &mut App, tx: &mut Tx| {
                     s.kernel.slots.get_mut(&TEAMS).contacts.invite = Some(Invite::default());
                     tx.instant();
                 }))
-                .child(control(p, "teams-contacts-refresh", "Refresh").on_press(|s: &mut App, tx: &mut Tx| {
+                .child(control(p, "teams-contacts-refresh", t!("rune.teams.refresh")).on_press(|s: &mut App, tx: &mut Tx| {
                     let state = &mut s.kernel.slots.get_mut(&TEAMS).contacts;
                     state.loaded = false;
                     state.error = None;
                     tx.instant();
                 }))
-                .child(control(p, "teams-contacts-close", "Close").on_press(close_contacts)),
+                .child(control(p, "teams-contacts-close", t!("common.close")).on_press(close_contacts)),
         );
     if let Some(invite) = &state.invite {
         let busy = invite.task.is_some();
         let mut panel = col().key("teams-guest-panel").w_full().gap(6.0).radius(6.0).padding(10.0).fill(p.layer1)
-            .child(text("Invite a guest to Teams").font(BODY_MED).color(p.text))
-            .child(text("This adds the guest to your organization's directory. Rune does not send the invitation email automatically.")
+            .child(text(t!("rune.teams.inviteGuestTitle")).font(BODY_MED).color(p.text))
+            .child(text(t!("rune.teams.inviteGuestWarning"))
                 .key("teams-guest-warning").font(CAPTION).color(p.muted).wrap())
-            .child(TextInput::new(&invite.email).width(None).label("Guest email address").placeholder("guest@example.com")
+            .child(TextInput::new(&invite.email).width(None).label(t!("rune.teams.guestEmail")).placeholder("guest@example.com")
                 .disabled(busy)
                 .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).contacts.invite.as_mut()?.email))
                 .on_submit(|s: &mut App, tx: &mut Tx| start_invite(s, tx))
@@ -248,7 +249,7 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
             let url = result.redeem_url.clone();
             panel = panel.child(text(format!("Invitation created for {}", result.email)).key("teams-guest-created").font(CAPTION).color(p.info))
                 .child(text(result.redeem_url.clone()).key("teams-guest-redeem-url").font(BODY).color(p.text).wrap())
-                .child(control(p, "teams-guest-copy", "Copy invite link").on_press(move |s: &mut App, tx: &mut Tx| {
+                .child(control(p, "teams-guest-copy", t!("rune.teams.copyInviteLink")).on_press(move |s: &mut App, tx: &mut Tx| {
                     harness_log::record("copy", &[("url", &url)]);
                     tx.copy(url.clone());
                     crate::status_toast::succeed(s, "Invite link copied", "");
@@ -256,21 +257,34 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 }));
         }
         panel = panel.child(row().gap(8.0).center_y()
-            .child(control(p, "teams-guest-cancel", "Cancel").on_press(|s: &mut App, tx: &mut Tx| {
+            .child(control(p, "teams-guest-cancel", t!("common.cancel")).on_press(|s: &mut App, tx: &mut Tx| {
                 s.kernel.slots.get_mut(&TEAMS).contacts.invite = None;
                 tx.instant();
             }))
-            .child(control(p, "teams-guest-submit", if busy { "Sending…" } else { "Create invitation" })
+            .child(control(p, "teams-guest-submit", if busy { t!("rune.teams.sendingEllipsis") } else { t!("rune.teams.createInvitation") })
                 .fill(p.info.alpha(0.2)).on_press(|s: &mut App, tx: &mut Tx| start_invite(s, tx))));
         card = card.child(panel);
     }
+    let blocked = super::block_contacts::list(s);
+    if !blocked.is_empty() {
+        let mut block = col().key("teams-contacts-blocked").w_full().gap(4.0).radius(6.0).padding(8.0).fill(p.layer1)
+            .child(text(t!("rune.teams.blockedContacts")).key("teams-blocked-header").font(CAPTION).color(p.muted));
+        for (id, name) in blocked {
+            let target = id.clone();
+            block = block.child(row().key(format!("teams-blocked-{id}")).w_full().center_y().gap(8.0)
+                .child(text(name).font(BODY).color(p.text).grow(1.0).shrink().truncate())
+                .child(control(p, &format!("teams-unblock-{id}"), t!("rune.teams.unblockContact"))
+                    .on_press(move |s: &mut App, tx: &mut Tx| super::block_contacts::unblock(s, tx, &target))));
+        }
+        card = card.child(block);
+    }
     if let Some(share) = &state.share {
         let mut panel = col().key("teams-contact-share-panel").w_full().gap(6.0).radius(6.0).padding(10.0).fill(p.layer1)
-            .child(text("Share contact").font(BODY_MED).color(p.text))
+            .child(text(t!("rune.teams.shareContact")).font(BODY_MED).color(p.text))
             .child(text(share.text()).key("teams-contact-share-preview").font(BODY).color(p.text).wrap());
         let mut toggles = row().gap(6.0).wrap();
         if !share.contact.email.trim().is_empty() {
-            toggles = toggles.child(control(p, "teams-share-email", if share.email { "Hide email" } else { "Show email" }).on_press(|s: &mut App, tx: &mut Tx| {
+            toggles = toggles.child(control(p, "teams-share-email", if share.email { t!("rune.teams.hideEmail") } else { t!("rune.teams.showEmail") }).on_press(|s: &mut App, tx: &mut Tx| {
                 if let Some(share) = &mut s.kernel.slots.get_mut(&TEAMS).contacts.share {
                     share.email = !share.email;
                 }
@@ -278,7 +292,7 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
             }));
         }
         if !share.contact.phones.is_empty() {
-            toggles = toggles.child(control(p, "teams-share-phone", if share.phone { "Hide phone" } else { "Show phone" }).on_press(|s: &mut App, tx: &mut Tx| {
+            toggles = toggles.child(control(p, "teams-share-phone", if share.phone { t!("rune.teams.hidePhone") } else { t!("rune.teams.showPhone") }).on_press(|s: &mut App, tx: &mut Tx| {
                 if let Some(share) = &mut s.kernel.slots.get_mut(&TEAMS).contacts.share {
                     share.phone = !share.phone;
                 }
@@ -286,7 +300,7 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
             }));
         }
         if !share.contact.job_title.trim().is_empty() {
-            toggles = toggles.child(control(p, "teams-share-title", if share.title { "Hide title" } else { "Show title" }).on_press(|s: &mut App, tx: &mut Tx| {
+            toggles = toggles.child(control(p, "teams-share-title", if share.title { t!("rune.teams.hideTitle") } else { t!("rune.teams.showTitle") }).on_press(|s: &mut App, tx: &mut Tx| {
                 if let Some(share) = &mut s.kernel.slots.get_mut(&TEAMS).contacts.share {
                     share.title = !share.title;
                 }
@@ -294,11 +308,11 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
             }));
         }
         panel = panel.child(toggles).child(row().gap(8.0).center_y()
-            .child(control(p, "teams-contact-share-cancel", "Cancel").on_press(|s: &mut App, tx: &mut Tx| {
+            .child(control(p, "teams-contact-share-cancel", t!("common.cancel")).on_press(|s: &mut App, tx: &mut Tx| {
                 s.kernel.slots.get_mut(&TEAMS).contacts.share = None;
                 tx.instant();
             }))
-            .child(control(p, "teams-contact-share-insert", "Insert into draft").fill(p.info.alpha(0.2)).on_press(|s: &mut App, tx: &mut Tx| {
+            .child(control(p, "teams-contact-share-insert", t!("rune.teams.insertIntoDraft")).fill(p.info.alpha(0.2)).on_press(|s: &mut App, tx: &mut Tx| {
                 let text = s.kernel.slots.get(&TEAMS).contacts.share.as_ref().map(Share::text).unwrap_or_default();
                 if s.kernel.slots.get(&TEAMS).contacts.share.is_none() { return; }
                 if active_session_id(s).is_none() {
@@ -314,11 +328,11 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
         card = card.child(panel);
     }
     if state.task.is_some() {
-        card = card.child(text("Loading contacts…").key("teams-contacts-loading").font(BODY).color(p.muted));
+        card = card.child(text(t!("rune.teams.loadingContacts")).key("teams-contacts-loading").font(BODY).color(p.muted));
     } else if let Some(error) = &state.error {
         card = card.child(text(error.clone()).key("teams-contacts-error").font(BODY).color(p.danger).wrap());
     } else if state.items.is_empty() {
-        card = card.child(text("No contacts found").key("teams-contacts-empty").font(BODY).color(p.muted));
+        card = card.child(text(t!("rune.teams.noContacts")).key("teams-contacts-empty").font(BODY).color(p.muted));
     } else {
         let mut rows = col().w_full().gap(6.0).max_h(440.0).shrink();
         for contact in &state.items {
@@ -344,7 +358,7 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                             .child(text(contact.display_name.clone()).font(BODY_MED).color(p.text).truncate())
                             .children((!detail.is_empty()).then(|| text(detail).font(CAPTION).color(p.muted).truncate())),
                     )
-                    .child(control(p, &format!("teams-contact-share-{}", contact.id), "Share").on_press({
+                    .child(control(p, &format!("teams-contact-share-{}", contact.id), t!("rune.teams.share")).on_press({
                         let contact = contact.clone();
                         move |s: &mut App, tx: &mut Tx| {
                             s.kernel.slots.get_mut(&TEAMS).contacts.share = Some(Share::from_contact(&contact));

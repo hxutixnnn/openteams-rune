@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import copy
+import hashlib
 import json
 import os
 import pathlib
@@ -19,14 +20,19 @@ POST_URL = f"{BASE}/teams/{TEAM}/channels/{CHANNEL}/messages"
 REPLY_URL = f"{BASE}/teams/{TEAM}/channels/{CHANNEL}/messages/post-1/replies"
 
 
-def post(post_id, sender, content, replies=None):
-    return {
+def post(post_id, sender, content, replies=None, subject=None, announcement=False):
+    item = {
         "id": post_id,
         "from": {"user": {"displayName": sender}},
         "body": {"contentType": "html", "content": content},
         "createdDateTime": "2026-12-13T09:00:00Z",
         "replies": replies or [],
     }
+    if subject is not None:
+        item["subject"] = subject
+    if announcement:
+        item["attachments"] = [{"id": "banner", "contentType": "application/vnd.microsoft.teams.messaging-announcementBanner"}]
+    return item
 
 
 def reply(reply_id, sender, content):
@@ -295,7 +301,77 @@ def main():
         assert state["channels"][CHANNEL] == ["post-1", "post-2"], state
         print("PASS Followed channels off suppresses channel notifications while keeping seen posts")
 
-    print("ALL CHANNEL POSTS E2E CHECKS PASSED (8/8)")
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        fx.graph_fixture(syn, "create-post", post("post-subject", "Synthetic User", "<p>Hello channel</p>", subject="Release plan"))
+        outbound.write_text("")
+        tree = fx.run_case(
+            "09-subject",
+            open_channel() + [
+                {"t": 1.9, "type": "click", "key": "teams-channel-subject", "wait_s": 10},
+                {"t": 2.2, "type": "type", "text": "Release plan"},
+                {"t": 2.6, "type": "click", "key": "teams-channel-composer", "wait_s": 10},
+                {"t": 2.9, "type": "type", "text": "Hello channel"},
+                {"t": 3.7, "type": "tap", "key": "teams-channel-send", "wait_s": 10},
+                {"t": 4.8, "type": "mark", "name": "subject"},
+            ],
+            syn, cache, outbound, OUT,
+        )
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert "teams-channel-post-subject-post-subject" in keys and "Release plan" in text, text
+        post_call = [row for row in fx.graph_calls(outbound) if row["method"] == "POST"]
+        assert post_call == [{
+            "type": "graph",
+            "method": "POST",
+            "url": POST_URL,
+            "authorization": "Bearer synthetic-graph",
+            "body": {"subject": "Release plan", "body": {"contentType": "html", "content": "<p>Hello channel</p>"}},
+        }], post_call
+        print("PASS a channel post with a subject sends the Graph subject and shows it")
+
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        html = "<p>Starts at 10</p>"
+        subject = "Maintenance"
+        digest = hashlib.sha256("\n".join(["synthetic-account", TEAM, CHANNEL, html, subject]).encode()).hexdigest()[:32]
+        content = f'<attachment id="{digest}"></attachment>{html}'
+        fx.graph_fixture(syn, "create-post", post("post-announcement", "Synthetic User", content, subject=subject, announcement=True))
+        outbound.write_text("")
+        tree = fx.run_case(
+            "10-announcement",
+            open_channel() + [
+                {"t": 1.9, "type": "click", "key": "teams-channel-subject", "wait_s": 10},
+                {"t": 2.2, "type": "type", "text": subject},
+                {"t": 2.6, "type": "tap", "key": "teams-channel-announcement", "wait_s": 10},
+                {"t": 3.0, "type": "click", "key": "teams-channel-composer", "wait_s": 10},
+                {"t": 3.3, "type": "type", "text": "Starts at 10"},
+                {"t": 4.2, "type": "tap", "key": "teams-channel-send", "wait_s": 10},
+                {"t": 5.4, "type": "mark", "name": "announcement"},
+            ],
+            syn, cache, outbound, OUT,
+        )
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert "teams-channel-post-subject-post-announcement" in keys and "teams-channel-post-announcement-post-announcement" in keys, keys
+        assert "Announcement" in text and "Maintenance" in text, text
+        post_call = [row for row in fx.graph_calls(outbound) if row["method"] == "POST"]
+        assert post_call == [{
+            "type": "graph",
+            "method": "POST",
+            "url": POST_URL,
+            "authorization": "Bearer synthetic-graph",
+            "body": {
+                "subject": subject,
+                "body": {"contentType": "html", "content": content},
+                "attachments": [{
+                    "id": digest,
+                    "contentType": "application/vnd.microsoft.teams.messaging-announcementBanner",
+                    "content": json.dumps({"title": subject}, separators=(",", ":")),
+                }],
+            },
+        }], post_call
+        print("PASS an announcement post sends the documented Graph banner attachment and renders it")
+
+    print("ALL CHANNEL POSTS E2E CHECKS PASSED (10/10)")
 
 
 if __name__ == "__main__":

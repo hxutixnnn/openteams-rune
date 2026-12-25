@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
+use opencode_i18n::t;
 use rune::Tx;
 use serde_json::Value;
 use teams_core::client::{pins::{self, Pins}, search::Hit};
@@ -195,8 +196,8 @@ pub(super) fn pinned_message(s: &App, sid: &str) -> Option<(Hit, String)> {
     let actor = pins.filter(|p| p.ids.first() == Some(id)).and_then(|p| p.actor.as_deref()).or_else(|| meta["pinActor"].as_str());
     let sender = meta["sender"].as_str().or_else(|| target.map(|m| m.sender_name.as_str())).unwrap_or_default();
     let preview = meta["preview"].as_str().map(str::to_owned).or_else(|| target.map(super::util::message_text))
-        .unwrap_or_else(|| "Jump to pinned message".into());
-    let attribution = actor.map(|who| format!(" · Pinned by {who}")).unwrap_or_default();
+        .unwrap_or_else(|| t!("rune.teams.jumpToPinned").into());
+    let attribution = actor.map(|who| format!(" · {}", t!("rune.teams.pinnedBy", name = who))).unwrap_or_default();
     let label = format!("Pinned ({count}){attribution} · {sender}: {preview}");
     let hit = Hit { chat: chat.clone(), id: id.clone(), title: String::new(), sender: sender.into(), preview };
     Some((hit, label))
@@ -242,12 +243,13 @@ fn notify(s: &mut App) {
             _ => true,
         };
         if !allowed { continue; }
+        if super::block_contacts::is_blocked(s, &sender_id) { continue; }
         if super::own_status::is_dnd(s) && !super::priority::is_priority(s, &sender_id) { continue; }
         if s.kernel.slots.get_mut(&TEAMS).controls.notified.insert(chat.clone(), id.clone()).as_ref() == Some(&id) { continue; }
         let mid = message_id_for(&chat, &id);
         if sender.is_empty() || preview.is_empty() {
             let meta = &s.fixture_run.fixture["teams"]["messages"][&mid];
-            if sender.is_empty() { sender = meta["sender"].as_str().unwrap_or("Someone").to_owned(); }
+            if sender.is_empty() { sender = meta["sender"].as_str().unwrap_or(t!("rune.teams.someone")).to_owned(); }
             if preview.is_empty() { preview = meta["preview"].as_str().unwrap_or_default().to_owned(); }
         }
         let chat_title = s.sessions.iter().find(|info| info.id.as_str() == sid)
@@ -256,7 +258,7 @@ fn notify(s: &mut App) {
         let body = if s.settings.teams_notify_preview && !preview.is_empty() {
             format!("{sender}: {preview}")
         } else {
-            "New message".into()
+            t!("rune.teams.newMessage").into()
         };
         let sound = s.settings.teams_notify_sound;
         if synthetic_teams_dir().is_some() {

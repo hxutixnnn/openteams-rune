@@ -23,7 +23,7 @@ fn emoji_query(s: &App) -> Option<(usize, usize, String)> {
 
 fn emoji_items(s: &App, p: &Pal) -> Vec<El> {
     let Some((_, _, query)) = emoji_query(s) else {
-        return vec![row().key("teams-emoji").role("button").label("Search emoji").help("Type : to search emoji")
+        return vec![row().key("teams-emoji").role("button").label(t!("rune.teams.searchEmoji")).help(t!("rune.teams.typeToSearchEmoji"))
             .size(28.0, 28.0).radius(6.0).hover(p.hover).center().child(crate::teams::pack_face(s, "smile", 21.0, p))
             .on_press(|s: &mut App, tx: &mut rune::Tx| {
                 let start = s.composer.range().0;

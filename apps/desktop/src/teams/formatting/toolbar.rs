@@ -1,3 +1,4 @@
+use opencode_i18n::t;
 use rune::{Block, El, Key, KeyEvent, Mark, TextEdit, Tx, col, row, text};
 use rune_kit::TextInput;
 use session_view::composer::ComposerHost;
@@ -268,12 +269,30 @@ pub(crate) fn shortcut(s: &mut App, ev: &KeyEvent, ch: Option<char>, tx: &mut Tx
     true
 }
 
-pub(crate) fn rows() -> Vec<(&'static str, &'static str)> {
-    COMMANDS.iter().map(|(_, _, _, label, keys)| (*label, *keys)).collect()
+fn action_label(action: Action) -> String {
+    match action {
+        Bold => t!("rune.teams.formatBold").to_owned(),
+        Italic => t!("rune.teams.formatItalic").to_owned(),
+        Underline => t!("rune.teams.formatUnderline").to_owned(),
+        Strike => t!("rune.teams.formatStrike").to_owned(),
+        Bullet => t!("rune.teams.formatBullets").to_owned(),
+        Numbered => t!("rune.teams.formatNumbered").to_owned(),
+        Quote => t!("rune.teams.formatQuote").to_owned(),
+        Heading(level) => t!("rune.teams.formatHeading", level = level),
+        Paragraph => t!("rune.teams.formatParagraph").to_owned(),
+        Link => t!("rune.teams.formatLink").to_owned(),
+        Code => t!("rune.teams.formatInlineCode").to_owned(),
+        CodeBlock => t!("rune.teams.formatCodeBlock").to_owned(),
+        Table => t!("rune.teams.formatTable").to_owned(),
+    }
+}
+
+pub(crate) fn rows() -> Vec<(String, &'static str)> {
+    COMMANDS.iter().map(|(action, _, _, _, keys)| (action_label(*action), *keys)).collect()
 }
 
 pub(crate) fn button(p: &Pal) -> El {
-    row().key("teams-format").role("button").label("Expand compose box").help("Expand compose box (⇧⌘X)")
+    row().key("teams-format").role("button").label(t!("rune.teams.expandCompose")).help(t!("rune.teams.expandComposeHelp"))
         .radius(6.0).hover(p.hover).center().h(28.0).px(7.0)
         .child(text("Aa").font(BODY_MED).color(p.text)).on_press(expand)
 }
@@ -295,8 +314,8 @@ pub(crate) fn panel(s: &App, p: &Pal) -> Option<El> {
     if let Some(table) = &state.table {
         panel = panel.child(row().key("format-table-chip").w_full().center_y().gap(6.0).px(8.0).h(28.0).radius(5.0).fill(p.layer1)
             .child(text(format!("Table {}×{}", table.rows, table.cols)).font(CAPTION).color(p.text).grow(1.0))
-            .child(row().key("format-table-remove").role("button").label("Remove table").px(6.0).py(2.0).radius(4.0).hover(p.hover)
-                .child(text("Remove").font(CAPTION).color(p.muted))
+            .child(row().key("format-table-remove").role("button").label(t!("rune.teams.removeTable")).px(6.0).py(2.0).radius(4.0).hover(p.hover)
+                .child(text(t!("rune.teams.remove")).font(CAPTION).color(p.muted))
                 .on_press(|s: &mut App, tx: &mut Tx| {
                     s.kernel.slots.get_mut(&TEAMS).formatting.table = None;
                     focus(s, tx);
@@ -305,19 +324,19 @@ pub(crate) fn panel(s: &App, p: &Pal) -> Option<El> {
     if let Some(form) = &state.table_form {
         let kit = opencode_ui::palette::kit(p);
         let fields = row().w_full().gap(6.0).center_y()
-            .child(TextInput::new(&form.rows).width(None).label("Rows").placeholder("Rows")
+            .child(TextInput::new(&form.rows).width(None).label(t!("rune.teams.rows")).placeholder(t!("rune.teams.rows"))
                 .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).formatting.table_form.as_mut()?.rows))
                 .build(&kit).key("format-table-rows").w(0.0).grow(1.0))
-            .child(TextInput::new(&form.cols).width(None).label("Columns").placeholder("Columns")
+            .child(TextInput::new(&form.cols).width(None).label(t!("rune.teams.columns")).placeholder(t!("rune.teams.columns"))
                 .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).formatting.table_form.as_mut()?.cols))
                 .build(&kit).key("format-table-cols").w(0.0).grow(1.0))
-            .child(row().key("format-table-cancel").role("button").label("Cancel").px(8.0).h(28.0).center()
-                .child(text("Cancel").font(CAPTION).color(p.muted)).on_press(|s: &mut App, tx: &mut Tx| {
+            .child(row().key("format-table-cancel").role("button").label(t!("common.cancel")).px(8.0).h(28.0).center()
+                .child(text(t!("common.cancel")).font(CAPTION).color(p.muted)).on_press(|s: &mut App, tx: &mut Tx| {
                     s.kernel.slots.get_mut(&TEAMS).formatting.table_form = None;
                     focus(s, tx);
                 }))
-            .child(row().key("format-table-apply").role("button").label("Insert table").px(10.0).h(28.0).center().radius(6.0)
-                .fill(p.info.alpha(0.18)).hover(p.hover).child(text("Insert").font(BODY_MED).color(p.text)).on_press(confirm_table));
+            .child(row().key("format-table-apply").role("button").label(t!("rune.teams.formatTable")).px(10.0).h(28.0).center().radius(6.0)
+                .fill(p.info.alpha(0.18)).hover(p.hover).child(text(t!("rune.teams.insert")).font(BODY_MED).color(p.text)).on_press(confirm_table));
         panel = panel.child(fields);
         if let Some(error) = form.error { panel = panel.child(text(error).font(CAPTION).color(p.danger)); }
     } else if let Some(form) = &state.form {
@@ -325,21 +344,21 @@ pub(crate) fn panel(s: &App, p: &Pal) -> Option<El> {
         let link = form.label.is_some();
         let mut fields = row().w_full().gap(6.0).center_y();
         if let Some(label) = &form.label {
-            fields = fields.child(TextInput::new(label).width(None).label("Text to display").placeholder("Text to display")
+            fields = fields.child(TextInput::new(label).width(None).label(t!("rune.teams.textToDisplay")).placeholder(t!("rune.teams.textToDisplay"))
                 .on_edit_opt(|s: &mut App| s.kernel.slots.get_mut(&TEAMS).formatting.form.as_mut()?.label.as_mut())
                 .build(&kit).key("format-link-label").w(0.0).grow(1.0));
         }
-        let prompt = if link { "Address (https://…)" } else { "Language (plain text, rust, python…)" };
+        let prompt = if link { t!("rune.teams.addressPrompt") } else { t!("rune.teams.languagePrompt") };
         fields = fields.child(TextInput::new(&form.value).width(None).label(prompt).placeholder(prompt)
             .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).formatting.form.as_mut()?.value))
             .on_submit(confirm).build(&kit).key("format-value").w(0.0).grow(1.5))
-            .child(row().key("format-cancel").role("button").label("Cancel").px(8.0).h(28.0).center()
-                .child(text("Cancel").font(CAPTION).color(p.muted)).on_press(|s: &mut App, tx: &mut Tx| {
+            .child(row().key("format-cancel").role("button").label(t!("common.cancel")).px(8.0).h(28.0).center()
+                .child(text(t!("common.cancel")).font(CAPTION).color(p.muted)).on_press(|s: &mut App, tx: &mut Tx| {
                     s.kernel.slots.get_mut(&TEAMS).formatting.form = None;
                     focus(s, tx);
                 }))
-            .child(row().key("format-apply").role("button").label("Insert").px(10.0).h(28.0).center().radius(6.0)
-                .fill(p.info.alpha(0.18)).hover(p.hover).child(text("Insert").font(BODY_MED).color(p.text)).on_press(confirm));
+            .child(row().key("format-apply").role("button").label(t!("rune.teams.insert")).px(10.0).h(28.0).center().radius(6.0)
+                .fill(p.info.alpha(0.18)).hover(p.hover).child(text(t!("rune.teams.insert")).font(BODY_MED).color(p.text)).on_press(confirm));
         panel = panel.child(fields);
         if let Some(error) = form.error { panel = panel.child(text(error).font(CAPTION).color(p.danger)); }
     } else if state.expanded {
@@ -347,7 +366,8 @@ pub(crate) fn panel(s: &App, p: &Pal) -> Option<El> {
         for &(action, id, title, label, keys) in COMMANDS {
             let active = action.mark().is_some_and(|mark| s.composer.has_mark(&mark))
                 || action.block() == Some(s.composer.active_block()) || (action == Link && s.composer.active_link().is_some());
-            let mut control = row().key(format!("format-{id}")).role("button").label(label).help(format!("{label} ({keys})"))
+            let label = action_label(action);
+            let mut control = row().key(format!("format-{id}")).role("button").label(label.clone()).help(format!("{label} ({keys})"))
                 .center().px(8.0).min_w(28.0).h(28.0).radius(5.0).hover(p.hover);
             if active { control = control.fill(p.info.alpha(0.18)); }
             let mut icon = text(title).font(BODY_MED).color(if active { p.info } else { p.text });

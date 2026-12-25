@@ -428,15 +428,15 @@ fn contents(s: &App, p: &Pal, top: f32, peek_shown: bool, inputs: impl std::hash
 /// Consolidated lists New session, Sessions and Settings (`titlebar.tsx`, #64668).
 fn actions(p: &Pal, home: bool, automations_open: bool, settings_open: bool, nav_proto: bool, proj_nav: bool) -> Vec<El> {
     let teams = crate::teams::enabled();
-    let new_label = if teams { "New chat" } else { t!("command.session.new") };
-    let search_label = if teams { "Search chats" } else { t!("command.session.search") };
+    let new_label = if teams { t!("rune.teams.newChat") } else { t!("command.session.new") };
+    let search_label = if teams { t!("rune.teams.searchChats") } else { t!("command.session.search") };
     let new = || action_row(p, "new", &ic::EDIT, new_label, crate::keymap::Bind::TabNew.keycaps(), false)
         .matched(super::titlebar::NAV_NEW).matched_crop().motion(GLIDE)
         .preserve_focus_on_press(true)
         .on_press(|s: &mut App, tx: &mut Tx| s.new_session(tx))
         .on_secondary_press(|s: &mut App, press, tx| crate::recently_closed::open(s, press, tx));
     let home_row = || {
-        let label = if teams { "Chats" } else if nav_proto { t!("sidebar.sessions") } else { t!("home.title") };
+        let label = if teams { t!("rune.teams.chats") } else if nav_proto { t!("sidebar.sessions") } else { t!("home.title") };
         action_row(p, "home", &pinned_area::SESSIONS_STACK, label, crate::keymap::Bind::Home.keycaps(), home)
             .matched(super::titlebar::NAV_HOME).matched_crop().motion(GLIDE)
             .on_press(|s: &mut App, tx: &mut Tx| {

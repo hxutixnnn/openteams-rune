@@ -23,20 +23,20 @@ enum Action {
 #[derive(Clone, Copy)]
 struct Command {
     name: &'static str,
-    description: &'static str,
+    description: opencode_i18n::Key,
     action: Action,
 }
 
 const COMMANDS: &[Command] = &[
-    Command { name: "new-chat", description: "Start a new chat", action: Action::NewChat },
-    Command { name: "search", description: "Search across Teams", action: Action::Search },
-    Command { name: "settings", description: "Open Settings", action: Action::Settings },
-    Command { name: "available", description: "Set status to Available", action: Action::Presence("Available") },
-    Command { name: "busy", description: "Set status to Busy", action: Action::Presence("Busy") },
-    Command { name: "dnd", description: "Set status to Do not disturb", action: Action::Presence("DoNotDisturb") },
-    Command { name: "brb", description: "Set status to Be right back", action: Action::Presence("BeRightBack") },
-    Command { name: "away", description: "Set status to Away", action: Action::Presence("Away") },
-    Command { name: "offline", description: "Set status to Offline", action: Action::Presence("Offline") },
+    Command { name: "new-chat", description: opencode_i18n::key!("rune.teams.slashNewChat"), action: Action::NewChat },
+    Command { name: "search", description: opencode_i18n::key!("rune.teams.slashSearch"), action: Action::Search },
+    Command { name: "settings", description: opencode_i18n::key!("rune.teams.slashSettings"), action: Action::Settings },
+    Command { name: "available", description: opencode_i18n::key!("rune.teams.slashAvailable"), action: Action::Presence("Available") },
+    Command { name: "busy", description: opencode_i18n::key!("rune.teams.slashBusy"), action: Action::Presence("Busy") },
+    Command { name: "dnd", description: opencode_i18n::key!("rune.teams.slashDnd"), action: Action::Presence("DoNotDisturb") },
+    Command { name: "brb", description: opencode_i18n::key!("rune.teams.slashBrb"), action: Action::Presence("BeRightBack") },
+    Command { name: "away", description: opencode_i18n::key!("rune.teams.slashAway"), action: Action::Presence("Away") },
+    Command { name: "offline", description: opencode_i18n::key!("rune.teams.slashOffline"), action: Action::Presence("Offline") },
 ];
 
 fn draft_query(s: &App) -> Option<String> {
@@ -199,7 +199,7 @@ pub(super) fn popover(s: &App, p: &Pal) -> Option<El> {
                 .key(format!("teams-slash-{}", command.name))
                 .role("button")
                 .label(format!("/{}", command.name))
-                .help(command.description)
+                .help(opencode_i18n::I18N.text(command.description))
                 .w_full()
                 .center_y()
                 .gap(8.0)
@@ -210,7 +210,7 @@ pub(super) fn popover(s: &App, p: &Pal) -> Option<El> {
                 .hover(p.hover)
                 .on_press(move |s: &mut App, tx: &mut Tx| run(s, tx, &command))
                 .child(text(format!("/{}", command.name)).font(CAPTION).color(p.text))
-                .child(text(command.description).font(CAPTION).color(p.muted).grow(1.0).shrink().truncate()),
+                .child(text(opencode_i18n::I18N.text(command.description)).font(CAPTION).color(p.muted).grow(1.0).shrink().truncate()),
         );
     }
     Some(list)

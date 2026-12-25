@@ -53,16 +53,18 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
     }
     if teams {
         if pinned {
-            if crate::teams::neighbor(s, &id, true).is_some() { menu = menu.item(Item::new("move-up", "Move up")); }
-            if crate::teams::neighbor(s, &id, false).is_some() { menu = menu.item(Item::new("move-down", "Move down")); }
+            if crate::teams::neighbor(s, &id, true).is_some() { menu = menu.item(Item::new("move-up", t!("sidebar.recent.moveUp"))); }
+            if crate::teams::neighbor(s, &id, false).is_some() { menu = menu.item(Item::new("move-down", t!("sidebar.recent.moveDown"))); }
         }
         if let Some(sections) = crate::teams::section_menu(s, &id) {
-            menu = menu.submenu("move-section", "Move to section", sections);
+            menu = menu.submenu("move-section", t!("rune.teams.moveToSection"), sections);
         }
-        menu = menu.item(Item::new("mute-chat", if crate::teams::is_chat_muted(s, &id) { "Unmute" } else { "Mute" }));
-        menu = menu.item(Item::new("hide-chat", "Hide chat"));
+        menu = menu.item(Item::new("mute-chat", if crate::teams::is_chat_muted(s, &id) { t!("sidebar.recent.unmute") } else { t!("sidebar.recent.mute") }));
+        menu = menu.item(Item::new("hide-chat", t!("rune.teams.hideChat")));
+        menu = menu.item(Item::new("popout-chat", t!("rune.teams.popOutChat")));
+        menu = menu.item(Item::new("delete-chat", t!("rune.teams.deleteChat")));
     }
-    if group { menu = menu.item(Item::new("leave-chat", "Leave chat")); }
+    if group { menu = menu.item(Item::new("leave-chat", t!("rune.teams.leaveChat"))); }
     let menu = menu
         .item(Item::new("export", format!("{}\u{2026}", t!("common.export"))).enabled(!s.exporting(&server, &id)))
         .separator()
@@ -76,6 +78,8 @@ pub(super) fn open_menu(s: &mut App, key: &str, archived: bool, at: rune::Pointe
             Some("pin") if teams => crate::teams::toggle_chat_pin(s, &id),
             Some("mute-chat") if teams => crate::teams::toggle_chat_mute(s, &id),
             Some("hide-chat") if teams => crate::teams::hide_chat(s, &id),
+            Some("popout-chat") if teams => { crate::windows::pop_out_chat(s, &id); }
+            Some("delete-chat") if teams => crate::teams::delete_chat(s, &id, tx),
             Some("move-up") if teams => crate::teams::move_chat(s, &id, true),
             Some("move-down") if teams => crate::teams::move_chat(s, &id, false),
             Some(action) if teams && action.starts_with("section:") => {

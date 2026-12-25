@@ -1,5 +1,6 @@
 use std::sync::mpsc::channel;
 
+use opencode_i18n::t;
 use rune::{El, Tx, col, row, text};
 use rune_kit::TextInput;
 use teams_core::client::group::{self, Change, History, Outcome, same_person};
@@ -53,20 +54,20 @@ impl Draft {
 
     pub fn title(&self) -> &'static str {
         match self.action {
-            Action::Rename => "Rename group chat",
-            Action::Add(_) => "Add people",
-            Action::Remove(_) => "Remove from chat",
-            Action::Leave => "Leave chat",
+            Action::Rename => t!("rune.teams.renameGroupChat"),
+            Action::Add(_) => t!("rune.teams.addPeople"),
+            Action::Remove(_) => t!("rune.teams.removeFromChat"),
+            Action::Leave => t!("rune.teams.leaveChat"),
         }
     }
 
     pub fn confirm(&self) -> &'static str {
         match self.action {
-            Action::Rename => "Save",
-            Action::Add(_) if self.chat.id.ends_with("@unq.gbl.spaces") => "Start group chat",
-            Action::Add(_) => "Add",
-            Action::Remove(_) => "Remove",
-            Action::Leave => "Leave",
+            Action::Rename => t!("common.save"),
+            Action::Add(_) if self.chat.id.ends_with("@unq.gbl.spaces") => t!("rune.teams.startGroupChat"),
+            Action::Add(_) => t!("ui.common.add"),
+            Action::Remove(_) => t!("rune.teams.remove"),
+            Action::Leave => t!("rune.teams.leaveAction"),
         }
     }
 
@@ -87,15 +88,15 @@ impl Draft {
             .on_submit(super::submit).build(&opencode_ui::palette::kit(p)).key(key);
         let hint = |value: String| text(value).font(BODY).color(p.muted).wrap();
         match &self.action {
-            Action::Rename => col().w_full().gap(8.0).child(hint(format!("Current name: {title}")))
-                .child(input("Type a group name", "teams-group-name")),
-            Action::Remove(person) => hint(format!("Remove {} from {title}? They won’t see new messages.", person.name)),
-            Action::Leave => hint(format!("Leave {title}? You won’t receive new messages in this chat.")),
+            Action::Rename => col().w_full().gap(8.0).child(hint(t!("rune.teams.groupCurrentName", name = title)))
+                .child(input(t!("rune.teams.typeGroupName"), "teams-group-name")),
+            Action::Remove(person) => hint(t!("rune.teams.groupRemoveConfirm", name = person.name, title = title)),
+            Action::Leave => hint(t!("rune.teams.groupLeaveConfirm", title = title)),
             Action::Add(_) if self.chat.id.ends_with("@unq.gbl.spaces") =>
-                hint(format!("Start a new group with {title}. Your one-to-one history stays private.")),
+                hint(t!("rune.teams.groupStartNew", title = title)),
             Action::Add(scope) => {
                 let mut choices = row().w_full().gap(6.0);
-                for (choice, key, label) in [(Scope::None, "none", "No history"), (Scope::Days, "days", "Past days"), (Scope::All, "all", "All history")] {
+                for (choice, key, label) in [(Scope::None, "none", t!("rune.teams.noHistory")), (Scope::Days, "days", t!("rune.teams.pastDays")), (Scope::All, "all", t!("rune.teams.allHistory"))] {
                     let active = choice == *scope;
                     choices = choices.child(row().key(format!("teams-history-{key}")).role("radio").label(label)
                         .center().h(30.0).radius(6.0).grow(1.0).hover(p.hover)
@@ -111,10 +112,10 @@ impl Draft {
                         })
                         .child(text(label).font(CAPTION).color(if active { p.info } else { p.text })));
                 }
-                let mut view = col().w_full().gap(8.0).child(hint(format!("Add to {title}")))
-                    .child(text("View chat history").font(BODY_MED).color(p.text)).child(choices);
+                let mut view = col().w_full().gap(8.0).child(hint(t!("rune.teams.groupAddTo", title = title)))
+                    .child(text(t!("rune.teams.viewChatHistory")).font(BODY_MED).color(p.text)).child(choices);
                 if *scope == Scope::Days {
-                    view = view.child(input("Number of past days (1–999)", "teams-history-input"));
+                    view = view.child(input(t!("rune.teams.groupHistoryDays"), "teams-history-input"));
                 }
                 view
             }
@@ -164,22 +165,22 @@ pub(super) fn finish(s: &mut App, tx: &mut Tx, outcome: Outcome) {
     };
     let left = matches!(outcome, Outcome::Left);
     let label = match outcome {
-        Outcome::Renamed(name) => { chat.title = name; "Group renamed" }
+        Outcome::Renamed(name) => { chat.title = name; t!("rune.teams.groupRenamed") }
         Outcome::Added(people) => {
             for person in people {
                 if !chat.members.iter().any(|p| same_person(&p.id, &person.id)) { chat.members.push(person); }
             }
-            "People added"
+            t!("rune.teams.peopleAdded")
         }
         Outcome::Removed(person) => {
             chat.members.retain(|p| !same_person(&p.id, &person.id));
-            "Person removed"
+            t!("rune.teams.personRemoved")
         }
         Outcome::Left => {
             slot.left_chats.insert(sid.clone());
             slot.chat_by_session.remove(&sid);
             chats.retain(|chat| chat.id != id);
-            "You left the chat"
+            t!("rune.teams.leftChat")
         }
         Outcome::Created(..) => unreachable!(),
     };

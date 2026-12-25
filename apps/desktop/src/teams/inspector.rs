@@ -1,3 +1,4 @@
+use opencode_i18n::t;
 use rune::{El, Tx, col, el, row, text};
 use rune_kit::ScrollBar;
 
@@ -37,7 +38,7 @@ fn action(p: &Pal, key: &str, label: &str) -> El {
 pub fn header_rename_group(s: &App, p: &Pal, sid: &str) -> Option<El> {
     if !can_manage_group(s, sid) { return None; }
     let sid = sid.to_owned();
-    Some(action(p, "teams-group-rename", "Rename").on_press(move |s: &mut App, tx: &mut Tx| rename_group(s, &sid, tx)))
+    Some(action(p, "teams-group-rename", t!("common.rename")).on_press(move |s: &mut App, tx: &mut Tx| rename_group(s, &sid, tx)))
 }
 
 pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
@@ -77,8 +78,8 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
     if tab == "search" {
         let k = &opencode_ui::palette::kit(p);
         let mut search = rune_kit::TextInput::new(query_state)
-            .placeholder("Search across Teams")
-            .label("Search")
+            .placeholder(t!("rune.teams.searchAcrossTeams"))
+            .label(t!("settings.search.placeholder"))
             .spellcheck(false)
             .width(None)
             .height(28.0)
@@ -111,7 +112,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                     row()
                         .key("teams-search-clear")
                         .role("button")
-                        .label("Clear search")
+                        .label(t!("rune.teams.clearSearch"))
                         .px(6.0)
                         .py(4.0)
                         .radius(4.0)
@@ -120,7 +121,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                             super::search::reset(s.kernel.slots.get_mut(&TEAMS));
                             tx.instant();
                         })
-                        .child(text("Clear").font(CAPTION).color(p.muted))
+                        .child(text(t!("common.clear")).font(CAPTION).color(p.muted))
                 })),
         );
 
@@ -132,7 +133,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
             .map(|info| (info.id.to_string(), info.title.to_string()))
             .collect();
         content.push(
-            text(format!("Chats ({})", matching_chats.len()))
+            text(t!("rune.teams.chatsCount", count = matching_chats.len()))
                 .font(CAPTION)
                 .color(p.faint)
                 .px(10.0)
@@ -140,7 +141,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                 .pb(2.0),
         );
         if matching_chats.is_empty() {
-            content.push(line_row(p, "teams-search-chats-empty", "No matching chats"));
+            content.push(line_row(p, "teams-search-chats-empty", t!("rune.teams.noMatchingChats")));
         } else {
             for (sid, title) in matching_chats {
                 let target = sid.clone();
@@ -178,7 +179,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
             .filter(|name| needle.is_empty() || name.to_ascii_lowercase().contains(&needle))
             .collect();
         content.push(
-            text(format!("People ({})", matching_people.len()))
+            text(t!("rune.teams.peopleCount", count = matching_people.len()))
                 .font(CAPTION)
                 .color(p.faint)
                 .px(10.0)
@@ -186,7 +187,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                 .pb(2.0),
         );
         if matching_people.is_empty() {
-            content.push(line_row(p, "teams-search-people-empty", "No matching people"));
+            content.push(line_row(p, "teams-search-people-empty", t!("rune.teams.noMatchingPeople")));
         } else {
             for (idx, name) in matching_people.iter().enumerate() {
                 content.push(line_row(p, &format!("teams-search-person-{idx}"), name));
@@ -211,7 +212,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
             .take(12)
             .collect();
         content.push(
-            text(format!("Messages ({})", matching_msgs.len()))
+            text(t!("rune.teams.messagesCount", count = matching_msgs.len()))
                 .font(CAPTION)
                 .color(p.faint)
                 .px(10.0)
@@ -219,7 +220,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                 .pb(2.0),
         );
         if matching_msgs.is_empty() {
-            content.push(line_row(p, "teams-search-messages-empty", "No matching messages"));
+            content.push(line_row(p, "teams-search-messages-empty", t!("rune.teams.noMatchingMessages")));
         } else {
             for (mid, snippet) in matching_msgs {
                 let target_mid = mid.clone();
@@ -280,7 +281,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
             })
             .collect();
         content.push(
-            text(format!("Shared in this chat ({})", shared_rows.len()))
+            text(t!("rune.teams.sharedInChat", count = shared_rows.len()))
                 .font(CAPTION)
                 .color(p.faint)
                 .px(10.0)
@@ -333,7 +334,7 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                 content.push(line_row(p, &format!("teams-shared-{idx}"), line));
             }
         } else {
-            content.push(line_row(p, "teams-shared-empty", "No shared items yet"));
+            content.push(line_row(p, "teams-shared-empty", t!("rune.teams.noSharedItems")));
         }
     } else {
         let group = can_manage_group(s, session_id);
@@ -342,11 +343,11 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
         if slot.session.is_some() && (group || direct) {
             let sid = session_id.to_owned();
             content.push(row().w_full().px(8.0).pt(10.0)
-                .child(action(p, "teams-group-add", "Add people").w_full()
+                .child(action(p, "teams-group-add", t!("rune.teams.addPeople")).w_full()
                     .on_press(move |s: &mut App, tx: &mut Tx| add_people(s, &sid, tx))));
         }
         content.push(
-            text("People in this chat")
+            text(t!("rune.teams.peopleInChat"))
                 .font(CAPTION)
                 .color(p.faint)
                 .px(10.0)
@@ -360,14 +361,14 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
             .filter_map(|v| v.as_str().map(str::to_string))
             .collect();
         if people.is_empty() {
-            content.push(line_row(p, "teams-no-members", "No members listed"));
+            content.push(line_row(p, "teams-no-members", t!("rune.teams.noMembers")));
         }
         if let Some(peer) = super::own_status::peer(s, session_id) {
             if !peer.note().is_empty() {
                 content.push(line_row(p, "teams-peer-note", peer.note()));
             }
             if !peer.out_of_office.is_empty() {
-                content.push(line_row(p, "teams-peer-office", &format!("Out of office · {}", peer.out_of_office)));
+                content.push(line_row(p, "teams-peer-office", &t!("rune.teams.outOfOfficeLine", value = peer.out_of_office)));
             }
         }
         if group && let Some(session) = &slot.session {
@@ -378,14 +379,14 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                 let mut item = person_row(s, p, name, Some(&person.id));
                 if !teams_core::client::group::same_person(&person.id, &session.account_id)
                     && teams_core::client::oid_of(&person.id).is_some() {
-                    item = item.child(action(p, &format!("teams-group-remove-{}", person.id), "Remove")
-                        .label(format!("Remove {name} from chat"))
+                    item = item.child(action(p, &format!("teams-group-remove-{}", person.id), t!("rune.teams.remove"))
+                        .label(t!("rune.teams.removeNamedFromChat", name = name))
                         .on_press(move |s: &mut App, tx: &mut Tx| remove_person(s, &sid, tx, person.clone())));
                 }
                 content.push(item);
             }
             let sid = session_id.to_owned();
-            content.push(row().w_full().padding(8.0).child(action(p, "teams-group-leave", "Leave chat")
+            content.push(row().w_full().padding(8.0).child(action(p, "teams-group-leave", t!("rune.teams.leaveChat"))
                 .on_press(move |s: &mut App, tx: &mut Tx| leave_group(s, &sid, tx))));
         } else {
             for name in &people {
@@ -407,9 +408,9 @@ pub fn inspector(s: &App, p: &Pal, session_id: &str) -> El {
                 .pr(48.0)
                 .center_y()
                 .child(row().role("tablist").w_full().gap(2.0).px(3.0).py(3.0).radius(9.0).fill(p.layer1)
-                .child(tab_button("people", "People", "people"))
-                .child(tab_button("search", "Search", "search"))
-                .child(tab_button("shared", "Shared", "shared"))),
+                .child(tab_button("people", t!("rune.teams.people"), "people"))
+                .child(tab_button("search", t!("settings.search.placeholder"), "search"))
+                .child(tab_button("shared", t!("rune.teams.shared"), "shared"))),
         )
         .child(el().key("teams-inspector-rule").w_full().h(1.0).fill(p.border))
         .child(col().key("teams-inspector-body").w_full().grow(1.0).shrink().min_h(0.0).children(content))

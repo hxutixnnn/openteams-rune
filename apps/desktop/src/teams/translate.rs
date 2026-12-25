@@ -1,6 +1,7 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
+use opencode_i18n::t;
 use rune::Tx;
 use teams_core::client::translate;
 
@@ -74,7 +75,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     match result {
         Ok((chat, _)) => {
             push_transcript(s, &chat);
-            crate::status_toast::succeed(s, "Message translated", "");
+            crate::status_toast::succeed(s, t!("rune.teams.messageTranslated"), "");
         }
         Err(error) => crate::status_toast::fail(s, &error, ""),
     }
