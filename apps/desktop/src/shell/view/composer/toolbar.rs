@@ -51,6 +51,25 @@ fn emoji_items(s: &App, p: &Pal) -> Vec<El> {
                 s.composer_on_change(tx);
             })
     }).collect();
+    let custom = crate::teams::custom_emoji::matches(s, &filter);
+    let custom_limit = if s.narrow() { 2 } else { 4 };
+    for item in custom.into_iter().take(custom_limit) {
+        let name = item.display_name.clone();
+        let face = crate::teams::custom_emoji::face(s, p, &name, 21.0).unwrap_or_else(|| text(name.clone()).color(p.muted));
+        items.push(
+            row().key(format!("emoji-custom-{name}")).role("button").label(name.clone())
+                .help(format!("Send :{name}: as an image")).center().size(28.0, 28.0).radius(6.0).hover(p.hover)
+                .child(face).on_press(move |s: &mut App, tx: &mut rune::Tx| {
+                    let Some((from, to, _)) = emoji_query(s) else { return };
+                    s.composer.set_selection(from, to);
+                    s.composer.insert("");
+                    s.composer.focused = true;
+                    if crate::teams::custom_emoji::send_as_image(s, &name) {
+                        s.composer_on_change(tx);
+                    }
+                }),
+        );
+    }
     if pages > 1 {
         let filter = filter.clone();
         items.push(row().key("emoji-more").role("button").label(format!("more emoji {}/{}", page + 1, pages))

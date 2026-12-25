@@ -5,9 +5,11 @@ use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
 use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::ScrollBar;
+use session_view::composer::ComposerHost as _;
 
 use teams_core::client::Contact;
 
+use super::composer::active_session_id;
 use super::lanes::synthetic_teams_dir;
 use super::{BODY, BODY_MED, CAPTION, TEAMS};
 use crate::App;
@@ -15,11 +17,54 @@ use crate::palette::Pal;
 
 pub const CONTACTS_OVERLAY_ID: &str = "dialog.teams_contacts";
 
+#[derive(Clone)]
+struct Share {
+    contact: Contact,
+    email: bool,
+    phone: bool,
+    title: bool,
+}
+
+impl Share {
+    fn from_contact(contact: &Contact) -> Self {
+        Self {
+            contact: contact.clone(),
+            email: !contact.email.trim().is_empty(),
+            phone: !contact.phones.is_empty(),
+            title: !contact.job_title.trim().is_empty(),
+        }
+    }
+
+    fn text(&self) -> String {
+        let clean = |value: &str| -> String {
+            value.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>()
+                .split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect()
+        };
+        let name = clean(&self.contact.display_name);
+        let mut lines = vec![format!("Contact: {name}")];
+        if self.email && !self.contact.email.trim().is_empty() {
+            lines.push(format!("Email: {}", clean(&self.contact.email)));
+        }
+        if self.phone {
+            let phones: Vec<String> = self.contact.phones.iter().map(|phone| clean(phone))
+                .filter(|phone| !phone.is_empty()).collect();
+            if !phones.is_empty() {
+                lines.push(format!("Phone: {}", phones.join(", ")));
+            }
+        }
+        if self.title && !self.contact.job_title.trim().is_empty() {
+            lines.push(format!("Title: {}", clean(&self.contact.job_title)));
+        }
+        lines.join("\n")
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     open: bool,
     loaded: bool,
     items: Vec<Contact>,
+    share: Option<Share>,
     task: Option<Receiver<Result<Vec<Contact>, String>>>,
     error: Option<String>,
 }
@@ -32,7 +77,9 @@ pub(super) fn reset(s: &mut App) {
 }
 
 pub fn close_contacts(s: &mut App, tx: &mut Tx) {
-    s.kernel.slots.get_mut(&TEAMS).contacts.open = false;
+    let state = &mut s.kernel.slots.get_mut(&TEAMS).contacts;
+    state.open = false;
+    state.share = None;
     s.on_overlay_closed(CONTACTS_OVERLAY_ID);
     tx.instant();
 }
@@ -58,6 +105,7 @@ pub(super) fn button(s: &App, p: &Pal) -> Option<El> {
         state.open = true;
         state.loaded = false;
         state.error = None;
+        state.share = None;
         s.on_overlay_opened(CONTACTS_OVERLAY_ID, tx.focused().map(str::to_owned));
         tx.instant();
     }))
@@ -129,6 +177,55 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 }))
                 .child(control(p, "teams-contacts-close", "Close").on_press(close_contacts)),
         );
+    if let Some(share) = &state.share {
+        let mut panel = col().key("teams-contact-share-panel").w_full().gap(6.0).radius(6.0).padding(10.0).fill(p.layer1)
+            .child(text("Share contact").font(BODY_MED).color(p.text))
+            .child(text(share.text()).key("teams-contact-share-preview").font(BODY).color(p.text).wrap());
+        let mut toggles = row().gap(6.0).wrap();
+        if !share.contact.email.trim().is_empty() {
+            toggles = toggles.child(control(p, "teams-share-email", if share.email { "Hide email" } else { "Show email" }).on_press(|s: &mut App, tx: &mut Tx| {
+                if let Some(share) = &mut s.kernel.slots.get_mut(&TEAMS).contacts.share {
+                    share.email = !share.email;
+                }
+                tx.instant();
+            }));
+        }
+        if !share.contact.phones.is_empty() {
+            toggles = toggles.child(control(p, "teams-share-phone", if share.phone { "Hide phone" } else { "Show phone" }).on_press(|s: &mut App, tx: &mut Tx| {
+                if let Some(share) = &mut s.kernel.slots.get_mut(&TEAMS).contacts.share {
+                    share.phone = !share.phone;
+                }
+                tx.instant();
+            }));
+        }
+        if !share.contact.job_title.trim().is_empty() {
+            toggles = toggles.child(control(p, "teams-share-title", if share.title { "Hide title" } else { "Show title" }).on_press(|s: &mut App, tx: &mut Tx| {
+                if let Some(share) = &mut s.kernel.slots.get_mut(&TEAMS).contacts.share {
+                    share.title = !share.title;
+                }
+                tx.instant();
+            }));
+        }
+        panel = panel.child(toggles).child(row().gap(8.0).center_y()
+            .child(control(p, "teams-contact-share-cancel", "Cancel").on_press(|s: &mut App, tx: &mut Tx| {
+                s.kernel.slots.get_mut(&TEAMS).contacts.share = None;
+                tx.instant();
+            }))
+            .child(control(p, "teams-contact-share-insert", "Insert into draft").fill(p.info.alpha(0.2)).on_press(|s: &mut App, tx: &mut Tx| {
+                let text = s.kernel.slots.get(&TEAMS).contacts.share.as_ref().map(Share::text).unwrap_or_default();
+                if s.kernel.slots.get(&TEAMS).contacts.share.is_none() { return; }
+                if active_session_id(s).is_none() {
+                    crate::status_toast::fail(s, "Open a chat to share a contact.", "");
+                    return;
+                }
+                close_contacts(s, tx);
+                s.composer.insert(&text);
+                s.composer.focused = true;
+                s.composer_on_change(tx);
+                tx.instant();
+            })));
+        card = card.child(panel);
+    }
     if state.task.is_some() {
         card = card.child(text("Loading contacts…").key("teams-contacts-loading").font(BODY).color(p.muted));
     } else if let Some(error) = &state.error {
@@ -159,7 +256,14 @@ pub fn contacts_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                             .gap(2.0)
                             .child(text(contact.display_name.clone()).font(BODY_MED).color(p.text).truncate())
                             .children((!detail.is_empty()).then(|| text(detail).font(CAPTION).color(p.muted).truncate())),
-                    ),
+                    )
+                    .child(control(p, &format!("teams-contact-share-{}", contact.id), "Share").on_press({
+                        let contact = contact.clone();
+                        move |s: &mut App, tx: &mut Tx| {
+                            s.kernel.slots.get_mut(&TEAMS).contacts.share = Some(Share::from_contact(&contact));
+                            tx.instant();
+                        }
+                    })),
             );
         }
         card = card.child(rows.scroll_bar_hover("teams-contacts-scroll"));

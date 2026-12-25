@@ -6,7 +6,7 @@ use opencode_kernel::AppOverlays;
 use opencode_ui::widgets;
 use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit::TextInput;
-use teams_core::client::{arrival_ms, now_ms, oid_of, status::{Client, Expiry, Office, Presence, Request, Response, local_input}};
+use teams_core::client::{arrival_ms, now_ms, oid_of, status::{Client, Expiry, Office, Presence, Request, Response, local_input}, work_location::{self, WorkLocation, WorkLocationState}};
 
 use super::{BODY, BODY_MED, CAPTION, TEAMS, lanes::synthetic_teams_dir, sidebar::presence_info};
 use crate::App;
@@ -103,6 +103,11 @@ pub(super) struct State {
     draft: Option<Draft>,
     error: Option<String>,
     office: Option<Office>,
+    location: Option<WorkLocationState>,
+    location_loaded: bool,
+    location_task: Option<Receiver<Result<Option<WorkLocationState>, String>>>,
+    location_write: Option<Receiver<Result<Option<WorkLocationState>, String>>>,
+    location_error: Option<String>,
 }
 
 pub(super) fn reset(s: &mut App) {
@@ -112,6 +117,27 @@ pub(super) fn reset(s: &mut App) {
 
 pub(super) fn set_availability(s: &mut App, tx: &mut Tx, availability: &str) {
     start(s, tx, Request::Set { availability: availability.to_string(), until: None });
+}
+
+fn start_location(s: &mut App, tx: &mut Tx, kind: Option<WorkLocation>) {
+    let slot = s.kernel.slots.get_mut(&TEAMS);
+    let Some(session) = slot.session.clone() else { return };
+    if slot.status.location_write.is_some() { return; }
+    let dir = synthetic_teams_dir();
+    let (sender, rx) = channel();
+    slot.status.location_write = Some(rx);
+    slot.status.location_error = None;
+    std::thread::spawn(move || {
+        let result = match kind {
+            Some(kind) => work_location::set(&session, kind, dir.as_deref())
+                .map(|()| Some(WorkLocationState { kind: Some(kind), source: "manual".to_string() })),
+            None => work_location::clear(&session, dir.as_deref())
+                .map(|()| Some(WorkLocationState { kind: None, source: "manual".to_string() })),
+        };
+        let _ = sender.send(result);
+    });
+    tx.wake_after(Duration::from_millis(40));
+    tx.instant();
 }
 
 fn start(s: &mut App, tx: &mut Tx, action: Request) {
@@ -157,6 +183,80 @@ fn start(s: &mut App, tx: &mut Tx, action: Request) {
 pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
     let slot = s.kernel.slots.get_mut(&TEAMS);
     let Some(session) = &slot.session else { return false };
+    let session = session.clone();
+    let state = &mut slot.status;
+    let mut location_changed = false;
+    let mut location_toast = false;
+    if let Some(rx) = &state.location_task {
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => tx.wake_after(Duration::from_millis(40)),
+            Ok(result) => {
+                state.location_task = None;
+                state.location_loaded = true;
+                match result {
+                    Ok(Some(value)) => {
+                        state.location = Some(value);
+                        state.location_error = None;
+                    }
+                    Ok(None) => state.location = None,
+                    Err(error) => state.location_error = Some(error),
+                }
+                location_changed = true;
+            }
+            Err(_) => {
+                state.location_task = None;
+                state.location_loaded = true;
+                state.location_error = Some("Work location interrupted.".into());
+                location_changed = true;
+            }
+        }
+    }
+    if let Some(rx) = &state.location_write {
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => tx.wake_after(Duration::from_millis(40)),
+            Ok(result) => {
+                state.location_write = None;
+                match result {
+                    Ok(value) => {
+                        state.location = value;
+                        state.location_error = None;
+                        location_toast = true;
+                    }
+                    Err(error) => state.location_error = Some(error),
+                }
+                location_changed = true;
+            }
+            Err(_) => {
+                state.location_write = None;
+                state.location_error = Some("Work location interrupted.".into());
+                location_changed = true;
+            }
+        }
+    }
+    if state.draft.is_some() && !state.location_loaded && state.location_task.is_none()
+        && state.location_write.is_none() && state.task.is_none() {
+        if synthetic_teams_dir().is_some_and(|dir| !dir.join("graph-presence.json").exists()) {
+            state.location_loaded = true;
+        } else {
+            let dir = synthetic_teams_dir();
+            let fetch_session = session.clone();
+            let (sender, rx) = channel();
+            state.location_task = Some(rx);
+            state.location_error = None;
+            std::thread::spawn(move || {
+                let _ = sender.send(work_location::fetch(&fetch_session, dir.as_deref()));
+            });
+            tx.wake_after(Duration::from_millis(40));
+        }
+    }
+    if location_changed {
+        slot.unread_version = slot.unread_version.wrapping_add(1);
+        tx.instant();
+        if location_toast {
+            crate::status_toast::succeed(s, "Work location updated", "");
+        }
+        return true;
+    }
     let state = &mut slot.status;
     let Some(task) = &state.task else {
         if state.draft.is_some() || state.next.is_some_and(|when| when > Instant::now()) { return false; }
@@ -205,6 +305,10 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         crate::status_toast::succeed(s, label, "");
     }
     true
+}
+
+pub(super) fn is_dnd(s: &App) -> bool {
+    s.kernel.slots.get(&TEAMS).status.me.availability == "DoNotDisturb"
 }
 
 pub(super) fn presence<'a>(s: &'a App, person_id: &str) -> Option<&'a Presence> {
@@ -265,6 +369,9 @@ pub fn profile_button(s: &App, p: &Pal) -> Option<El> {
         .on_press(|s: &mut App, tx: &mut Tx| {
             let state = &mut s.kernel.slots.get_mut(&TEAMS).status;
             state.draft = Some(Draft::with_presence(&state.me));
+            state.location_loaded = false;
+            state.location = None;
+            state.location_error = None;
             s.on_overlay_opened(STATUS_OVERLAY_ID, tx.focused().map(str::to_owned));
             tx.instant();
         }))
@@ -386,6 +493,24 @@ pub fn status_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 card = card.child(line);
             }
             card = card.child(expiry_choices(p, draft, busy));
+            let current = state.location.as_ref().and_then(|location| location.kind);
+            let location_label = state.location.as_ref().map_or("Automatic", WorkLocationState::label);
+            let mut location_row = row().w_full().gap(6.0).wrap()
+                .child(button(p, "teams-status-location-office", "Office", current == Some(WorkLocation::Office))
+                    .on_press(|s: &mut App, tx: &mut Tx| start_location(s, tx, Some(WorkLocation::Office))))
+                .child(button(p, "teams-status-location-remote", "Remote", current == Some(WorkLocation::Remote))
+                    .on_press(|s: &mut App, tx: &mut Tx| start_location(s, tx, Some(WorkLocation::Remote))))
+                .child(button(p, "teams-status-location-timeoff", "Time off", current == Some(WorkLocation::TimeOff))
+                    .on_press(|s: &mut App, tx: &mut Tx| start_location(s, tx, Some(WorkLocation::TimeOff))))
+                .child(button(p, "teams-status-location-clear", "Clear", current.is_none())
+                    .on_press(|s: &mut App, tx: &mut Tx| start_location(s, tx, None)));
+            card = card.child(col().key("teams-work-location-section").w_full().gap(6.0).pt(6.0)
+                .child(text("Work location").font(BODY_MED).color(p.text))
+                .child(text(location_label).key("teams-work-location").font(CAPTION).color(p.muted))
+                .child(location_row));
+            if let Some(error) = &state.location_error {
+                card = card.child(text(error.clone()).key("teams-work-location-error").font(CAPTION).color(p.danger).wrap());
+            }
             ("Set status", "Reset status")
         }
         Page::Message => {

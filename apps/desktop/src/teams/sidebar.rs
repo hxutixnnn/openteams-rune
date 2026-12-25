@@ -236,7 +236,8 @@ pub fn sidebar_filter_bar(s: &App, p: &Pal) -> El {
                 .center_y()
                 .children(super::saved::button(s, p))
                 .children(super::contacts::button(s, p))
-                .children(super::activity::button(s, p)),
+                .children(super::activity::button(s, p))
+                .children(super::calls::button(s, p)),
         )
 }
 

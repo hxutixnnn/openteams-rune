@@ -148,6 +148,12 @@ pub fn profile_card_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let watch_name = person.name.clone();
     dialog = dialog.child(control(p, "teams-profile-watch", watch_label)
         .on_press(move |s: &mut App, tx: &mut Tx| super::watch::toggle(s, tx, &watch_id, &watch_name)));
+    let priority = super::priority::is_priority(s, &person.id);
+    let priority_label = if priority { "Remove priority contact" } else { "Make priority contact" };
+    let priority_id = person.id.clone();
+    let priority_name = person.name.clone();
+    dialog = dialog.child(control(p, "teams-profile-priority", priority_label)
+        .on_press(move |s: &mut App, tx: &mut Tx| super::priority::toggle(s, tx, &priority_id, &priority_name)));
     if let Some(value) = presence {
         for (key, label, content) in [
             ("teams-profile-card-note", "Status", value.note()),

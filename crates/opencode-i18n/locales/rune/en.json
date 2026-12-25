@@ -312,6 +312,7 @@
   "rune.menu.edit.findPrevious": "Find Previous",
   "rune.menu.file.closeAll": "Close All",
   "rune.menu.teams.documentation": "OpenTeams Rune Documentation",
+  "rune.menu.teams.feedbackMicrosoft": "Feedback to Microsoft",
   "rune.menu.teams.github": "OpenTeams Rune on GitHub",
   "rune.menu.teams.reportProblem": "Report a Problem",
   "rune.message.quote": "Quote",

@@ -14,7 +14,7 @@ use opencode_i18n::t;
 use rune::{AppHandle, MenuError, MenuItem, Tx};
 
 use crate::App;
-use crate::app_menu::{Act, EditKey, help_bug, help_docs, help_feedback, help_report, help_support, run};
+use crate::app_menu::{Act, EditKey, help_bug, help_docs, help_feedback, help_microsoft, help_report, help_support, run};
 use crate::keymap::Bind;
 
 /// Lifecycle of one registered window's [`AppHandle`] in `HANDLES`.
@@ -318,15 +318,21 @@ fn go() -> Vec<MenuItem<App>> {
 fn help() -> Vec<MenuItem<App>> {
     let m = Some("Help");
     let teams = crate::teams::enabled();
-    vec![
+    let mut items = vec![
         act_item(m, "Help/Documentation", t!("desktop.menu.documentation"), Act::Open(help_docs(teams))),
         act_item(m, "Help/SupportForum", t!("desktop.menu.supportForum"), Act::Open(help_support(teams))),
         act_item(m, "Help/ExportLogs", t!("desktop.menu.exportLogs"), Act::ExportLogs),
         act_item(m, "Help/ReportProblem", t!("rune.menu.teams.reportProblem"), Act::Open(help_report(teams))),
+    ];
+    if teams {
+        items.push(act_item(m, "Help/FeedbackMicrosoft", t!("rune.menu.teams.feedbackMicrosoft"), Act::Open(help_microsoft())));
+    }
+    items.extend([
         MenuItem::separator().menu("Help"),
         act_item(m, "Help/ShareFeedback", t!("desktop.menu.shareFeedback"), Act::Open(help_feedback(teams))),
         act_item(m, "Help/ReportBug", t!("desktop.menu.reportBug"), Act::Open(help_bug(teams))),
-    ]
+    ]);
+    items
 }
 
 /// Every window is an App with these items; the key window's are on the menu bar (Rune), and

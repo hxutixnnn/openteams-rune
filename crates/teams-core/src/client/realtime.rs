@@ -26,7 +26,7 @@ pub enum Event {
     Refresh(Option<String>),
     Settings,
     Thread(Option<String>),
-    Incoming { chat: String, id: String, sender: String, preview: String, kind: String },
+    Incoming { chat: String, id: String, sender: String, sender_id: String, preview: String, kind: String },
     Presence { person_id: String, availability: String },
     Urgent { chat: String, id: String, at: Option<u64> },
     ClearUrgent { chat: String, id: String },
@@ -373,6 +373,7 @@ fn notification(event: &Value, account: &str) -> Option<Event> {
                 chat,
                 id: id.to_owned(),
                 sender: String::new(),
+                sender_id: String::new(),
                 preview: "Reacted to a message".to_string(),
                 kind: "reaction".to_string(),
             });
@@ -406,6 +407,7 @@ fn notification(event: &Value, account: &str) -> Option<Event> {
                 chat,
                 id: resource["id"].as_str().unwrap_or_default().to_owned(),
                 sender: resource["imdisplayname"].as_str().unwrap_or("Someone").to_owned(),
+                sender_id: sender.to_string(),
                 preview,
                 kind: kind.to_string(),
             })

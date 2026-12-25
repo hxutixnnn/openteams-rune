@@ -177,6 +177,9 @@ pub(crate) fn jumbo_row(s: &App, p: &Pal, id: &str, items: &[serde_json::Value])
 }
 
 pub fn pack_face(s: &App, key: &str, size: f32, p: &Pal) -> El {
+    if let Some(face) = super::custom_emoji::face(s, p, key, size) {
+        return face;
+    }
     let url = teams_core::emoji::artwork(key).unwrap_or_else(|| teams_core::emoji::cdn_url(key));
     match s.composer_ext.attach.store.markdown.read_image(None, &url) {
         Ok(Some(img)) if img.is_ready() && img.error().is_none() => el().size(size, size).pixels_fit(img.pixels(), rune::SurfaceFit::Fit),
@@ -239,6 +242,10 @@ fn toggle_reaction(s: &mut App, msg_id: &str, key: &str, mine: bool) {
     let (Some(session), Some(chat_id)) = (session, chat_id) else {
         return;
     };
+    if super::custom_emoji::lookup(s, key).is_some() {
+        super::custom_emoji::set_reaction(s, msg_id, key, added);
+        return;
+    }
     let msg_id = msg_id.to_string();
     let key = key.to_string();
     std::thread::spawn(move || {
@@ -308,13 +315,18 @@ pub(crate) fn reaction_strip(s: &App, p: &Pal, id: &str, meta: &serde_json::Valu
     for (rkey, count, active) in counts {
         let mid_owned = msg_id.to_string();
         let rk_owned = rkey.clone();
-        let image = teams_core::emoji::artwork(&rkey)
-            .or_else(|| teams_core::emoji::is_pack_key(&rkey).then(|| teams_core::emoji::cdn_url(&rkey)))
-            .and_then(|url| s.composer_ext.attach.store.markdown.image(None, &url))
-            .filter(|img| img.is_ready() && img.error().is_none());
-        let glyph = match image {
-            Some(img) => el().size(16.0, 16.0).pixels_fit(img.pixels(), rune::SurfaceFit::Fill),
-            None => text(rkey.clone()).font(CAPTION).color(p.muted),
+        let glyph = match super::custom_emoji::face(s, p, &rkey, 16.0) {
+            Some(face) => face,
+            None => {
+                let image = teams_core::emoji::artwork(&rkey)
+                    .or_else(|| teams_core::emoji::is_pack_key(&rkey).then(|| teams_core::emoji::cdn_url(&rkey)))
+                    .and_then(|url| s.composer_ext.attach.store.markdown.image(None, &url))
+                    .filter(|img| img.is_ready() && img.error().is_none());
+                match image {
+                    Some(img) => el().size(16.0, 16.0).pixels_fit(img.pixels(), rune::SurfaceFit::Fill),
+                    None => text(rkey.clone()).font(CAPTION).color(p.muted),
+                }
+            }
         };
         let mine = own_reaction(meta, &rkey);
         let mut people = Vec::new();

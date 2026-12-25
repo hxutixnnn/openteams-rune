@@ -270,6 +270,10 @@ fn call_texts(html: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+pub fn call_label(html: &str) -> Option<String> {
+    call_texts(html).and_then(|texts| texts.into_iter().next())
+}
+
 fn escape_text(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {

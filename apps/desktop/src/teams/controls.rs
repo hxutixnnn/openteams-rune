@@ -30,7 +30,7 @@ pub(super) struct State {
     thread: Option<PinTask>,
     refresh: Option<Instant>,
     mark_all: Option<Receiver<Vec<ReadOutcome>>>,
-    pub incoming: Vec<(String, String, String, String, String)>,
+    pub incoming: Vec<(String, String, String, String, String, String)>,
     notified: HashMap<String, String>,
 }
 
@@ -232,7 +232,7 @@ fn notify(s: &mut App) {
         if slot.controls.read.is_some() || slot.controls.write.is_some() || slot.controls.settings.muted.is_none() { return; }
         incoming
     };
-    for (chat, id, mut sender, mut preview, kind) in incoming {
+    for (chat, id, mut sender, sender_id, mut preview, kind) in incoming {
         let sid = session_id_for(&chat);
         if is_chat_muted(s, &sid) || !s.settings.teams_notify { continue; }
         let allowed = match kind.as_str() {
@@ -242,6 +242,7 @@ fn notify(s: &mut App) {
             _ => true,
         };
         if !allowed { continue; }
+        if super::own_status::is_dnd(s) && !super::priority::is_priority(s, &sender_id) { continue; }
         if s.kernel.slots.get_mut(&TEAMS).controls.notified.insert(chat.clone(), id.clone()).as_ref() == Some(&id) { continue; }
         let mid = message_id_for(&chat, &id);
         if sender.is_empty() || preview.is_empty() {

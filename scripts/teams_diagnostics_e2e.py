@@ -15,6 +15,7 @@ TEAMS_ISSUES = "https://github.com/hxutixnnn/openteams-rune/issues"
 TEAMS_FEEDBACK = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=enhancement"
 TEAMS_BUG = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=bug"
 TEAMS_REPORT = "https://github.com/hxutixnnn/openteams-rune/issues/new?labels=bug"
+MICROSOFT_FEEDBACK = "https://feedbackportal.microsoft.com/feedback/forum/ad198462-1c1c-ec11-b6e7-0022481f8472"
 UPSTREAM_DOCS = "https://opencode.ai/docs"
 UPSTREAM_SUPPORT = "https://discord.com/invite/opencode"
 UPSTREAM_FEEDBACK_STABLE = "https://github.com/anomalyco/opencode/issues/new?template=feature-request.yml"
@@ -27,6 +28,7 @@ WINDOW_ROWS = {
     "support": "popup-item-app-menu-5-1",
     "report": "popup-item-app-menu-5-3",
     "github": "popup-item-app-menu-5-4",
+    "feedbackMicrosoft": "popup-item-app-menu-5-5",
     "feedback": "popup-item-app-menu-5-6",
     "bug": "popup-item-app-menu-5-7",
 }
@@ -216,6 +218,7 @@ def main():
         ("03-teams-native-documentation", "Help/Documentation", TEAMS_REPO, True),
         ("04-teams-native-support", "Help/SupportForum", TEAMS_ISSUES, True),
         ("05-teams-native-report", "Help/ReportProblem", TEAMS_REPORT, True),
+        ("05b-teams-native-microsoft-feedback", "Help/FeedbackMicrosoft", MICROSOFT_FEEDBACK, True),
         ("06-upstream-native-feedback", "Help/ShareFeedback", feedback_url, False),
         ("07-upstream-native-bug", "Help/ReportBug", bug_url, False),
         ("08-upstream-native-documentation", "Help/Documentation", UPSTREAM_DOCS, False),
@@ -230,6 +233,7 @@ def main():
         ("12-teams-window-documentation", "documentation", TEAMS_REPO),
         ("13-teams-window-support", "support", TEAMS_ISSUES),
         ("14-teams-window-github", "github", TEAMS_REPO),
+        ("14b-teams-window-microsoft-feedback", "feedbackMicrosoft", MICROSOFT_FEEDBACK),
         ("15-teams-window-feedback", "feedback", TEAMS_FEEDBACK),
         ("16-teams-window-bug", "bug", TEAMS_BUG),
     )
@@ -237,9 +241,9 @@ def main():
         single(name, run_case(args.bin, out, name, window_actions(WINDOW_ROWS[row]), True), expected)
 
     if failures:
-        print(f"DIAGNOSTICS E2E CHECKS FAILED ({len(failures)}/17): {', '.join(failures)}", file=sys.stderr)
+        print(f"DIAGNOSTICS E2E CHECKS FAILED ({len(failures)}/19): {', '.join(failures)}", file=sys.stderr)
         sys.exit(1)
-    print("ALL DIAGNOSTICS E2E CHECKS PASSED (17/17)")
+    print("ALL DIAGNOSTICS E2E CHECKS PASSED (19/19)")
 
 
 if __name__ == "__main__":

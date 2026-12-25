@@ -111,6 +111,24 @@ fn canonical(url: &Url) -> Option<String> {
     (text.len() <= MAX_URL && text.starts_with("https://teams.microsoft.com/l/")).then_some(text)
 }
 
+pub fn phone_uri(input: &str) -> Result<String, &'static str> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a phone number.");
+    }
+    if !trimmed.chars().all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '(' | ')' | '.' | ' ')) {
+        return Err("Enter a valid phone number.");
+    }
+    if !trimmed.starts_with('+') || trimmed[1..].contains('+') {
+        return Err("Start the number with + and the country code.");
+    }
+    let digits: String = trimmed.chars().filter(|c| c.is_ascii_digit()).collect();
+    if !(7..=15).contains(&digits.len()) {
+        return Err("Enter a phone number with 7 to 15 digits.");
+    }
+    Ok(format!("tel:+{digits}"))
+}
+
 impl TeamsLink {
     pub fn message_url(chat_id: &str, message_id: &str) -> Option<String> {
         if !valid(chat_id) || !valid(message_id) {

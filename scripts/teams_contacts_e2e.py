@@ -33,6 +33,12 @@ def fixture(root):
             "displayName": "Sam Sample",
             "emailAddresses": [{"address": "sam@example.test"}],
             "mobilePhone": "+1 555 0101",
+        }, {
+            "id": "contact-3",
+            "displayName": "Renée <QA> & 😀",
+            "emailAddresses": [{"address": "renee+qa@example.test"}],
+            "jobTitle": "Lead | Ops",
+            "businessPhones": ["+1 555 0102", "+1 555 0103"],
         }],
     }))
     return syn, cache, root / "outbound.jsonl"
@@ -82,7 +88,31 @@ def main():
         assert "teams-contact-contact-1" in fx.keys_of(tree), fx.keys_of(tree)
         print("PASS Refresh repeats the paged Graph contacts sync")
 
-    print("ALL CONTACTS E2E CHECKS PASSED (2/2)")
+        outbound.write_text("")
+        expected = "Hello Contact: Renée <QA> & 😀\nTitle: Lead | Ops"
+        tree = fx.run_case(
+            "03-share-contact",
+            [
+                {"t": 0.5, "type": "click", "key": "composer", "wait_s": 10},
+                {"t": 0.8, "type": "type", "text": "Hello ", "every": 0.01},
+                {"t": 1.4, "type": "tap", "key": "teams-contacts", "wait_s": 10},
+                {"t": 2.2, "type": "tap", "key": "teams-contact-share-contact-3", "wait_s": 10},
+                {"t": 2.8, "type": "mark", "name": "preview"},
+                {"t": 3.1, "type": "tap", "key": "teams-share-email", "wait_s": 10},
+                {"t": 3.6, "type": "tap", "key": "teams-share-phone", "wait_s": 10},
+                {"t": 4.2, "type": "mark", "name": "toggled"},
+                {"t": 4.6, "type": "tap", "key": "teams-contact-share-insert", "wait_s": 10},
+                {"t": 5.3, "type": "tap", "key": "submit", "wait_s": 10},
+                {"t": 6.3, "type": "mark", "name": "sent"},
+            ],
+            syn, cache, outbound, OUT,
+        )
+        sent = [row for row in fx.records(outbound) if row.get("chat") == CHAT and "clientmessageid" in row]
+        assert len(sent) == 1 and sent[0]["text"] == expected, (sent, expected)
+        assert "teams-contacts-dialog" not in fx.keys_of(tree)
+        print("PASS share contact previews selected fields, preserves the draft and sends escaped plain text")
+
+    print("ALL CONTACTS E2E CHECKS PASSED (3/3)")
 
 
 if __name__ == "__main__":

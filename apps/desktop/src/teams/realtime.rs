@@ -100,9 +100,9 @@ pub(super) fn poll(slot: &mut TeamsSlot, tx: &mut Tx) -> bool {
                 if chat.is_none() || chat == slot.selected_chat { slot.controls.refresh_pins(); }
                 chat
             }
-            Event::Incoming { chat, id, sender, preview, kind } => {
+            Event::Incoming { chat, id, sender, sender_id, preview, kind } => {
                 if !id.is_empty() && slot.selected_chat.as_ref() != Some(&chat) {
-                    slot.controls.incoming.push((chat.clone(), id, sender, preview, kind));
+                    slot.controls.incoming.push((chat.clone(), id, sender, sender_id, preview, kind));
                 }
                 Some(chat)
             }
