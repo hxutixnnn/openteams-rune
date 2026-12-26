@@ -326,6 +326,16 @@ impl App {
     pub fn hydrate_restore(&mut self) -> bool { !self.window.is_settings() && hydrate_restore(self) }
     pub fn resume_settings_page(&mut self) { resume_settings_page(self); }
 
+    pub(crate) fn restore_teams_route(&mut self) {
+        let window_id = rune::Tracked::untracked(&self.window).id.clone();
+        if window_id.is_empty() { return; }
+        let Some(href) = crate::storage::json(&opencode_storage::window_namespace(&window_id), "lastActiveUrl").and_then(|value| value.as_str().map(str::to_owned)) else { return };
+        let Some(opencode_kit::servers::key::Route::Session { server, session_id }) = opencode_kit::servers::key::Route::parse(&href) else { return };
+        if self.session_untracked(&session_id).is_some() {
+            *self.route = Route::Session { server, id: session_id };
+        }
+    }
+
     pub fn save_on_close(&mut self) {
         if self.window.is_settings() {
             self.before_close();

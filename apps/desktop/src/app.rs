@@ -295,15 +295,7 @@ impl App {
             *app.layout = layout_state::Shell::at_rest(app.settings.effective_tab_layout());
             let src = crate::teams::startup_fixture(&mut app).unwrap_or_else(|| FIXTURE.to_owned());
             app.load_fixture(&src);
-            let window_id = rune::Tracked::untracked(&app.window).id.clone();
-            if !window_id.is_empty()
-                && let Some(href) = crate::storage::json(&opencode_storage::window_namespace(&window_id), "lastActiveUrl")
-                    .and_then(|value| value.as_str().map(str::to_owned))
-                && let Some(opencode_kit::servers::key::Route::Session { server, session_id }) = opencode_kit::servers::key::Route::parse(&href)
-                && app.session_untracked(&session_id).is_some()
-            {
-                *app.route = Route::Session { server, id: session_id };
-            }
+            app.restore_teams_route();
             return app;
         }
         let server = launch::initial_server();
