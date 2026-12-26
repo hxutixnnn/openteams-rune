@@ -335,6 +335,7 @@
   "rune.teams.channelSubject": "Objet",
   "rune.teams.channelSubjectPlaceholder": "Ajouter un objet",
   "rune.teams.channelsTitle": "Équipes et canaux",
+  "rune.teams.chat": "Conversation",
   "rune.teams.chatDetails": "Détails de la conversation",
   "rune.teams.chats": "Conversations",
   "rune.teams.chatsCount": "Conversations ({{count}})",

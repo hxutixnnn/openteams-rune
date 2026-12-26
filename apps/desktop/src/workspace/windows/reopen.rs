@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use serde_json::{Map, Value, json};
 
 use super::store::Frame;
-use super::{OPEN, Window, open};
+use super::{OPEN, open};
 use crate::App;
 
 const NAMESPACE: &str = "rune.closedWindows";
@@ -253,7 +253,7 @@ pub fn poll(s: &App) {
         if OPEN.with(|o| o.borrow().iter().any(|w| w.id == id)) {
             continue;
         }
-        let _ = open::open(s, Window::new(id, false), frame.and_then(open::refit), false);
+        let _ = open::open(s, open::saved_window(id, false), frame.and_then(open::refit), false);
     }
 }
 

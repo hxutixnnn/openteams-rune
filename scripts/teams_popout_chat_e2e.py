@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import pathlib
+import sqlite3
 import subprocess
 import tempfile
 
@@ -29,6 +30,7 @@ def fixture(root):
         POPOUT_CHAT: [fx.message(POPOUT_CHAT, "popout-1", fx.SAM, "Sam Sample", "<p>Popout only message</p>")],
     }
     fx.seed(syn, cache, chats, messages)
+    fx.graph_fixture(syn, "delete-chat", {}, 204)
     outbound.write_text("")
     return syn, cache, outbound
 
@@ -41,37 +43,64 @@ def open_popout_menu(chat_id, lead=0.0):
     ]
 
 
+def launch(name, actions, syn, cache, outbound, home, dirs, window=None, scene=True):
+    script = home.parent / f"{name}.json"
+    script.write_text(json.dumps(actions))
+    env = os.environ.copy()
+    env.update({
+        "HOME": str(home),
+        "RUNE_DIRS_ROOT": str(dirs),
+        "OPENTEAMS_RUNE_CACHE_DIR": str(cache),
+        "OPENTEAMS_RUNE_SYNTHETIC_TEAMS": str(syn),
+        "OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND": str(outbound),
+        "OPENTEAMS_RUNE_SYNTHETIC_LATENCY_MS": "50",
+        "TZ": "UTC",
+    })
+    tree_path = OUT / f"{name}.tree.json"
+    snap = OUT / f"{name}.png"
+    args = [
+        fx.BIN, "--teams", "--harness-writes", "--teams-marks", "--no-local-server",
+        *(["--scene", "session"] if scene else []),
+        "--settle", "--realtime", "--size", "1440x900", "--scale", "1", "--script", str(script),
+        "--snap", str(snap), "--tree", str(tree_path),
+    ]
+    if window:
+        args += ["--window", window]
+    result = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
+    (OUT / f"{name}.log").write_text(result.stdout + "\n" + result.stderr)
+    assert result.returncode == 0, (name, result.returncode, result.stderr[-1200:])
+    return json.loads(tree_path.read_text()), result.stdout
+
+
 def run_case(name, actions, syn, cache, outbound, window=None):
     with tempfile.TemporaryDirectory() as td:
         root = pathlib.Path(td)
         home, dirs = root / "home", root / "dirs"
         home.mkdir()
         dirs.mkdir()
-        script = root / f"{name}.json"
-        script.write_text(json.dumps(actions))
-        env = os.environ.copy()
-        env.update({
-            "HOME": str(home),
-            "RUNE_DIRS_ROOT": str(dirs),
-            "OPENTEAMS_RUNE_CACHE_DIR": str(cache),
-            "OPENTEAMS_RUNE_SYNTHETIC_TEAMS": str(syn),
-            "OPENTEAMS_RUNE_SYNTHETIC_OUTBOUND": str(outbound),
-            "OPENTEAMS_RUNE_SYNTHETIC_LATENCY_MS": "50",
-            "TZ": "UTC",
-        })
-        tree_path = OUT / f"{name}.tree.json"
-        snap = OUT / f"{name}.png"
-        args = [
-            fx.BIN, "--teams", "--harness-writes", "--teams-marks", "--no-local-server", "--scene", "session",
-            "--settle", "--realtime", "--size", "1440x900", "--scale", "1", "--script", str(script),
-            "--snap", str(snap), "--tree", str(tree_path),
-        ]
-        if window:
-            args += ["--window", window]
-        result = subprocess.run(args, env=env, text=True, capture_output=True, timeout=120)
-        (OUT / f"{name}.log").write_text(result.stdout + "\n" + result.stderr)
-        assert result.returncode == 0, (name, result.returncode, result.stderr[-1200:])
-        return json.loads(tree_path.read_text()), result.stdout
+        return launch(name, actions, syn, cache, outbound, home, dirs, window)
+
+
+def database(dirs):
+    return sqlite3.connect(dirs / "data" / "openteams-rune.debug" / "opencode.sqlite")
+
+
+def window_ids(dirs):
+    con = database(dirs)
+    try:
+        row = con.execute("select value from state where name = 'opencode.settings' and key = 'windowIds'").fetchone()
+    finally:
+        con.close()
+    return json.loads(row[0]) if row else []
+
+
+def window_state(dirs, window_id):
+    con = database(dirs)
+    try:
+        rows = con.execute("select key, value from state where name = ?", (f"opencode.window.{window_id}.dat",)).fetchall()
+    finally:
+        con.close()
+    return {key: json.loads(value) for key, value in rows}
 
 
 def initializations(output):
@@ -148,7 +177,75 @@ def main():
         assert second["title"] == "Main Chat" and "Main message" in fx.all_text(second), second["title"]
         print("PASS popping out another chat opens a separate window for it")
 
-    print("ALL POP OUT CHAT E2E CHECKS PASSED (5/5)")
+    with tempfile.TemporaryDirectory() as td:
+        base = pathlib.Path(td)
+        home, dirs = base / "home", base / "dirs"
+        home.mkdir()
+        dirs.mkdir()
+        syn, cache, outbound = fixture(base)
+        actions = open_popout_menu(POPOUT_CHAT) + [
+            {"t": 2.9, "type": "mark", "name": "popout"},
+            {"t": 3.0, "window": "main"},
+            {"t": 3.5, "type": "click", "key": "ib-" + fx.sid(POPOUT_CHAT), "button": "secondary", "wait_s": 10},
+            {"t": 4.1, "type": "click", "key": "popup-item-delete-chat", "wait_s": 10},
+            {"t": 6.0, "type": "mark", "name": "deleted"},
+        ]
+        tree, output = launch("06-delete-from-main", actions, syn, cache, outbound, home, dirs)
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert initializations(output) == 2, output[-800:]
+        assert "Popout Chat" not in text and "ib-" + fx.sid(POPOUT_CHAT) not in keys, text[:600]
+        assert "ib-" + fx.sid(MAIN_CHAT) in keys and "Chat deleted" in text, text[:600]
+        popped = popout_key(POPOUT_CHAT).removeprefix("window-")
+        ids = window_ids(dirs)
+        assert popped not in ids, ids
+        assert window_state(dirs, popped) == {}, window_state(dirs, popped)
+        print("PASS deleting a chat from the main window closes its open pop-out window and clears its saved route")
+
+    with tempfile.TemporaryDirectory() as td:
+        base = pathlib.Path(td)
+        home, dirs = base / "home", base / "dirs"
+        home.mkdir()
+        dirs.mkdir()
+        syn, cache, outbound = fixture(base)
+        popout = popout_key(POPOUT_CHAT)
+        actions = open_popout_menu(POPOUT_CHAT) + [
+            {"t": 2.9, "type": "mark", "name": "popout"},
+            {"t": 3.0, "window": popout},
+            {"t": 3.5, "type": "click", "key": "ib-" + fx.sid(POPOUT_CHAT), "button": "secondary", "wait_s": 10},
+            {"t": 4.1, "type": "click", "key": "popup-item-delete-chat", "wait_s": 10},
+            {"t": 6.4, "type": "mark", "name": "deleted"},
+        ]
+        tree, output = launch("07-delete-from-popout", actions, syn, cache, outbound, home, dirs, popout)
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert initializations(output) == 2, output[-800:]
+        assert tree["title"] == "Main Chat", tree["title"]
+        assert "Main message" in text and "Popout only message" not in text, text[:600]
+        assert "ib-" + fx.sid(MAIN_CHAT) in keys and "Chat deleted" in text, text[:600]
+        state = window_state(dirs, popout.removeprefix("window-"))
+        route = state.get("lastActiveUrl", "")
+        assert fx.sid(MAIN_CHAT) in route and fx.sid(POPOUT_CHAT) not in route, state
+        assert state.get("rune.title") == "Main Chat", state
+        print("PASS deleting a chat from its pop-out reroutes that window and updates its saved route and title")
+
+    with tempfile.TemporaryDirectory() as td:
+        base = pathlib.Path(td)
+        home, dirs = base / "home", base / "dirs"
+        home.mkdir()
+        dirs.mkdir()
+        syn, cache, outbound = fixture(base)
+        popped = popout_key(POPOUT_CHAT).removeprefix("window-")
+        _, output = launch("08a-open-popout", open_popout_menu(POPOUT_CHAT) + [{"t": 4.0, "type": "mark", "name": "opened"}], syn, cache, outbound, home, dirs)
+        assert initializations(output) == 2, output[-800:]
+        assert window_ids(dirs) == [popped], window_ids(dirs)
+        assert window_state(dirs, popped).get("rune.title") == "Popout Chat", window_state(dirs, popped)
+        restored, output = launch("08b-restore-popout", [{"t": 2.0, "type": "mark", "name": "restored"}], syn, cache, outbound, home, dirs, scene=False)
+        text = fx.all_text(restored)
+        assert initializations(output) == 1, output[-800:]
+        assert restored["title"] == "Popout Chat", restored["title"]
+        assert "Popout only message" in text and "Main message" not in text, text[:600]
+        print("PASS a saved pop-out window restores its route and title on relaunch")
+
+    print("ALL POP OUT CHAT E2E CHECKS PASSED (8/8)")
 
 
 if __name__ == "__main__":

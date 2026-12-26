@@ -718,6 +718,9 @@ pub fn run_native() {
             handle.update_if(move |s, tx| {
                 s.launch.inbox_wake = Some(wake);
                 s.workspace_panes.browser.host.set_message_waker(browser);
+                if let Some(title) = rune::Tracked::untracked(&s.window).title.clone() {
+                    tx.set_title(title);
+                }
                 launch::ready(s, tx)
             });
         })

@@ -626,6 +626,7 @@
   "rune.teams.channelSubject": "Subject",
   "rune.teams.channelSubjectPlaceholder": "Add a subject",
   "rune.teams.channelsTitle": "Teams and channels",
+  "rune.teams.chat": "Chat",
   "rune.teams.chatDetails": "Chat details",
   "rune.teams.chats": "Chats",
   "rune.teams.chatsCount": "Chats ({{count}})",

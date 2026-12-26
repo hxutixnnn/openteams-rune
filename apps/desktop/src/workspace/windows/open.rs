@@ -164,7 +164,7 @@ pub fn open_rest(_s: &App) -> Option<std::time::Duration> {
         rest.remove(0)
     };
     rune::marks::mark("window.rest.open");
-    let _ = rune::open_window(window(Window::new(next.0, false), next.1));
+    let _ = rune::open_window(window(saved_window(next.0, false), next.1));
     (!REST.lock().unwrap_or_else(|e| e.into_inner()).is_empty()).then_some(std::time::Duration::ZERO)
 }
 
@@ -188,7 +188,7 @@ pub fn launch() {
             // Nothing saved (a new profile): where Desktop's first window opens.
             let frame = |id: &str| store::load_frame(id).and_then(|f| super::placement::fit(f, displays)).or_else(|| super::placement::first(displays));
             *REST.lock().unwrap_or_else(|e| e.into_inner()) = ids.iter().skip(1).map(|id| (id.clone(), frame(id))).collect();
-            vec![window(Window::new(ids[0].clone(), fresh), frame(&ids[0])).boxed()]
+            vec![window(saved_window(ids[0].clone(), fresh), frame(&ids[0])).boxed()]
         },
     );
 }
@@ -209,23 +209,37 @@ pub fn open_settings_window(_s: &App, _page: crate::settings::pages::Page, _serv
     false
 }
 
+pub(super) fn saved_window(id: String, fresh: bool) -> Window {
+    let mut w = Window::new(id, fresh);
+    w.title = store::load_title(&w.id);
+    w.popout = store::load_popout(&w.id);
+    w
+}
+
+pub(super) fn popout_id(session_id: &str) -> String {
+    teams_core::cache::digest_of(&[session_id]).chars().take(26).collect()
+}
+
 pub fn pop_out_chat(s: &App, session_id: &str) -> bool {
     if !s.persists() || s.window.id.is_empty() {
         return false;
     }
-    let digest = teams_core::cache::digest_of(&[session_id]);
-    let id: String = digest.chars().take(26).collect();
+    let id = popout_id(session_id);
     if let Some(handle) = super::OPEN.with(|o| {
         o.borrow().iter().find(|w| w.id == id && w.life.saved()).map(|w| w.handle.clone())
     }) {
         handle.focus();
         return true;
     }
-    let route = Route::session(crate::servers::runtime::active(s).clone(), session_id.to_string());
+    let server = crate::servers::runtime::active(s).clone();
+    let href = opencode_kit::servers::key::Route::Session { server: server.clone(), session_id: session_id.to_string() }.href();
+    let route = Route::session(server, session_id.to_string());
     let seed = Seed::from(s, Vec::new(), route);
     let mut w = Window::new(id, false);
     w.seed = Some(seed);
+    w.popout = true;
     w.title = s.session(session_id).map(|info| info.title.trim().to_owned()).filter(|title| !title.is_empty());
+    store::save_route(&w.id, &href);
     open(s, w, None, false).is_some()
 }
 
@@ -278,7 +292,13 @@ pub(super) fn open(s: &App, w: Window, frame: Option<Frame>, inactive: bool) -> 
 fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
     w.placement.set(super::placement::Placement::opening(frame.as_ref()));
     w.scale = display_scale(frame.as_ref()).unwrap_or(0.0);
-    let (id, life, is_settings, title) = (w.id.clone(), w.life, w.is_settings(), w.title.clone().map(std::sync::Arc::new));
+    let (id, life, is_settings, title, popout) = (w.id.clone(), w.life, w.is_settings(), w.title.clone().map(std::sync::Arc::new), w.popout);
+    if let Some(title) = &w.title {
+        store::save_title(&w.id, title);
+    }
+    if popout {
+        store::save_popout(&w.id);
+    }
     // What this window's view read from layout when it last rested or closed: its first view
     // is given the same rects, and runs once when the layout agrees with them.
     let layout = life.saved().then(|| (store::load_layout(&id), id.clone()));
@@ -310,6 +330,9 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
     let app = app.titlebar(if is_settings { crate::view::settings_mac_titlebar() } else { crate::view::saved_mac_titlebar() });
     let handle = app.handle();
     let ready = handle.clone();
+    if popout {
+        super::remember_popout(id.clone(), handle.clone());
+    }
     let mut motion_log = crate::motion_log::Log::default();
     let display_hz = std::rc::Rc::new(std::cell::Cell::new(None::<f64>));
     let display_hz_enc = display_hz.clone();
@@ -428,6 +451,7 @@ fn window(mut w: Window, frame: Option<Frame>) -> WindowSpec<App> {
             s.save_on_quit();
         })
         .on_close(|s, _| {
+            super::forget_popout(&s.window.id);
             let is_quit = !s.window.is_settings() && (rune::quitting() || (!cfg!(target_os = "macos") && !s.other_windows()));
             if is_quit {
                 crate::plugin_host::on_app_before_quit(Some(s));

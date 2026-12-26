@@ -41,7 +41,7 @@ pub(in crate::teams) fn open_forward(s: &mut App, tx: &mut Tx, sid: &str, mid: &
     if !can_forward(s, meta) || slot.new_chat.is_some() { return; }
     let (Some(cache), Some(source), Some(message)) = (&slot.cache, slot.chat_by_session.get(sid), meta["messageId"].as_str()) else { return };
     let all = cache.load_chats();
-    let title = all.iter().find(|chat| chat.id == *source).map_or(t!("rune.teams.chats"), |chat| &chat.title);
+    let title = all.iter().find(|chat| chat.id == *source).map_or(t!("rune.teams.chat"), |chat| &chat.title);
     let draft = Draft {
         source: source.clone(), message: message.to_owned(), title: title.to_owned(),
         author: meta["sender"].as_str().filter(|v| !v.is_empty()).unwrap_or(t!("rune.teams.unknown")).to_owned(),
@@ -103,7 +103,7 @@ impl Draft {
             list = list.child(row().key(format!("teams-forward-chat-{id}")).role("button").label(format!("Add chat {title}"))
                 .w_full().center_y().radius(6.0).hover(p.hover).px(10.0).h(32.0).gap(8.0)
                 .child(text(title.clone()).font(BODY_MED).color(p.text).grow(1.0).shrink().truncate())
-                .child(text(t!("rune.teams.chats")).font(CAPTION).color(p.muted))
+                .child(text(t!("rune.teams.chat")).font(CAPTION).color(p.muted))
                 .on_press(move |s: &mut App, tx: &mut Tx| toggle(s, tx, &target)));
             count += 1;
         }

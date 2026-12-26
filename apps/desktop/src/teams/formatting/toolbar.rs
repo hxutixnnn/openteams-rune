@@ -14,22 +14,22 @@ enum Action {
 
 use Action::*;
 
-const COMMANDS: &[(Action, &str, &str, &str, &str)] = &[
-    (Bold, "bold", "B", "Bold", "⌘B"),
-    (Italic, "italic", "I", "Italic", "⌘I"),
-    (Underline, "underline", "U", "Underline", "⌘U"),
-    (Strike, "strike", "S", "Strikethrough", "⌃⌘X"),
-    (Bullet, "bullets", "• List", "Bulleted list", "⇧⌘8"),
-    (Numbered, "numbered", "1. List", "Numbered list", "⇧⌘7"),
-    (Quote, "quote", "Quote", "Quote", "⌥⌘4"),
-    (Heading(1), "h1", "H1", "Heading 1", "⌥⌘1"),
-    (Heading(2), "h2", "H2", "Heading 2", "⌥⌘2"),
-    (Heading(3), "h3", "H3", "Heading 3", "⌥⌘3"),
-    (Paragraph, "paragraph", "¶", "Paragraph", "⌥⌘P"),
-    (Link, "link", "Link", "Insert link", "⌘K"),
-    (Code, "inline-code", "</>", "Inline code", "⇧⌘C"),
-    (CodeBlock, "code-block", "Code block", "Code block", "⇧⌘B"),
-    (Table, "table", "Table", "Insert table", ""),
+const COMMANDS: &[(Action, &str, &str, &str)] = &[
+    (Bold, "bold", "B", "⌘B"),
+    (Italic, "italic", "I", "⌘I"),
+    (Underline, "underline", "U", "⌘U"),
+    (Strike, "strike", "S", "⌃⌘X"),
+    (Bullet, "bullets", "• List", "⇧⌘8"),
+    (Numbered, "numbered", "1. List", "⇧⌘7"),
+    (Quote, "quote", "Quote", "⌥⌘4"),
+    (Heading(1), "h1", "H1", "⌥⌘1"),
+    (Heading(2), "h2", "H2", "⌥⌘2"),
+    (Heading(3), "h3", "H3", "⌥⌘3"),
+    (Paragraph, "paragraph", "¶", "⌥⌘P"),
+    (Link, "link", "Link", "⌘K"),
+    (Code, "inline-code", "</>", "⇧⌘C"),
+    (CodeBlock, "code-block", "Code block", "⇧⌘B"),
+    (Table, "table", "Table", ""),
 ];
 
 impl Action {
@@ -288,7 +288,7 @@ fn action_label(action: Action) -> String {
 }
 
 pub(crate) fn rows() -> Vec<(String, &'static str)> {
-    COMMANDS.iter().map(|(action, _, _, _, keys)| (action_label(*action), *keys)).collect()
+    COMMANDS.iter().map(|(action, _, _, keys)| (action_label(*action), *keys)).collect()
 }
 
 pub(crate) fn button(p: &Pal) -> El {
@@ -363,7 +363,7 @@ pub(crate) fn panel(s: &App, p: &Pal) -> Option<El> {
         if let Some(error) = form.error { panel = panel.child(text(error).font(CAPTION).color(p.danger)); }
     } else if state.expanded {
         let mut bar = row().w_full().wrap().gap(3.0);
-        for &(action, id, title, label, keys) in COMMANDS {
+        for &(action, id, title, keys) in COMMANDS {
             let active = action.mark().is_some_and(|mark| s.composer.has_mark(&mark))
                 || action.block() == Some(s.composer.active_block()) || (action == Link && s.composer.active_link().is_some());
             let label = action_label(action);

@@ -335,6 +335,7 @@
   "rune.teams.channelSubject": "Betreff",
   "rune.teams.channelSubjectPlaceholder": "Betreff hinzufügen",
   "rune.teams.channelsTitle": "Teams und Kanäle",
+  "rune.teams.chat": "Chat",
   "rune.teams.chatDetails": "Chatdetails",
   "rune.teams.chats": "Chats",
   "rune.teams.chatsCount": "Chats ({{count}})",

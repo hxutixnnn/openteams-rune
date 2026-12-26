@@ -385,7 +385,8 @@ pub fn poll(s: &mut App, _now: f64, _tx: &mut Tx) -> bool {
     let sections_changed = super::sections::poll(s, _tx);
     let importance_changed = super::importance::poll(s, _tx);
     let delete_changed = super::delete_chat_poll(s, _tx);
-    let changed = delete_changed || poll_chat(s) || live_changed || controls_changed || sections_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
+    let chat_changed = poll_chat(s);
+    let changed = delete_changed || chat_changed || live_changed || controls_changed || sections_changed || importance_changed || draft_changed || preview_changed || new_chat_changed || uploads_changed
         || search_changed || saved_changed || status_changed || profile_card_changed || watch_changed || contacts_changed || profile_photo_changed || file_preview_changed || channels_changed || chat_tabs_changed || calls_changed || emoji_changed || gif_changed || schedule_changed || reminders_changed || translate_changed || links_changed;
     super::sidebar::sync_badge(s);
     super::auto_start::sync(s);

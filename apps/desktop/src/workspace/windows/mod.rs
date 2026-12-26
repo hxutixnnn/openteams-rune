@@ -30,6 +30,20 @@ pub mod tear;
 pub(crate) mod tear_stories;
 
 pub use open::{new_window, open_settings_window, pop_out_chat};
+pub fn close_popout(except_id: &str, session_id: &str) {
+    let apps: Vec<AppHandle<App>> = POPOUTS.with(|p| p.borrow().iter().filter(|(id, _)| id != except_id).map(|(_, app)| app.clone()).collect());
+    for app in apps {
+        let sid = session_id.to_owned();
+        app.update_if(move |s, tx| {
+            if !matches!(&*s.route, crate::Route::Session { id, .. } if id == &sid) {
+                return false;
+            }
+            store::forget_saved(&s.window.id);
+            tx.close_window();
+            true
+        });
+    }
+}
 pub use persistence::quit_saved;
 pub use settings_sync::{sync_color_scheme, sync_keep_service_running, sync_settings, sync_zoom};
 
@@ -61,6 +75,7 @@ pub struct Window {
     /// Initial `(page, server)` handed to a freshly opened Settings window.
     pub settings_target: Option<(crate::settings::pages::Page, opencode_kit::servers::ServerKey)>,
     pub title: Option<String>,
+    pub popout: bool,
     /// The one window of a profile that never saved a window list: Desktop's tabs come into it
     /// (`crate::seed`).
     pub fresh: bool,
@@ -121,7 +136,7 @@ impl Window {
 /// (`opencode.window.<id>.dat`): its tabs, page and drafts.
 pub fn first_saved() -> Window {
     let (mut ids, fresh) = store::launch_ids();
-    Window::new(ids.swap_remove(0), fresh)
+    open::saved_window(ids.swap_remove(0), fresh)
 }
 
 /// An open window: its handles, where its strip is, and its life.
@@ -154,8 +169,21 @@ thread_local! {
     /// Every open window, in the order they opened (the UI thread's, which all windows share),
     /// and a window kept at its close while the app ends.
     static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
+    static POPOUTS: RefCell<Vec<(String, AppHandle<App>)>> = const { RefCell::new(Vec::new()) };
     /// Counts windows coming to the front.
     static FOCUSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn remember_popout(id: String, app: AppHandle<App>) {
+    POPOUTS.with(|p| {
+        let mut p = p.borrow_mut();
+        p.retain(|(window, _)| window != &id);
+        p.push((id, app));
+    });
+}
+
+pub(super) fn forget_popout(id: &str) {
+    POPOUTS.with(|p| p.borrow_mut().retain(|(window, _)| window != id));
 }
 
 /// Window `id` is on screen: other windows can reach it from now on.

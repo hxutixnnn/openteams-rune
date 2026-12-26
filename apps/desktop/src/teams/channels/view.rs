@@ -1,4 +1,8 @@
 use super::*;
+use crate::teams::{BODY, BODY_MED};
+use opencode_ui::widgets;
+use rune::Cx;
+use rune_kit::TextInput;
 
 pub fn channel_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let state = &s.kernel.slots.get(&TEAMS).channels;
@@ -8,7 +12,7 @@ pub fn channel_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
     let following = state.follow.channels.contains_key(&channel_id);
     let muted = state.follow.muted.contains(&channel_id);
     let tab = if state.tab.is_empty() { "posts" } else { state.tab.as_str() };
-    let mut header = row().w_full().center_y().gap(6.0)
+    let header = row().w_full().center_y().gap(6.0)
         .child(text(state.channel_name.clone()).key("teams-channel-title").font(BODY_MED).color(p.text).grow(1.0).truncate())
         .child(action(p, "teams-channel-follow", if following { t!("rune.teams.unfollow") } else { t!("rune.teams.follow") }).on_press(toggle_channel_follow))
         .child(action(p, "teams-channel-mute", if muted { t!("sidebar.recent.unmute") } else { t!("sidebar.recent.mute") }).on_press(toggle_channel_mute))
@@ -124,15 +128,18 @@ pub fn channel_dialog(s: &App, p: &Pal, cx: &Cx<App>) -> Vec<El> {
                 .placeholder(t!("rune.teams.channelSubjectPlaceholder")).label(t!("rune.teams.channelSubject")).spellcheck(false).plain()
                 .on_edit_opt(|s: &mut App| Some(&mut s.kernel.slots.get_mut(&TEAMS).channels.subject))
                 .build(&opencode_ui::palette::kit(p)).key("teams-channel-subject").radius(6.0).fill(p.layer1);
-            let announcement = state.announcement;
-            let toggle = row().key("teams-channel-announcement").role("button").label(t!("rune.teams.channelAnnouncement"))
+            let has_subject = !state.subject.text.trim().is_empty();
+            let announcement = state.announcement && has_subject;
+            let mut toggle = row().key("teams-channel-announcement").role("button").label(t!("rune.teams.channelAnnouncement"))
                 .px(9.0).h(28.0).center().radius(6.0).fill(if announcement { p.info.alpha(0.18) } else { p.layer1 }).hover(p.hover)
-                .on_press(|s: &mut App, tx: &mut Tx| {
+                .child(text(t!("rune.teams.channelAnnouncement")).font(CAPTION).color(if announcement { p.info } else { p.text }));
+            if has_subject {
+                toggle = toggle.on_press(|s: &mut App, tx: &mut Tx| {
                     let state = &mut s.kernel.slots.get_mut(&TEAMS).channels;
                     state.announcement = !state.announcement;
                     tx.instant();
-                })
-                .child(text(t!("rune.teams.channelAnnouncement")).font(CAPTION).color(if announcement { p.info } else { p.text }));
+                });
+            }
             card = card.child(row().w_full().gap(6.0).center_y().child(subject.grow(1.0).shrink()).child(toggle));
         }
         card = card.child(row().w_full().gap(6.0).center_y()

@@ -2,18 +2,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use opencode_kernel::AppOverlays;
-use opencode_ui::widgets;
 use opencode_i18n::t;
-use rune::{Cx, El, TextEdit, Tx, col, row, text};
-use rune_kit::TextInput;
+use rune::{El, TextEdit, Tx, col, row, text};
 use serde::{Deserialize, Serialize};
 
 use teams_core::client::channels::{self as core, ChannelFile, ChannelPost};
 use teams_core::domain::{ChannelRef, TeamSection};
 
 use super::lanes::synthetic_teams_dir;
-use super::{BODY, BODY_MED, CAPTION, TEAMS};
+use super::{CAPTION, TEAMS};
 use crate::App;
 use crate::palette::Pal;
 use crate::popup::{self, Item, Menu};
@@ -95,13 +92,13 @@ pub(super) fn reset(s: &mut App) {
     let was_open = std::mem::take(&mut state.open);
     *state = State::default();
     if was_open {
-        s.on_overlay_closed(CHANNEL_OVERLAY_ID);
+        opencode_kernel::AppOverlays::on_overlay_closed(s, CHANNEL_OVERLAY_ID);
     }
 }
 
 pub fn close_channel(s: &mut App, tx: &mut Tx) {
     s.kernel.slots.get_mut(&TEAMS).channels.open = false;
-    s.on_overlay_closed(CHANNEL_OVERLAY_ID);
+    opencode_kernel::AppOverlays::on_overlay_closed(s, CHANNEL_OVERLAY_ID);
     tx.instant();
 }
 
@@ -171,7 +168,7 @@ pub(crate) fn open_channel(s: &mut App, tx: &mut Tx, team_id: &str, channel_id: 
     state.announcement = false;
     state.files.clear();
     state.files_loaded = false;
-    s.on_overlay_opened(CHANNEL_OVERLAY_ID, tx.focused().map(str::to_owned));
+    opencode_kernel::AppOverlays::on_overlay_opened(s, CHANNEL_OVERLAY_ID, tx.focused().map(str::to_owned));
     start_posts(s, tx, team_id.to_string(), channel_id.to_string());
     tx.instant();
 }
@@ -293,7 +290,7 @@ fn send_channel(s: &mut App, tx: &mut Tx) {
     let html: String = text_value.split('\n').map(|line| format!("<p>{}</p>", teams_core::client::escape_html(line))).collect();
     let parent = slot.channels.reply_to.clone();
     let subject = slot.channels.subject.text.trim().to_string();
-    let announcement = slot.channels.announcement;
+    let announcement = slot.channels.announcement && !subject.is_empty();
     let dir = synthetic_teams_dir();
     let (send, recv) = channel();
     slot.channels.write_task = Some(recv);
@@ -619,7 +616,7 @@ pub(super) fn poll(s: &mut App, tx: &mut Tx) -> bool {
         }
     }
     if close_overlay {
-        s.on_overlay_closed(CHANNEL_OVERLAY_ID);
+        opencode_kernel::AppOverlays::on_overlay_closed(s, CHANNEL_OVERLAY_ID);
     }
     for (title, error) in errors {
         crate::status_toast::fail(s, title, &error);

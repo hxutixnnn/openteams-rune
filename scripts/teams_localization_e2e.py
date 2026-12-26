@@ -54,6 +54,13 @@ def open_chat_menu(t):
     ]
 
 
+def open_message_menu(t):
+    return [
+        {"t": t, "type": "tap", "key": "teams-menu-" + fx.mid(CHAT, "m1"), "wait_s": 10},
+        {"t": t + 0.7, "type": "mark", "name": "message-menu"},
+    ]
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as td:
@@ -120,7 +127,31 @@ def main():
         assert not ({"Change the display language for OpenTeams Rune", "Teams notifications", "Microsoft Teams account"} & text), sorted(text)
         print("PASS Teams-mode Settings rows are localized in French")
 
-    print("ALL LOCALIZATION E2E CHECKS PASSED (5/5)")
+    for lang, forward_label, chat_label, wrong in (
+        ("en", "Forward", "Chat", ()),
+        ("fr", "Transférer", "Conversation", ("Suivant",)),
+        ("de", "Weiterleiten", "Chat", ("Vorwärts",)),
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            syn, cache, outbound = fixture(pathlib.Path(td))
+            tree = run(f"06-{lang}-message-menu", open_message_menu(1.2), syn, cache, outbound, lang)
+            text = words(tree)
+            assert forward_label in text, sorted(text)
+            assert not (set(wrong) & text), sorted(text)
+            print(f"PASS {lang} message menu shows {forward_label}")
+        with tempfile.TemporaryDirectory() as td:
+            syn, cache, outbound = fixture(pathlib.Path(td))
+            actions = open_message_menu(1.2) + [
+                {"t": 2.4, "type": "tap", "key": "popup-item-forward", "wait_s": 10},
+                {"t": 3.6, "type": "mark", "name": "forward-dialog"},
+            ]
+            tree = run(f"07-{lang}-forward-dialog", actions, syn, cache, outbound, lang)
+            keys, text = fx.keys_of(tree), words(tree)
+            assert "teams-forward-chat-" + CHAT in keys, sorted(keys)[:40]
+            assert chat_label in text, sorted(text)
+            print(f"PASS {lang} forward dialog shows singular {chat_label}")
+
+    print("ALL LOCALIZATION E2E CHECKS PASSED (11/11)")
 
 
 if __name__ == "__main__":

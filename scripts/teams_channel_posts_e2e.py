@@ -371,7 +371,66 @@ def main():
         }], post_call
         print("PASS an announcement post sends the documented Graph banner attachment and renders it")
 
-    print("ALL CHANNEL POSTS E2E CHECKS PASSED (10/10)")
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        fx.graph_fixture(syn, "create-post", post("post-plain", "Synthetic User", "<p>Plain post</p>"))
+        outbound.write_text("")
+        tree = fx.run_case(
+            "11-announcement-needs-subject",
+            open_channel() + [
+                {"t": 1.9, "type": "tap", "key": "teams-channel-announcement", "wait_s": 10},
+                {"t": 2.6, "type": "click", "key": "teams-channel-composer", "wait_s": 10},
+                {"t": 2.9, "type": "type", "text": "Plain post"},
+                {"t": 3.8, "type": "tap", "key": "teams-channel-send", "wait_s": 10},
+                {"t": 4.9, "type": "mark", "name": "plain"},
+            ],
+            syn, cache, outbound, OUT,
+        )
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert "teams-channel-post-post-plain" in keys and "Plain post" in text, text
+        post_call = [row for row in fx.graph_calls(outbound) if row["method"] == "POST"]
+        assert post_call == [{
+            "type": "graph",
+            "method": "POST",
+            "url": POST_URL,
+            "authorization": "Bearer synthetic-graph",
+            "body": {"body": {"contentType": "html", "content": "<p>Plain post</p>"}},
+        }], post_call
+        print("PASS the announcement toggle stays off without a subject and posts plain")
+
+    with tempfile.TemporaryDirectory() as td:
+        syn, cache, outbound = fixture(pathlib.Path(td))
+        fx.graph_fixture(syn, "create-post", post("post-cleared", "Synthetic User", "<p>Cleared</p>"))
+        outbound.write_text("")
+        tree = fx.run_case(
+            "12-announcement-cleared-subject",
+            open_channel() + [
+                {"t": 1.9, "type": "click", "key": "teams-channel-subject", "wait_s": 10},
+                {"t": 2.2, "type": "type", "text": "Temporary"},
+                {"t": 2.6, "type": "tap", "key": "teams-channel-announcement", "wait_s": 10},
+                {"t": 3.1, "type": "click", "key": "teams-channel-subject", "wait_s": 10},
+                {"t": 3.4, "type": "key", "name": "a", "cmd": True},
+                {"t": 3.6, "type": "key", "name": "Backspace"},
+                {"t": 4.0, "type": "click", "key": "teams-channel-composer", "wait_s": 10},
+                {"t": 4.3, "type": "type", "text": "Cleared"},
+                {"t": 5.2, "type": "tap", "key": "teams-channel-send", "wait_s": 10},
+                {"t": 6.3, "type": "mark", "name": "cleared"},
+            ],
+            syn, cache, outbound, OUT,
+        )
+        keys, text = fx.keys_of(tree), fx.all_text(tree)
+        assert "teams-channel-post-post-cleared" in keys and "Cleared" in text, text
+        post_call = [row for row in fx.graph_calls(outbound) if row["method"] == "POST"]
+        assert post_call == [{
+            "type": "graph",
+            "method": "POST",
+            "url": POST_URL,
+            "authorization": "Bearer synthetic-graph",
+            "body": {"body": {"contentType": "html", "content": "<p>Cleared</p>"}},
+        }], post_call
+        print("PASS clearing the subject after enabling announcement posts plain")
+
+    print("ALL CHANNEL POSTS E2E CHECKS PASSED (12/12)")
 
 
 if __name__ == "__main__":

@@ -119,6 +119,17 @@ pub fn forget(id: &str) {
     crate::storage::forget_window(id);
 }
 
+pub fn forget_saved(id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    if let Some(mut ids) = crate::storage::window_ids() {
+        ids.retain(|other| other != id);
+        save_ids(&ids);
+    }
+    forget(id);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_frame(id: &str) -> Option<Frame> {
     crate::storage::frame(id)
@@ -126,6 +137,38 @@ pub fn load_frame(id: &str) -> Option<Frame> {
 
 /// The key of a window's layout reads in its namespace.
 const LAYOUT: &str = "rune.layout";
+const TITLE: &str = "rune.title";
+const POPOUT: &str = "rune.popout";
+const ROUTE: &str = "lastActiveUrl";
+
+pub fn save_route(id: &str, href: &str) {
+    if id.is_empty() {
+        return;
+    }
+    crate::storage::set_json(&opencode_storage::window_namespace(id), ROUTE, &serde_json::json!(href));
+}
+
+pub fn load_title(id: &str) -> Option<String> {
+    crate::storage::json(&opencode_storage::window_namespace(id), TITLE)?.as_str().map(str::to_owned)
+}
+
+pub fn save_title(id: &str, title: &str) {
+    if id.is_empty() {
+        return;
+    }
+    crate::storage::set_json(&opencode_storage::window_namespace(id), TITLE, &serde_json::json!(title));
+}
+
+pub fn load_popout(id: &str) -> bool {
+    crate::storage::json(&opencode_storage::window_namespace(id), POPOUT).and_then(|value| value.as_bool()).unwrap_or(false)
+}
+
+pub fn save_popout(id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    crate::storage::set_json(&opencode_storage::window_namespace(id), POPOUT, &serde_json::json!(true));
+}
 
 /// What window `id`'s view last read from layout (`rune::App::layout_seed`): its next launch's
 /// first view is given these rects, so the first frame builds the view once, not twice.

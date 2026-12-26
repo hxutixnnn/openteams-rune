@@ -111,7 +111,7 @@ fn message_menu(s: &App, p: &Pal, id: &str, incoming: Option<&str>, edited: Opti
         menu = menu.item(Item::new("reply", t!("rune.teams.reply")).icon(&ic::OUTLINE_UNDO))
             .item(Item::new("pin", if is_message_pinned(s, meta) { t!("sidebar.recent.unpin") } else { t!("sidebar.recent.pin") }));
         if super::new_chat::can_forward(s, meta) {
-            menu = menu.item(Item::new("forward", t!("desktop.menu.forward")));
+            menu = menu.item(Item::new("forward", t!("rune.teams.forward")));
             if meta["messageId"].as_str().is_some_and(|id| id.parse::<u64>().is_ok()) {
                 menu = menu.item(if super::saved::contains(s, meta) {
                     Item::new("unsave", t!("rune.teams.unsaveMessage"))
